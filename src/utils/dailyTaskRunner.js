@@ -716,21 +716,38 @@ export class DailyTaskRunner {
 
     // 执行
     const totalTasks = taskList.length;
+    const taskResults = [];
     this.log(`共有 ${totalTasks} 个任务待执行`);
 
     for (let i = 0; i < taskList.length; i++) {
       const task = taskList[i];
       try {
         await task.execute();
+        taskResults.push({ name: task.name, status: "completed" });
         const progress = Math.floor(((i + 1) / totalTasks) * 100);
         if (this.callbacks?.onProgress) this.callbacks.onProgress(progress);
         await new Promise((resolve) => setTimeout(resolve, this.delaySettings.taskDelay));
       } catch (error) {
-        this.log(`任务执行失败: ${task.name} - ${error.message}`, "error");
+        const errorMessage = error?.message || String(error);
+        taskResults.push({
+          name: task.name,
+          status: "failed",
+          error: errorMessage,
+        });
+        this.log(`任务执行失败: ${task.name} - ${errorMessage}`, "error");
       }
     }
 
     if (this.callbacks?.onProgress) this.callbacks.onProgress(100);
     this.log("所有任务执行完成", "success");
+
+    const failedTasks = taskResults.filter((task) => task.status === "failed");
+    return {
+      totalTasks,
+      completedCount: taskResults.length - failedTasks.length,
+      failedCount: failedTasks.length,
+      failedTasks,
+      taskResults,
+    };
   }
 }

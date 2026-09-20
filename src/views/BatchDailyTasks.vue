@@ -2219,6 +2219,63 @@
                 />
               </div>
             </div>
+            <n-divider title-placement="left" style="margin: 12px 0 8px 0"
+              >PushPlus 通知</n-divider
+            >
+            <div class="settings-grid" style="display: block">
+              <div
+                class="setting-item"
+                style="
+                  flex-direction: row;
+                  justify-content: space-between;
+                  align-items: center;
+                  margin-bottom: 10px;
+                "
+              >
+                <div>
+                  <label class="setting-label">启用 PushPlus</label>
+                  <div style="font-size: 12px; color: #86909c">
+                    仅定时批量任务和主线推图整轮结束时通知
+                  </div>
+                </div>
+                <n-switch v-model:value="pushPlusSettings.enabled" />
+              </div>
+              <div class="setting-item" style="display: block">
+                <label class="setting-label">PushPlus Token</label>
+                <n-input
+                  v-model:value="pushPlusSettings.token"
+                  type="password"
+                  show-password-on="click"
+                  placeholder="默认留空，不会发送通知"
+                  autocomplete="off"
+                  style="margin-top: 6px"
+                />
+                <div
+                  style="
+                    display: flex;
+                    align-items: center;
+                    gap: 8px;
+                    margin-top: 8px;
+                  "
+                >
+                  <n-button
+                    size="small"
+                    :loading="pushPlusTesting"
+                    @click="testPushPlus"
+                  >
+                    测试通知
+                  </n-button>
+                  <n-button size="small" tertiary @click="clearPushPlusConfig">
+                    清除 Token
+                  </n-button>
+                  <span
+                    v-if="pushPlusStatus"
+                    style="font-size: 12px; color: #86909c"
+                    >{{ pushPlusStatus }}</span
+                  >
+                </div>
+              </div>
+            </div>
           </n-grid-item>
           <!-- 右列：延迟与连接设置 -->
           <n-grid-item>
@@ -2841,6 +2898,7 @@ import {
   nextTick,
   reactive,
   watch,
+  onActivated,
   onMounted,
   onBeforeUnmount,
   h,
@@ -2849,6 +2907,13 @@ import { useTokenStore, gameTokens, tokenGroups } from "@/stores/tokenStore";
 import { $emit } from "@/stores/events/index.ts";
 import { DailyTaskRunner } from "@/utils/dailyTaskRunner";
 import { taskPreemptionCoordinator } from "@/utils/taskPreemptionCoordinator";
+import {
+  buildBatchDailyPushReport,
+  clearPushPlusToken,
+  enqueuePushPlusNotification,
+  loadPushPlusSettings,
+  savePushPlusSettings,
+} from "@/utils/pushPlusNotifier";
 import { preloadQuestions } from "@/utils/studyQuestionsFromJSON.js";
 import { useMessage } from "naive-ui";
 import { Settings } from "@vicons/ionicons5";
@@ -3431,6 +3496,59 @@ const batchSettings = reactive({
   smartDepartureMatchAll: false,
 });
 
+const pushPlusSettings = reactive(loadPushPlusSettings());
+const pushPlusTesting = ref(false);
+const pushPlusStatus = ref("");
+
+const reloadPushPlusSettings = () => {
+  Object.assign(pushPlusSettings, loadPushPlusSettings());
+  pushPlusStatus.value = "";
+};
+
+const testPushPlus = async () => {
+  const token = String(pushPlusSettings.token || "").trim();
+  if (!token) {
+    pushPlusStatus.value = "请先填写 Token";
+    message.warning("请先填写 PushPlus Token");
+    return;
+  }
+
+  pushPlusTesting.value = true;
+  pushPlusStatus.value = "正在发送测试通知…";
+  try {
+    const now = new Date();
+    const result = await enqueuePushPlusNotification({
+      title: `XYZW PushPlus 测试｜${now.toLocaleTimeString()}`,
+      content: `<h3>PushPlus 配置测试成功</h3><div>时间：${now.toLocaleString()}</div><div>此消息仅用于验证 Token。</div>`,
+      settings: { enabled: true, token },
+    });
+    if (result.status === "accepted") {
+      pushPlusStatus.value = "请求已被 PushPlus 接收";
+      message.success("PushPlus 测试请求已接收");
+    } else {
+      const reason = result.error || result.reason || "未知原因";
+      pushPlusStatus.value = `测试失败：${reason}`;
+      message.error(`PushPlus 测试失败：${reason}`);
+    }
+  } catch (error) {
+    const reason = error?.message || String(error);
+    pushPlusStatus.value = `测试失败：${reason}`;
+    message.error(`PushPlus 测试失败：${reason}`);
+  } finally {
+    pushPlusTesting.value = false;
+  }
+};
+
+const clearPushPlusConfig = () => {
+  try {
+    Object.assign(pushPlusSettings, clearPushPlusToken());
+    pushPlusStatus.value = "Token 已清除，通知已关闭";
+    message.success("PushPlus Token 已清除");
+  } catch (error) {
+    message.error(error?.message || "清除 PushPlus Token 失败");
+  }
+};
+
 // Load batch settings from localStorage
 const loadBatchSettings = () => {
   try {
@@ -3448,6 +3566,7 @@ const loadBatchSettings = () => {
 const saveBatchSettings = () => {
   try {
     localStorage.setItem("batchSettings", JSON.stringify(batchSettings));
+    Object.assign(pushPlusSettings, savePushPlusSettings(pushPlusSettings));
     message.success("定时批量任务设置已保存");
     showBatchSettingsModal.value = false;
   } catch (error) {
@@ -3459,6 +3578,7 @@ const saveBatchSettings = () => {
 // Open batch settings modal
 const openBatchSettings = () => {
   loadBatchSettings();
+  reloadPushPlusSettings();
   showBatchSettingsModal.value = true;
 };
 
@@ -4527,6 +4647,12 @@ onMounted(() => {
   $emit.on("token:refresh:waiting", handleTokenRefreshWaiting);
 });
 
+// KeepAlive 页面重新显示时，后台期间新增的日志不会再次触发 addLog。
+// 在激活后的下一帧主动滚动，确保 DOM 已恢复并完成布局。
+onActivated(() => {
+  scrollLogToBottom();
+});
+
 // Cleanup countdown interval on unmount
 onBeforeUnmount(() => {
   if (preparedPreemption) {
@@ -4656,46 +4782,238 @@ const verifyTaskDependencies = async (task) => {
   return true;
 };
 
+const SCHEDULED_TERMINAL_STATUSES = new Set([
+  "completed",
+  "partial",
+  "failed",
+  "skipped",
+  "stopped",
+  "unavailable",
+]);
+
+const createScheduledReportCollector = (task, startedAt) => {
+  const taskNames = [...new Set(task.selectedTasks || [])];
+  const tokenIds = [...new Set((task.selectedTokens || []).map(String))];
+  const taskLabels = new Map(
+    availableTasks.map((item) => [item.value, item.label]),
+  );
+  const accounts = new Map();
+
+  tokenIds.forEach((tokenId) => {
+    const token = tokens.value.find((item) => String(item.id) === tokenId);
+    accounts.set(tokenId, {
+      tokenId,
+      name: token?.name || tokenId,
+      tasks: new Map(
+        taskNames.map((taskName) => [
+          taskName,
+          { status: "waiting", details: [] },
+        ]),
+      ),
+    });
+  });
+
+  const update = (taskName, tokenId, status, details = []) => {
+    const account = accounts.get(String(tokenId));
+    if (!account || !account.tasks.has(taskName)) return;
+    const normalizedDetails = (Array.isArray(details) ? details : [details])
+      .map((item) => String(item || "").trim())
+      .filter(Boolean);
+    account.tasks.set(taskName, {
+      status: String(status || "failed"),
+      details: normalizedDetails,
+    });
+  };
+
+  const markTask = (taskName, ids, status, details = []) => {
+    (ids || tokenIds).forEach((tokenId) => {
+      update(taskName, tokenId, status, details);
+      tokenStatus.value[tokenId] = status;
+    });
+  };
+
+  const markPending = (status, details) => {
+    accounts.forEach((account) => {
+      account.tasks.forEach((entry, taskName) => {
+        if (!SCHEDULED_TERMINAL_STATUSES.has(entry.status)) {
+          update(taskName, account.tokenId, status, details);
+        }
+      });
+    });
+  };
+
+  const createStatusRef = (taskName) => {
+    const state = {};
+    return {
+      value: new Proxy(state, {
+        get(target, property) {
+          return target[property];
+        },
+        set(target, property, status) {
+          target[property] = status;
+          tokenStatus.value[property] = status;
+          update(taskName, property, status);
+          return true;
+        },
+      }),
+    };
+  };
+
+  const applyTaskResult = (taskName, result) => {
+    if (!Array.isArray(result)) return;
+    result.forEach((accountResult) => {
+      if (
+        accountResult?.tokenId === null
+        || accountResult?.tokenId === undefined
+      ) {
+        return;
+      }
+      update(
+        taskName,
+        accountResult.tokenId,
+        accountResult.status || "failed",
+        accountResult.exceptions || [],
+      );
+    });
+  };
+
+  const finalizeTask = (taskName, ids, details = "任务未返回终态") => {
+    (ids || tokenIds).forEach((tokenId) => {
+      const entry = accounts.get(String(tokenId))?.tasks.get(taskName);
+      if (entry && !SCHEDULED_TERMINAL_STATUSES.has(entry.status)) {
+        update(taskName, tokenId, "failed", details);
+      } else if (
+        entry?.status === "failed" &&
+        entry.details.length === 0 &&
+        details
+      ) {
+        update(taskName, tokenId, "failed", details);
+      }
+    });
+  };
+
+  const finish = () => {
+    markPending("failed", "定时任务提前结束");
+    const reportAccounts = [...accounts.values()].map((account) => {
+      const entries = [...account.tasks.entries()];
+      const completedCount = entries.filter(([, entry]) =>
+        ["completed", "skipped"].includes(entry.status),
+      ).length;
+      const abnormalEntries = entries.filter(([, entry]) =>
+        ["partial", "failed", "stopped", "unavailable"].includes(
+          entry.status,
+        ),
+      );
+      let status = "completed";
+      if (
+        entries.length > 0
+        && entries.every(([, entry]) => entry.status === "skipped")
+      ) {
+        status = "skipped";
+      } else if (abnormalEntries.length > 0 && completedCount > 0) {
+        status = "partial";
+      } else if (abnormalEntries.length > 0) {
+        const abnormalStatuses = abnormalEntries.map(([, entry]) => entry.status);
+        if (abnormalStatuses.every((item) => item === "stopped")) {
+          status = "stopped";
+        } else if (abnormalStatuses.every((item) => item === "unavailable")) {
+          status = "unavailable";
+        } else {
+          status = "failed";
+        }
+      }
+
+      const exceptions = abnormalEntries.map(([taskName, entry]) => {
+        const label = taskLabels.get(taskName) || taskName;
+        return entry.details.length > 0
+          ? `${label}（${entry.details.join("、")}）`
+          : label;
+      });
+      return {
+        name: account.name,
+        status,
+        completedCount,
+        totalCount: entries.length,
+        exceptions,
+      };
+    });
+
+    return buildBatchDailyPushReport({
+      taskName: task.name,
+      startedAt,
+      finishedAt: Date.now(),
+      selectedTaskCount: taskNames.length,
+      accounts: reportAccounts,
+    });
+  };
+
+  return {
+    applyTaskResult,
+    createStatusRef,
+    finalizeTask,
+    finish,
+    markPending,
+    markTask,
+  };
+};
+
+const createScopedScheduledTaskFunctions = (scopedTokenStatus) => {
+  const deps = createTaskDeps({ tokenStatus: scopedTokenStatus });
+  return {
+    startBatch: () => startBatch({ tokenStatusRef: scopedTokenStatus }),
+    ...createTasksHangUp(deps),
+    ...createTasksBottle(deps),
+    ...createTasksTower(deps),
+    ...createTasksCar(deps),
+    ...createTasksItem(deps),
+    ...createTasksDungeon(deps),
+    ...createTasksArena(deps),
+    ...createTasksStore(deps),
+    ...createTasksLegacy(deps),
+  };
+};
 
 // 定时任务函数白名单
 // 用显式映射替代 eval，避免任意代码执行风险和构建警告
-const resolveScheduledTaskFunction = (taskName) => {
-  const taskFunctions = {
-    startBatch,
-    claimHangUpRewards,
-    batchAddHangUpTime,
-    resetBottles,
-    batchlingguanzi,
-    climbTower,
-    climbWeirdTower,
-    batchStudy,
-    batchSmartSendCar,
-    batchClaimCars,
-    batchOpenBox,
-    batchOpenBoxByPoints,
-    batchClaimBoxPointReward,
-    batchFish,
-    batchRecruit,
-    batchbaoku13,
-    batchbaoku45,
-    batchmengjing,
-    batchclubsign,
-    batcharenafight,
-    batchTopUpFish,
-    batchTopUpArena,
-    batchClaimFreeEnergy,
-    skinChallenge,
-    legion_storebuygoods,
-    store_purchase,
-    collection_claimfreereward,
-    batchLegacyClaim,
-    batchLegacyGiftSendEnhanced,
-    batchUseItems,
-    batchMergeItems,
-    batchClaimPeachTasks,
-    batchGenieSweep,
-    batchBuyDreamItems,
-  };
+const resolveScheduledTaskFunction = (taskName, options = {}) => {
+  const taskFunctions = options.tokenStatusRef
+    ? createScopedScheduledTaskFunctions(options.tokenStatusRef)
+    : {
+        startBatch,
+        claimHangUpRewards,
+        batchAddHangUpTime,
+        resetBottles,
+        batchlingguanzi,
+        climbTower,
+        climbWeirdTower,
+        batchStudy,
+        batchSmartSendCar,
+        batchClaimCars,
+        batchOpenBox,
+        batchOpenBoxByPoints,
+        batchClaimBoxPointReward,
+        batchFish,
+        batchRecruit,
+        batchbaoku13,
+        batchbaoku45,
+        batchmengjing,
+        batchclubsign,
+        batcharenafight,
+        batchTopUpFish,
+        batchTopUpArena,
+        batchClaimFreeEnergy,
+        skinChallenge,
+        legion_storebuygoods,
+        store_purchase,
+        collection_claimfreereward,
+        batchLegacyClaim,
+        batchLegacyGiftSendEnhanced,
+        batchUseItems,
+        batchMergeItems,
+        batchClaimPeachTasks,
+        batchGenieSweep,
+        batchBuyDreamItems,
+      };
 
   return Object.prototype.hasOwnProperty.call(taskFunctions, taskName)
     ? taskFunctions[taskName]
@@ -4705,6 +5023,10 @@ const resolveScheduledTaskFunction = (taskName) => {
 // Execute a scheduled task with dependency verification
 const executeScheduledTask = async (task, options = {}) => {
   const isScheduledExecution = options.scheduled === true;
+  const reportStartedAt = Date.now();
+  const reportCollector = isScheduledExecution
+    ? createScheduledReportCollector(task, reportStartedAt)
+    : null;
   let preemptionLease = null;
   let availableTokens = [];
 
@@ -4720,6 +5042,7 @@ const executeScheduledTask = async (task, options = {}) => {
     // Verify dependencies before executing task
     const dependenciesValid = await verifyTaskDependencies(task);
     if (!dependenciesValid) {
+      reportCollector?.markPending("failed", "依赖验证失败");
       addLog({
         time: new Date().toLocaleTimeString(),
         message: `=== 定时任务 ${task.name} 依赖验证失败，取消执行 ===`,
@@ -4742,6 +5065,14 @@ const executeScheduledTask = async (task, options = {}) => {
     );
 
     if (missingTokens.length > 0) {
+      (task.selectedTasks || []).forEach((taskName) => {
+        reportCollector?.markTask(
+          taskName,
+          missingTokens,
+          "unavailable",
+          "账号不存在",
+        );
+      });
       addLog({
         time: new Date().toLocaleTimeString(),
         message: `⚠️  跳过不存在的Token: ${missingTokens.join(", ")}`,
@@ -4750,6 +5081,7 @@ const executeScheduledTask = async (task, options = {}) => {
     }
 
     if (availableTokens.length === 0) {
+      reportCollector?.markPending("unavailable", "没有可用账号");
       addLog({
         time: new Date().toLocaleTimeString(),
         message: `=== 定时任务 ${task.name} 没有可用的Token，取消执行 ===`,
@@ -4763,84 +5095,104 @@ const executeScheduledTask = async (task, options = {}) => {
 
     // Execute selected tasks in parallel
     const taskPromises = task.selectedTasks.map(async (taskName) => {
-      if (shouldStop.value) return;
-
-      if (
-        ["batchbaoku45", "batchbaoku13"].includes(taskName) &&
-        !isbaokuActivityOpen.value
-      ) {
+      const taskLabel =
+        availableTasks.find((item) => item.value === taskName)?.label || taskName;
+      const skipTask = (reason) => {
+        reportCollector?.markTask(
+          taskName,
+          availableTokens,
+          "skipped",
+          reason,
+        );
         addLog({
           time: new Date().toLocaleTimeString(),
-          message: `跳过任务: ${availableTasks.find((t) => t.value === taskName)?.label || taskName} (不在宝库开放时间)`,
+          message: `跳过任务: ${taskLabel} (${reason})`,
           type: "warning",
         });
+      };
+
+      if (shouldStop.value) {
+        reportCollector?.markTask(
+          taskName,
+          availableTokens,
+          "stopped",
+          "执行前已请求停止",
+        );
         return;
       }
 
-      if (
-        ["batchmengjing", "batchBuyDreamItems"].includes(taskName) &&
-        !ismengjingActivityOpen.value
-      ) {
+      try {
+        if (
+          ["batchbaoku45", "batchbaoku13"].includes(taskName) &&
+          !isbaokuActivityOpen.value
+        ) {
+          skipTask("不在宝库开放时间");
+          return;
+        }
+
+        if (
+          ["batchmengjing", "batchBuyDreamItems"].includes(taskName) &&
+          !ismengjingActivityOpen.value
+        ) {
+          skipTask("不在梦境开放时间");
+          return;
+        }
+
+        if (
+          ["batchSmartSendCar", "batchClaimCars"].includes(taskName) &&
+          !isCarActivityOpen.value
+        ) {
+          skipTask("不在发车开放时间");
+          return;
+        }
+
+        if (
+          ["batchTopUpArena", "batcharenafight"].includes(taskName) &&
+          !isarenaActivityOpen.value
+        ) {
+          skipTask("不在竞技场开放时间");
+          return;
+        }
+
+        if (
+          [
+            "climbWeirdTower",
+            "batchUseItems",
+            "batchMergeItems",
+            "batchClaimFreeEnergy",
+          ].includes(taskName) &&
+          !isWeirdTowerActivityOpen.value
+        ) {
+          skipTask("不在怪异塔开放时间");
+          return;
+        }
+
         addLog({
           time: new Date().toLocaleTimeString(),
-          message: `跳过任务: ${availableTasks.find((t) => t.value === taskName)?.label || taskName} (不在梦境开放时间)`,
-          type: "warning",
+          message: `执行任务: ${taskLabel}`,
+          type: "info",
         });
-        return;
-      }
 
-      if (
-        ["batchSmartSendCar", "batchClaimCars"].includes(taskName) &&
-        !isCarActivityOpen.value
-      ) {
-        addLog({
-          time: new Date().toLocaleTimeString(),
-          message: `跳过任务: ${availableTasks.find((t) => t.value === taskName)?.label || taskName} (不在发车开放时间)`,
-          type: "warning",
+        const scopedTokenStatus = reportCollector?.createStatusRef(taskName);
+        const taskFunction = resolveScheduledTaskFunction(taskName, {
+          tokenStatusRef: scopedTokenStatus,
         });
-        return;
-      }
+        if (typeof taskFunction !== "function") {
+          reportCollector?.markTask(
+            taskName,
+            availableTokens,
+            "failed",
+            "任务函数不存在",
+          );
+          addLog({
+            time: new Date().toLocaleTimeString(),
+            message: `任务函数不存在: ${taskName}`,
+            type: "error",
+          });
+          return;
+        }
 
-      if (
-        ["batchTopUpArena", "batcharenafight"].includes(taskName) &&
-        !isarenaActivityOpen.value
-      ) {
-        addLog({
-          time: new Date().toLocaleTimeString(),
-          message: `跳过任务: ${availableTasks.find((t) => t.value === taskName)?.label || taskName} (不在竞技场开放时间)`,
-          type: "warning",
-        });
-        return;
-      }
-
-      if (
-        [
-          "climbWeirdTower",
-          "batchUseItems",
-          "batchMergeItems",
-          "batchClaimFreeEnergy",
-        ].includes(taskName) &&
-        !isWeirdTowerActivityOpen.value
-      ) {
-        addLog({
-          time: new Date().toLocaleTimeString(),
-          message: `跳过任务: ${availableTasks.find((t) => t.value === taskName)?.label || taskName} (不在怪异塔开放时间)`,
-          type: "warning",
-        });
-        return;
-      }
-
-      addLog({
-        time: new Date().toLocaleTimeString(),
-        message: `执行任务: ${availableTasks.find((t) => t.value === taskName)?.label || taskName}`,
-        type: "info",
-      });
-
-      // Call the task function dynamically
-      const taskFunction = resolveScheduledTaskFunction(taskName);
-      if (typeof taskFunction === "function") {
-        // For batch operations, pass isScheduledTask = true
-        // 具体的batch任务函数内部会使用ensureConnection管理并行连接
+        let taskResult;
         if (
           [
             "batchOpenBox",
@@ -4850,16 +5202,21 @@ const executeScheduledTask = async (task, options = {}) => {
             "batchLegacyGiftSendEnhanced",
           ].includes(taskName)
         ) {
-          await taskFunction(true);
+          taskResult = await taskFunction(true);
         } else {
-          await taskFunction();
+          taskResult = await taskFunction();
         }
-      } else {
+        reportCollector?.applyTaskResult(taskName, taskResult);
+      } catch (error) {
+        const reason = error?.message || String(error);
+        reportCollector?.finalizeTask(taskName, availableTokens, reason);
         addLog({
           time: new Date().toLocaleTimeString(),
-          message: `任务函数不存在: ${taskName}`,
+          message: `任务执行失败: ${taskLabel} - ${reason}`,
           type: "error",
         });
+      } finally {
+        reportCollector?.finalizeTask(taskName, availableTokens);
       }
     });
 
@@ -4872,6 +5229,10 @@ const executeScheduledTask = async (task, options = {}) => {
       type: "success",
     });
   } catch (error) {
+    reportCollector?.markPending(
+      "failed",
+      error?.message || "定时任务执行失败",
+    );
     addLog({
       time: new Date().toLocaleTimeString(),
       message: `=== 定时任务执行失败: ${error.message} ===`,
@@ -4902,6 +5263,44 @@ const executeScheduledTask = async (task, options = {}) => {
         addLog({
           time: new Date().toLocaleTimeString(),
           message: `=== 手动任务结束后恢复推图失败: ${error.message} ===`,
+          type: "error",
+        });
+      }
+    }
+
+    if (reportCollector) {
+      try {
+        const report = reportCollector.finish();
+        enqueuePushPlusNotification({
+          ...report,
+          dedupeKey: `daily:${options.executionKey || `${task.id || task.name}:${reportStartedAt}`}`,
+        })
+          .then((result) => {
+            if (result.status === "accepted") {
+              addLog({
+                time: new Date().toLocaleTimeString(),
+                message: `=== PushPlus 已接收定时任务汇总: ${task.name} ===`,
+                type: "success",
+              });
+            } else if (result.status === "failed") {
+              addLog({
+                time: new Date().toLocaleTimeString(),
+                message: `=== PushPlus 定时任务汇总发送失败: ${result.error} ===`,
+                type: "error",
+              });
+            }
+          })
+          .catch((error) => {
+            addLog({
+              time: new Date().toLocaleTimeString(),
+              message: `=== PushPlus 定时任务汇总发送失败: ${error?.message || error} ===`,
+              type: "error",
+            });
+          });
+      } catch (error) {
+        addLog({
+          time: new Date().toLocaleTimeString(),
+          message: `=== 生成或发送 PushPlus 汇总失败: ${error?.message || error} ===`,
           type: "error",
         });
       }
@@ -5552,6 +5951,28 @@ const currentRunningTokenName = computed(() => {
   return t ? t.name : "";
 });
 
+const scrollLogToBottom = async () => {
+  if (!autoScrollLog.value) return;
+  await nextTick();
+
+  const scroll = () => {
+    try {
+      const element = logContainer.value;
+      if (element && autoScrollLog.value) {
+        element.scrollTop = element.scrollHeight;
+      }
+    } catch (error) {
+      console.warn("Failed to scroll log container:", error);
+    }
+  };
+
+  if (typeof requestAnimationFrame === "function") {
+    requestAnimationFrame(scroll);
+  } else {
+    scroll();
+  }
+};
+
 // Selection logic
 const isAllSelected = computed(
   () =>
@@ -5767,41 +6188,11 @@ const addLog = (log) => {
     logs.value = logs.value.slice(-maxLogEntries);
   }
 
-  // 尝试DOM操作，但不依赖nextTick确保日志显示
-  // 在后台运行时，浏览器可能会限制DOM操作
-  try {
-    if (logContainer.value && autoScrollLog.value) {
-      // 直接尝试滚动，不使用nextTick
-      logContainer.value.scrollTop = logContainer.value.scrollHeight;
-    }
-  } catch (error) {
-    // 忽略DOM操作错误，确保日志数据仍然被记录
-    console.warn("Failed to scroll log container:", error);
-  }
-
-  // 同时使用nextTick作为后备，确保在页面回到前台时能正确滚动
-  nextTick(() => {
-    try {
-      if (logContainer.value && autoScrollLog.value) {
-        logContainer.value.scrollTop = logContainer.value.scrollHeight;
-      }
-    } catch (error) {
-      // 忽略错误
-    }
-  });
+  scrollLogToBottom();
 };
 
 watch(autoScrollLog, (newValue) => {
-  if (newValue && logContainer.value) {
-    nextTick(() => {
-      try {
-        logContainer.value.scrollTop = logContainer.value.scrollHeight;
-      } catch (error) {
-        // 忽略DOM操作错误
-        console.warn("Failed to scroll log container:", error);
-      }
-    });
-  }
+  if (newValue) scrollLogToBottom();
 });
 
 const copyLogs = () => {
@@ -5948,7 +6339,7 @@ const ensureConnection = async (tokenId, maxRetries = 2) => {
   return true;
 };
 
-const createTaskDeps = () => ({
+const createTaskDeps = (overrides = {}) => ({
   selectedTokens,
   tokens,
   tokenStatus,
@@ -5996,6 +6387,7 @@ const createTaskDeps = () => ({
   calculateMonthProgress,
   // 配置加载函数
   loadSettings,
+  ...overrides,
 });
 
 // 初始化任务模块
@@ -6080,8 +6472,11 @@ const onFootballPickChange = async (val) => {
   await batchFootballBet(val);
 };
 
-const startBatch = async () => {
-  if (selectedTokens.value.length === 0) return;
+const startBatch = async (options = {}) => {
+  if (selectedTokens.value.length === 0) return [];
+
+  const statusRef = options.tokenStatusRef || tokenStatus;
+  const selectedTokenIds = [...selectedTokens.value];
 
   isRunning.value = true;
   shouldStop.value = false;
@@ -6089,36 +6484,46 @@ const startBatch = async () => {
   // logs.value = [];
 
   // Reset status
-  selectedTokens.value.forEach((id) => {
-    tokenStatus.value[id] = "waiting";
+  selectedTokenIds.forEach((id) => {
+    statusRef.value[id] = "waiting";
   });
 
   // 并行执行任务，但通过connectionQueue限制并发连接数
-  const taskPromises = selectedTokens.value.map(async (tokenId) => {
-    if (shouldStop.value) return;
+  const taskPromises = selectedTokenIds.map(async (tokenId) => {
+    const token = tokens.value.find((item) => item.id === tokenId);
+    const tokenName = token?.name || tokenId;
+    if (shouldStop.value) {
+      statusRef.value[tokenId] = "stopped";
+      return {
+        tokenId,
+        name: tokenName,
+        status: "stopped",
+        exceptions: ["执行前已请求停止"],
+      };
+    }
 
-    tokenStatus.value[tokenId] = "running";
+    statusRef.value[tokenId] = "running";
 
     let retryCount = 0;
     const MAX_RETRIES = 1;
     let success = false;
+    let accountStatus = "failed";
+    let exceptions = [];
 
     while (retryCount <= MAX_RETRIES && !success) {
       if (shouldStop.value) break;
-
-      const token = tokens.value.find((t) => t.id === tokenId);
 
       try {
         if (retryCount === 0) {
           addLog({
             time: new Date().toLocaleTimeString(),
-            message: `=== 开始执行: ${token.name} ===`,
+            message: `=== 开始执行: ${tokenName} ===`,
             type: "info",
           });
         } else {
           addLog({
             time: new Date().toLocaleTimeString(),
-            message: `=== 尝试重试: ${token.name} (第${retryCount}次) ===`,
+            message: `=== 尝试重试: ${tokenName} (第${retryCount}次) ===`,
             type: "info",
           });
         }
@@ -6132,7 +6537,7 @@ const startBatch = async () => {
         });
 
         // Run tasks
-        await runner.run(tokenId, {
+        const runResult = await runner.run(tokenId, {
           onLog: (log) => addLog(log),
           onProgress: (p) => {
             // 每个token维护自己的进度
@@ -6140,30 +6545,42 @@ const startBatch = async () => {
         });
 
         success = true;
-        tokenStatus.value[tokenId] = "completed";
+        exceptions = (runResult?.failedTasks || []).map((taskResult) =>
+          taskResult.error
+            ? `${taskResult.name}：${taskResult.error}`
+            : taskResult.name,
+        );
+        accountStatus = exceptions.length > 0 ? "partial" : "completed";
+        statusRef.value[tokenId] = accountStatus;
         addLog({
           time: new Date().toLocaleTimeString(),
-          message: `=== ${token.name} 执行完成 ===`,
-          type: "success",
+          message:
+            accountStatus === "partial"
+              ? `=== ${tokenName} 执行完成，${exceptions.length} 项异常 ===`
+              : `=== ${tokenName} 执行完成 ===`,
+          type: accountStatus === "partial" ? "warning" : "success",
         });
       } catch (error) {
         console.error(error);
         if (retryCount < MAX_RETRIES && !shouldStop.value) {
           addLog({
             time: new Date().toLocaleTimeString(),
-            message: `${token.name} 执行出错: ${error.message}，等待3秒后重试...`,
+            message: `${tokenName} 执行出错: ${error.message}，等待3秒后重试...`,
             type: "warning",
           });
           // Wait for potential token refresh in store
           await new Promise((r) => setTimeout(r, 3000));
           retryCount++;
         } else {
-          tokenStatus.value[tokenId] = "failed";
+          accountStatus = "failed";
+          exceptions = [error?.message || String(error)];
+          statusRef.value[tokenId] = "failed";
           addLog({
             time: new Date().toLocaleTimeString(),
-            message: `${token.name} 执行失败: ${error.message}`,
+            message: `${tokenName} 执行失败: ${error.message}`,
             type: "error",
           });
+          break;
         }
       } finally {
         // 完成后关闭连接并释放槽位
@@ -6175,15 +6592,28 @@ const startBatch = async () => {
         releaseConnectionSlot();
         addLog({
           time: new Date().toLocaleTimeString(),
-          message: `${token.name} 连接已关闭  (队列: ${connectionQueue.active}/${batchSettings.maxActive})`,
+          message: `${tokenName} 连接已关闭  (队列: ${connectionQueue.active}/${batchSettings.maxActive})`,
           type: "info",
         });
       }
     }
+
+    if (!success && shouldStop.value) {
+      accountStatus = "stopped";
+      exceptions = ["执行过程中手动停止"];
+      statusRef.value[tokenId] = "stopped";
+    }
+
+    return {
+      tokenId,
+      name: tokenName,
+      status: accountStatus,
+      exceptions,
+    };
   });
 
   // 等待所有任务完成
-  await Promise.all(taskPromises);
+  const accountResults = await Promise.all(taskPromises);
 
   // 等待所有任务完成后再继续
   await new Promise((r) => setTimeout(r, 1000));
@@ -6191,6 +6621,7 @@ const startBatch = async () => {
   isRunning.value = false;
   currentRunningTokenId.value = null;
   message.success("批量任务执行结束");
+  return accountResults;
 };
 
 const stopBatch = () => {

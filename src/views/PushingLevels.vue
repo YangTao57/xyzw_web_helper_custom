@@ -173,6 +173,15 @@
           已选 {{ selectedTokenIds.length }} · 在线/启动 {{ onlineCount }}/{{ safeOnlineLimit }} ·
           排队 {{ queuedCount }} · 冷却 {{ cooldownCount }} · 锁停 {{ blockedCount }} · 轮换中 {{ rotatingCount }}
         </span>
+        <n-button
+          size="small"
+          type="warning"
+          :loading="resettingAllStates"
+          :disabled="preemptionActive || resettingAllStates || !hasAnyAccountState"
+          @click="confirmResetAllAccountStates"
+        >
+          重置全部状态
+        </n-button>
         <n-button size="small" @click="clearSelection">清除选择</n-button>
       </div>
     </n-card>
@@ -318,12 +327,16 @@
 
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
-import { useMessage } from "naive-ui";
+import { useDialog, useMessage } from "naive-ui";
 import { useTokenStore } from "@/stores/tokenStore";
 import {
   PREEMPTION_EVENTS,
   taskPreemptionCoordinator,
 } from "@/utils/taskPreemptionCoordinator";
+import {
+  buildPushingRoundPushReport,
+  enqueuePushPlusNotification,
+} from "@/utils/pushPlusNotifier";
 import { BOSS_NAMES } from "./boss_names.js";
 
 const MAX_LOGS = 2000;
@@ -333,6 +346,7 @@ const START_STAGGER_MS = 2000;
 const SETTINGS_KEY = "pushing_levels_scheduler_settings_v2";
 const PREEMPTION_SNAPSHOT_KEY = "xyzw_push_preemption_snapshot_v1";
 const SESSION_RESTART_TIMEOUT_MS = 30000;
+const BATTLE_TIME_RETRY_DELAY_MS = 60 * 1000;
 // PUSH_SCHEDULER_CYCLIC_ROTATION_V3
 // 达到胜场阈值的账号只让出当前在线名额，并回到候选队尾，不再永久退出。
 
@@ -349,6 +363,7 @@ const STATUS = Object.freeze({
 });
 
 const message = useMessage();
+const dialog = useDialog();
 const tokenStore = useTokenStore();
 
 const selectedTokenIds = ref([]);
@@ -373,9 +388,11 @@ const logFilterTokenId = ref(null);
 const tickNow = ref(Date.now());
 const preemptionActive = ref(false);
 const preemptionSnapshot = ref(null);
+const resettingAllStates = ref(false);
 
 const sessionControllers = new Map();
 const sessionPromises = new Map();
+const pushRoundProgress = new Map();
 
 let tickTimer = null;
 let presenceTimer = null;
@@ -386,6 +403,9 @@ let runSerial = 0;
 let unsubscribePreemption = null;
 let unsubscribeResume = null;
 let preemptionChain = Promise.resolve();
+let activePushRound = null;
+let pushRoundSerial = 0;
+let pushRoundFinalizeScheduled = false;
 
 const torchOptions = [
   { label: "木材火把", value: 1008 },
@@ -441,6 +461,12 @@ const blockedCount = computed(() => {
 
 const rotatingCount = computed(() => {
   return Object.values(runningStates).filter((state) => state?.status === STATUS.ROTATED).length;
+});
+
+const hasAnyAccountState = computed(() => {
+  return Object.keys(runningStates).length > 0
+    || campaignTokenIds.value.length > 0
+    || queueOrder.value.length > 0;
 });
 
 const allVisibleSelected = computed(() => {
@@ -608,6 +634,221 @@ function getToken(tokenId) {
 
 function getTokenName(tokenId) {
   return getToken(tokenId)?.name || tokenId;
+}
+
+function getPushRoundSnapshot(state) {
+  return {
+    timestamp: Date.now(),
+    level: Number(state?.level || 0),
+    wins: Number(state?.wins || 0),
+    losses: Number(state?.losses || 0),
+    battles: Number(state?.battles || 0),
+  };
+}
+
+function ensurePushRoundProgress(state) {
+  if (!state) return null;
+  let progress = pushRoundProgress.get(state.tokenId);
+  if (!progress) {
+    progress = {
+      checkpoint: getPushRoundSnapshot(state),
+      pendingResults: [],
+    };
+    pushRoundProgress.set(state.tokenId, progress);
+  }
+  return progress;
+}
+
+function updatePushRoundCheckpointLevel(state) {
+  const progress = pushRoundProgress.get(state?.tokenId);
+  if (!progress || Number(progress.checkpoint.level || 0) > 0) return;
+  if (Number(state?.level || 0) > 0) {
+    progress.checkpoint.level = Number(state.level);
+  }
+}
+
+function isPushRoundEligible(tokenId) {
+  const state = runningStates[tokenId];
+  return Boolean(
+    getToken(tokenId)
+    && campaignTokenIds.value.includes(tokenId)
+    && state
+    && !state.manualStopped
+    && !state.failureLocked,
+  );
+}
+
+function schedulePushRoundFinalize() {
+  if (pushRoundFinalizeScheduled) return;
+  pushRoundFinalizeScheduled = true;
+  queueMicrotask(() => {
+    pushRoundFinalizeScheduled = false;
+    finalizePushRoundIfReady();
+  });
+}
+
+function startPushRound(tokenIds) {
+  if (activePushRound) return;
+  const memberIds = [...new Set(tokenIds || [])].filter(isPushRoundEligible);
+  if (!memberIds.length) return;
+
+  const round = {
+    id: `${Date.now()}-${++pushRoundSerial}`,
+    startedAt: Date.now(),
+    winLimit: safeWinLimit.value,
+    memberIds,
+    memberSet: new Set(memberIds),
+    results: new Map(),
+  };
+
+  memberIds.forEach((tokenId) => {
+    const state = ensureState(tokenId);
+    const progress = ensurePushRoundProgress(state);
+    if (progress.pendingResults.length > 0) {
+      round.results.set(tokenId, progress.pendingResults.shift());
+    }
+  });
+  round.startedAt = Math.min(
+    ...memberIds.map((tokenId) => {
+      const queuedResult = round.results.get(tokenId);
+      return Number(
+        queuedResult?.startedAt
+        || pushRoundProgress.get(tokenId)?.checkpoint?.timestamp
+        || round.startedAt,
+      );
+    }),
+  );
+  activePushRound = round;
+  schedulePushRoundFinalize();
+}
+
+function activatePushRoundTracking(tokenIds) {
+  (tokenIds || []).forEach((tokenId) => {
+    if (getToken(tokenId)) ensurePushRoundProgress(ensureState(tokenId));
+  });
+  if (!activePushRound) {
+    startPushRound(campaignTokenIds.value);
+  }
+}
+
+function recordPushRoundEvent(state, status, note = "") {
+  if (!state) return;
+  const progress = ensurePushRoundProgress(state);
+  const snapshot = getPushRoundSnapshot(state);
+  const checkpoint = progress.checkpoint;
+  const result = {
+    tokenId: state.tokenId,
+    name: state.tokenName || getTokenName(state.tokenId),
+    status,
+    startedAt: Number(checkpoint.timestamp || snapshot.timestamp),
+    finishedAt: Number(snapshot.timestamp),
+    startLevel: Number(checkpoint.level || snapshot.level || 0),
+    endLevel: Number(snapshot.level || checkpoint.level || 0),
+    wins: Math.max(0, snapshot.wins - Number(checkpoint.wins || 0)),
+    losses: Math.max(0, snapshot.losses - Number(checkpoint.losses || 0)),
+    battles: Math.max(0, snapshot.battles - Number(checkpoint.battles || 0)),
+    note,
+  };
+  progress.checkpoint = snapshot;
+
+  if (
+    activePushRound?.memberSet.has(state.tokenId)
+    && !activePushRound.results.has(state.tokenId)
+  ) {
+    activePushRound.results.set(state.tokenId, result);
+    schedulePushRoundFinalize();
+  } else if (status === "completed") {
+    progress.pendingResults.push(result);
+  }
+}
+
+function sendPushRoundReport(round) {
+  const accounts = round.memberIds
+    .map((tokenId) => round.results.get(tokenId))
+    .filter(Boolean);
+  const finishedAt = Math.max(
+    round.startedAt,
+    ...accounts.map((account) => Number(account.finishedAt || 0)),
+  );
+  let report;
+  try {
+    report = buildPushingRoundPushReport({
+      startedAt: round.startedAt,
+      finishedAt,
+      winLimit: round.winLimit,
+      accounts,
+    });
+  } catch (error) {
+    addLog(
+      "system",
+      "系统",
+      `生成 PushPlus 推图汇总失败：${sanitizeError(error)}`,
+      "error",
+    );
+    return;
+  }
+
+  enqueuePushPlusNotification({
+    ...report,
+    dedupeKey: `pushing:${round.id}`,
+  })
+    .then((result) => {
+      if (result.status === "accepted") {
+        addLog(
+          "system",
+          "系统",
+          `PushPlus 已接收第 ${round.id.split("-").pop()} 轮推图汇总`,
+          "success",
+        );
+      } else if (result.status === "failed") {
+        addLog(
+          "system",
+          "系统",
+          `PushPlus 推图汇总发送失败：${result.error}`,
+          "error",
+        );
+      }
+    })
+    .catch((error) => {
+      addLog(
+        "system",
+        "系统",
+        `PushPlus 推图汇总发送失败：${sanitizeError(error)}`,
+        "error",
+      );
+    });
+}
+
+function finalizePushRoundIfReady() {
+  const round = activePushRound;
+  if (!round || round.memberIds.some((tokenId) => !round.results.has(tokenId))) {
+    return;
+  }
+
+  activePushRound = null;
+  sendPushRoundReport(round);
+  startPushRound(campaignTokenIds.value);
+}
+
+function reconcilePushRoundAccounts() {
+  const round = activePushRound;
+  if (!round) return;
+  round.memberIds.forEach((tokenId) => {
+    if (round.results.has(tokenId) || getToken(tokenId)) return;
+    const state = runningStates[tokenId] || createState(tokenId, tokenId);
+    recordPushRoundEvent(state, "unavailable", "账号已从列表移除");
+    campaignTokenIds.value = campaignTokenIds.value.filter((id) => id !== tokenId);
+  });
+}
+
+function resetPushRoundProgress(tokenId) {
+  pushRoundProgress.delete(tokenId);
+}
+
+function cancelPushRoundTracking() {
+  activePushRound = null;
+  pushRoundProgress.clear();
+  pushRoundFinalizeScheduled = false;
 }
 
 function getWebSocketStatus(tokenId) {
@@ -865,6 +1106,7 @@ function applyLevel(state, level, serverBossName = "") {
   const previousLevel = Number(state.level || 0);
   const nextLevel = Number(level) || 0;
   if (nextLevel > 0) state.level = nextLevel;
+  updatePushRoundCheckpointLevel(state);
 
   if (previousLevel > 0 && state.level !== previousLevel) {
     state.sameLevelFailures = 0;
@@ -1138,7 +1380,7 @@ async function drainQueue() {
   }
 }
 
-async function enterReconnectCooldown(state, error) {
+async function enterReconnectCooldown(state, error, options = {}) {
   if (
     !state
     || preemptionActive.value
@@ -1147,7 +1389,10 @@ async function enterReconnectCooldown(state, error) {
     || state.failureLocked
     || state.rotationPending
   ) return;
-  const delayMs = safeReconnectMinutes.value * 60 * 1000;
+  const requestedDelayMs = Number(options.delayMs);
+  const delayMs = Number.isFinite(requestedDelayMs) && requestedDelayMs > 0
+    ? requestedDelayMs
+    : safeReconnectMinutes.value * 60 * 1000;
   state.lastError = sanitizeError(error || "异常断线");
   state.reconnectDelayMs = delayMs;
   state.reconnectAt = Date.now() + delayMs;
@@ -1157,10 +1402,11 @@ async function enterReconnectCooldown(state, error) {
   state.running = false;
   state.countdown = 0;
   removeFromQueue(state.tokenId);
+  const defaultMessage = `疑似顶号/异常断线，${safeReconnectMinutes.value} 分钟后重新排队（不占在线名额）`;
   addLog(
     state.tokenId,
     state.tokenName,
-    `疑似顶号/异常断线，${safeReconnectMinutes.value} 分钟后重新排队（不占在线名额）`,
+    options.logMessage || defaultMessage,
     "warning",
   );
   try {
@@ -1337,6 +1583,11 @@ function lockForLevelFailures(state) {
     `同一关卡连续失败 ${state.sameLevelFailures} 次，已锁停；仅可手动继续`,
     "error",
   );
+  recordPushRoundEvent(
+    state,
+    "blocked",
+    `同一关卡连续失败 ${state.sameLevelFailures} 次`,
+  );
 }
 
 function rotateAfterWins(state) {
@@ -1382,14 +1633,22 @@ async function runOneBattle(tokenId, tokenName, state, runId, signal) {
     state.consecutiveErrors += 1;
     state.lastError = sanitizeError(error);
     addLog(tokenId, tokenName, `计算战斗时间异常：${state.lastError}`, "error");
-    return { success: false, retryable: true };
+    return {
+      success: false,
+      cooldownMs: BATTLE_TIME_RETRY_DELAY_MS,
+      cooldownReason: state.lastError,
+    };
   }
 
   if (battleTime <= 0) {
     state.consecutiveErrors += 1;
     state.lastError = "服务器未返回有效战斗时间";
     addLog(tokenId, tokenName, state.lastError, "warning");
-    return { success: false, retryable: true };
+    return {
+      success: false,
+      cooldownMs: BATTLE_TIME_RETRY_DELAY_MS,
+      cooldownReason: state.lastError,
+    };
   }
 
   state.totalTime = battleTime;
@@ -1520,8 +1779,24 @@ async function runAccountSession(tokenId, runId, signal) {
         await enterReconnectCooldown(state, result.error);
         break;
       }
+      if (result.cooldownMs) {
+        await enterReconnectCooldown(
+          state,
+          result.cooldownReason || "计算战斗时间异常",
+          {
+            delayMs: result.cooldownMs,
+            logMessage: "计算战斗时间异常，暂停推图 1 分钟后重新创建会话并继续",
+          },
+        );
+        break;
+      }
 
       if (result.success && state.roundWins >= safeWinLimit.value) {
+        recordPushRoundEvent(
+          state,
+          "completed",
+          `达到本轮 ${state.roundWins} 胜`,
+        );
         if (hasQueuedReplacement(tokenId)) {
           rotateAfterWins(state);
           break;
@@ -1540,6 +1815,7 @@ async function runAccountSession(tokenId, runId, signal) {
         state.manualStopped = true;
         state.stopFlag = true;
         state.status = STATUS.STOPPED;
+        recordPushRoundEvent(state, "stopped", "自动继续已关闭");
         addLog(tokenId, tokenName, "自动继续已关闭，单场结束后停止", "warning");
         break;
       }
@@ -1945,6 +2221,7 @@ function startSelected() {
     state.stopFlag = false;
     if (enqueue(tokenId)) queued += 1;
   });
+  activatePushRoundTracking(campaignTokenIds.value);
   message.success(`已加入推图队列 ${queued} 个${skipped ? `，失败锁停跳过 ${skipped} 个` : ""}`);
   updatePushPresence();
   requestSchedule();
@@ -1962,7 +2239,9 @@ function manualContinue(tokenId) {
     tokenStore.closeWebSocketConnection(tokenId);
   } catch {}
   resetStateForManualRun(state);
+  resetPushRoundProgress(tokenId);
   addToCampaign(tokenId);
+  activatePushRoundTracking([tokenId]);
   enqueue(tokenId, { front: true });
   addLog(tokenId, state.tokenName, "已手动解除停止状态并重新排队", "info");
 }
@@ -1981,6 +2260,7 @@ function stopOne(tokenId, { silent = false } = {}) {
   state.reconnectAt = 0;
   state.reconnectDelayMs = 0;
   state.status = STATUS.STOPPED;
+  recordPushRoundEvent(state, "stopped", "手动停止");
   removeFromQueue(tokenId);
   campaignTokenIds.value = campaignTokenIds.value.filter((id) => id !== tokenId);
   if (!silent) addLog(tokenId, state.tokenName, "手动停止推图", "warning");
@@ -1997,17 +2277,85 @@ function stopSelected() {
 }
 
 function clearSelection() {
-  const ids = new Set([
-    ...selectedTokenIds.value,
-    ...campaignTokenIds.value,
-    ...Object.keys(runningStates),
-  ]);
-  ids.forEach((tokenId) => stopOne(tokenId, { silent: true }));
-  queueOrder.value = [];
-  campaignTokenIds.value = [];
   selectedTokenIds.value = [];
   selectedGroupIds.value = [];
-  Object.keys(runningStates).forEach((tokenId) => delete runningStates[tokenId]);
+}
+
+function confirmResetAllAccountStates() {
+  if (preemptionActive.value) {
+    message.warning("批量日常正在抢占推图，请等待任务完成后再重置状态");
+    return;
+  }
+
+  dialog.warning({
+    title: "重置全部账号状态",
+    content: "将停止所有推图会话、关闭相关连接，并清除排队、冷却、锁停和统计状态。当前账号选择会保留，是否继续？",
+    positiveText: "确认重置",
+    negativeText: "取消",
+    onPositiveClick: () => resetAllAccountStates(),
+  });
+}
+
+async function resetAllAccountStates() {
+  if (resettingAllStates.value) return;
+  if (preemptionActive.value) {
+    message.warning("批量日常正在抢占推图，请等待任务完成后再重置状态");
+    return;
+  }
+
+  resettingAllStates.value = true;
+  const ids = new Set([
+    ...campaignTokenIds.value,
+    ...Object.keys(runningStates),
+    ...sessionControllers.keys(),
+    ...sessionPromises.keys(),
+  ]);
+
+  try {
+    schedulerPending = false;
+    cancelPushRoundTracking();
+    queueOrder.value = [];
+    campaignTokenIds.value = [];
+
+    ids.forEach((tokenId) => {
+      const state = runningStates[tokenId];
+      if (state) {
+        state.runId = ++runSerial;
+        state.stopFlag = true;
+        state.manualStopped = true;
+        state.running = false;
+        state.slotHeld = false;
+        state.reconnectAt = 0;
+        state.reconnectDelayMs = 0;
+      }
+      const controller = sessionControllers.get(tokenId);
+      if (controller && !controller.signal.aborted) {
+        controller.abort(createAbortError("重置全部账号状态"));
+      }
+    });
+
+    const runningPromises = [...ids]
+      .map((tokenId) => sessionPromises.get(tokenId))
+      .filter(Boolean);
+    await Promise.allSettled(runningPromises);
+
+    await Promise.allSettled(
+      [...ids].map(async (tokenId) => {
+        setManagedReconnect(tokenId, true);
+        await closeConnectionAndWait(tokenId);
+      }),
+    );
+
+    sessionControllers.clear();
+    sessionPromises.clear();
+    Object.keys(runningStates).forEach((tokenId) => delete runningStates[tokenId]);
+    clearPreemptionSnapshot();
+    updatePushPresence();
+    addLog("system", "系统", `已重置 ${ids.size} 个账号的全部推图状态，当前选择已保留`, "warning");
+    message.success(`已重置 ${ids.size} 个账号状态，可重新开始推图`);
+  } finally {
+    resettingAllStates.value = false;
+  }
 }
 
 function canManualContinue(card) {
@@ -2103,11 +2451,13 @@ onMounted(() => {
   tickTimer = setInterval(() => {
     tickNow.value = Date.now();
     processCooldowns();
+    reconcilePushRoundAccounts();
   }, 1000);
 });
 
 onBeforeUnmount(() => {
   destroyed = true;
+  cancelPushRoundTracking();
   unsubscribePreemption?.();
   unsubscribeResume?.();
   unsubscribePreemption = null;

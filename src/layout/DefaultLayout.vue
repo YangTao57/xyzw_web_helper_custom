@@ -196,7 +196,7 @@
     </n-drawer>
     <div class="main">
       <router-view v-slot="{ Component }">
-        <keep-alive include="BatchDailyTasks,PushingLevels">
+        <keep-alive :include="cachedViewNames">
           <component :is="Component" />
         </keep-alive>
       </router-view>
@@ -224,16 +224,25 @@ import {
   ArrowUpCircle,
 } from "@vicons/ionicons5";
 
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { useMessage } from 'naive-ui'
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import { isNowInLegionWarTime } from '@/utils/clubBattleUtils'
 
 const tokenStore = useTokenStore();
+const route = useRoute();
 const router = useRouter();
 const message = useMessage();
 
 const isMobileMenuOpen = ref(false);
+const cachedViewNames = computed(() => {
+  const isTaskWorkspace = ["BatchDailyTasks", "PushingLevels"].includes(
+    String(route.name || ""),
+  );
+  return isTaskWorkspace
+    ? ["BatchDailyTasks", "PushingLevels"]
+    : ["BatchDailyTasks"];
+});
 
 const userMenuOptions = [
   {
