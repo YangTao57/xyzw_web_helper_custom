@@ -1,5 +1,10 @@
 import { HERO_DICT } from "@/utils/HeroList";
 import { PEACH_TASKS } from "@/utils/PeachTaskIds";
+import {
+  GENIE_UNLOCK_LEVEL,
+  getMainStageLevel,
+  meetsMainStageRequirement,
+} from "@/utils/gameFeatureUnlocks";
 
 /**
  * 开箱、钓鱼、招募类任务
@@ -624,6 +629,17 @@ export function createTasksItem(deps) {
         
         // 解析灯神进度和扫荡券
         const role = roleInfoRes?.role || roleInfoRes?.data?.role || {};
+        const mainStageLevel = getMainStageLevel(role);
+        if (!meetsMainStageRequirement(role, GENIE_UNLOCK_LEVEL)) {
+          tokenStatus.value[tokenId] = "skipped";
+          addLog({
+            time: new Date().toLocaleTimeString(),
+            message: `${token.name} 主线 ${mainStageLevel} 关，灯神挑战需达到 ${GENIE_UNLOCK_LEVEL} 关，已跳过`,
+            type: "warning",
+          });
+          return;
+        }
+
         const genieData = role.genie || {};
         // 扫荡券 ID 1021
         const sweepTicketCount = role.items?.[1021]?.quantity || 0;

@@ -1,4 +1,27 @@
 import { isDungeonOpen, merchantConfig, goldItemsConfig } from "@/utils/dreamConstants";
+import { extractDreamBattleTeam } from "@/utils/dreamTeam";
+import {
+  DREAM_UNLOCK_LEVEL,
+  getMainStageLevel,
+  meetsMainStageRequirement,
+} from "@/utils/gameFeatureUnlocks";
+
+const formatTaskError = (error) => {
+  if (error?.message) return error.message;
+  if (typeof error === "string") return error;
+
+  const details = [];
+  if (error?.code !== undefined) details.push(`code=${error.code}`);
+  if (error?.hint) details.push(`hint=${error.hint}`);
+  if (details.length > 0) return details.join(", ");
+
+  try {
+    const serialized = JSON.stringify(error);
+    return serialized && serialized !== "{}" ? serialized : "未知错误";
+  } catch {
+    return String(error || "未知错误");
+  }
+};
 
 /**
  * 宝库、梦境类任务
@@ -194,6 +217,7 @@ export function createTasksDungeon(deps) {
       if (shouldStop.value) return;
       tokenStatus.value[tokenId] = "running";
       const token = tokens.value.find((t) => t.id === tokenId);
+      let mainStageLevel = null;
       try {
         addLog({
           time: new Date().toLocaleTimeString(),
@@ -202,7 +226,24 @@ export function createTasksDungeon(deps) {
         });
         await ensureConnection(tokenId);
         if (shouldStop.value) return;
-        const mjbattleTeam = { 0: 107 };
+
+        const roleInfo = await tokenStore.sendMessageWithPromise(
+          tokenId,
+          "role_getroleinfo",
+          {},
+          5000,
+        );
+        mainStageLevel = getMainStageLevel(roleInfo);
+        if (!meetsMainStageRequirement(roleInfo, DREAM_UNLOCK_LEVEL)) {
+          tokenStatus.value[tokenId] = "skipped";
+          addLog({
+            time: new Date().toLocaleTimeString(),
+            message: `${token.name} 主线 ${mainStageLevel} 关，咸王梦境需达到 ${DREAM_UNLOCK_LEVEL} 关，已跳过`,
+            type: "warning",
+          });
+          return;
+        }
+
         const dayOfWeek = new Date().getDay();
         if (
           dayOfWeek === 0 ||
@@ -210,11 +251,22 @@ export function createTasksDungeon(deps) {
           dayOfWeek === 3 ||
           dayOfWeek === 4
         ) {
+          const presetTeamInfo = await tokenStore.sendMessageWithPromise(
+            tokenId,
+            "presetteam_getinfo",
+            {},
+            8000,
+          );
+          const dreamBattleTeam = extractDreamBattleTeam(presetTeamInfo);
+          if (!dreamBattleTeam) {
+            throw new Error("未能读取当前预设阵容，已停止发送梦境请求");
+          }
+
           await tokenStore.sendMessageWithPromise(
             tokenId,
             "dungeon_selecthero",
-            { battleTeam: mjbattleTeam },
-            5000,
+            { battleTeam: dreamBattleTeam },
+            8000,
           );
           await new Promise((r) => setTimeout(r, 500));
           tokenStatus.value[tokenId] = "completed";
@@ -224,18 +276,20 @@ export function createTasksDungeon(deps) {
             type: "success",
           });
         } else {
+          tokenStatus.value[tokenId] = "skipped";
           addLog({
             time: new Date().toLocaleTimeString(),
             message: `=== ${token.name} 当前未在开放时间 ===`,
-            type: "error",
+            type: "warning",
           });
         }
       } catch (error) {
         console.error(error);
         tokenStatus.value[tokenId] = "failed";
+        const errorMessage = formatTaskError(error);
         addLog({
           time: new Date().toLocaleTimeString(),
-          message: `${token.name} 咸王梦境失败: ${error.message || "未知错误"}`,
+          message: `${token.name} 咸王梦境失败 [关卡=${mainStageLevel ?? "未知"}, cmd=dungeon_selecthero]: ${errorMessage}`,
           type: "error",
         });
       } finally {

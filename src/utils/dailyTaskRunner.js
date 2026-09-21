@@ -1,4 +1,11 @@
 import { useTokenStore } from "@/stores/tokenStore";
+import { extractDreamBattleTeam } from "@/utils/dreamTeam";
+import {
+  DREAM_UNLOCK_LEVEL,
+  GENIE_UNLOCK_LEVEL,
+  getMainStageLevel,
+  meetsMainStageRequirement,
+} from "@/utils/gameFeatureUnlocks";
 
 // 辅助函数
 const pickArenaTargetId = (targets) => {
@@ -201,6 +208,7 @@ export class DailyTaskRunner {
 
     // 读取并保存当前阵容信息
     let originalFormation = null;
+    let dreamBattleTeam = null;
     try {
       this.log("读取当前阵容信息...");
       const teamInfo = await this.executeGameCommand(
@@ -210,6 +218,7 @@ export class DailyTaskRunner {
         "获取当前阵容信息",
       );
       originalFormation = teamInfo?.presetTeamInfo?.useTeamId;
+      dreamBattleTeam = extractDreamBattleTeam(teamInfo);
       this.log(`当前阵容: ${originalFormation}`);
     } catch (error) {
       this.log(`读取当前阵容失败: ${error.message}`, "warning");
@@ -219,6 +228,15 @@ export class DailyTaskRunner {
     const isTaskCompleted = (taskId) => completedTasks[taskId] === -1;
     const statistics = roleData.statistics ?? {};
     const statisticsTime = roleData.statisticsTime ?? {};
+    const mainStageLevel = getMainStageLevel(roleData);
+    const dreamUnlocked = meetsMainStageRequirement(
+      roleData,
+      DREAM_UNLOCK_LEVEL,
+    );
+    const genieUnlocked = meetsMainStageRequirement(
+      roleData,
+      GENIE_UNLOCK_LEVEL,
+    );
 
     const taskList = [];
 
@@ -572,33 +590,40 @@ export class DailyTaskRunner {
       }
     }
 
-    const kingdoms = ["魏国", "蜀国", "吴国", "群雄"];
-    for (let gid = 1; gid <= 4; gid++) {
-      if (isTodayAvailable(statisticsTime[`genie:daily:free:${gid}`])) {
+    if (genieUnlocked) {
+      const kingdoms = ["魏国", "蜀国", "吴国", "群雄"];
+      for (let gid = 1; gid <= 4; gid++) {
+        if (isTodayAvailable(statisticsTime[`genie:daily:free:${gid}`])) {
+          taskList.push({
+            name: `${kingdoms[gid - 1]}灯神免费扫荡`,
+            execute: () =>
+              this.executeGameCommand(
+                tokenId,
+                "genie_sweep",
+                { genieId: gid },
+                `${kingdoms[gid - 1]}灯神免费扫荡`,
+              ),
+          });
+        }
+      }
+
+      for (let i = 0; i < 3; i++) {
         taskList.push({
-          name: `${kingdoms[gid - 1]}灯神免费扫荡`,
+          name: `领取免费扫荡卷 ${i + 1}/3`,
           execute: () =>
             this.executeGameCommand(
               tokenId,
-              "genie_sweep",
-              { genieId: gid },
-              `${kingdoms[gid - 1]}灯神免费扫荡`,
+              "genie_buysweep",
+              {},
+              `领取免费扫荡卷 ${i + 1}`,
             ),
         });
       }
-    }
-
-    for (let i = 0; i < 3; i++) {
-      taskList.push({
-        name: `领取免费扫荡卷 ${i + 1}/3`,
-        execute: () =>
-          this.executeGameCommand(
-            tokenId,
-            "genie_buysweep",
-            {},
-            `领取免费扫荡卷 ${i + 1}`,
-          ),
-      });
+    } else {
+      this.log(
+        `主线 ${mainStageLevel} 关，灯神挑战需达到 ${GENIE_UNLOCK_LEVEL} 关，已跳过灯神相关日常`,
+        "warning",
+      );
     }
 
     // 6. 黑市
@@ -617,27 +642,42 @@ export class DailyTaskRunner {
 
     // 咸王梦境
     const mengyandayOfWeek = new Date().getDay();
-    if (
-      (mengyandayOfWeek === 0) |
-      (mengyandayOfWeek === 1) |
-      (mengyandayOfWeek === 3) |
-      (mengyandayOfWeek === 4)
-    ) {
-      const mjbattleTeam = { 0: 107 };
+    const isDreamOpenDay = [0, 1, 3, 4].includes(mengyandayOfWeek);
+    if (isDreamOpenDay && dreamUnlocked) {
       taskList.push({
         name: "咸王梦境",
-        execute: () =>
-          this.executeGameCommand(
+        execute: async () => {
+          if (!dreamBattleTeam) {
+            const presetTeamInfo = await this.executeGameCommand(
+              tokenId,
+              "presetteam_getinfo",
+              {},
+              "重新读取梦境阵容",
+            );
+            dreamBattleTeam = extractDreamBattleTeam(presetTeamInfo);
+          }
+          if (!dreamBattleTeam) {
+            throw new Error("未能读取当前预设阵容，已停止发送梦境请求");
+          }
+
+          return this.executeGameCommand(
             tokenId,
             "dungeon_selecthero",
-            { battleTeam: mjbattleTeam },
+            { battleTeam: dreamBattleTeam },
             "咸王梦境",
-          ),
+          );
+        },
       });
+    } else if (isDreamOpenDay && !dreamUnlocked) {
+      this.log(
+        `主线 ${mainStageLevel} 关，咸王梦境需达到 ${DREAM_UNLOCK_LEVEL} 关，已跳过`,
+        "warning",
+      );
     }
 
     // 深海灯神
     if (
+      genieUnlocked &&
       mengyandayOfWeek === 1 &&
       isTodayAvailable(statisticsTime[`genie:daily:free:5`])
     ) {

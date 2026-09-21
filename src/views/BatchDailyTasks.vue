@@ -5997,6 +5997,9 @@ const getStatusType = (tokenId) => {
   const status = tokenStatus.value[tokenId];
   if (status === "completed") return "success";
   if (status === "failed") return "error";
+  if (status === "partial" || status === "stopped") return "warning";
+  if (status === "skipped") return "default";
+  if (status === "unavailable") return "error";
   if (status === "running") return "info";
   return "default";
 };
@@ -6005,6 +6008,10 @@ const getStatusText = (tokenId) => {
   const status = tokenStatus.value[tokenId];
   if (status === "completed") return "已完成";
   if (status === "failed") return "失败";
+  if (status === "partial") return "部分异常";
+  if (status === "skipped") return "已跳过";
+  if (status === "stopped") return "已停止";
+  if (status === "unavailable") return "不可用";
   if (status === "running") return "执行中";
   return "等待中";
 };
