@@ -47,6 +47,102 @@ const errorCodeMap = {
   1500010: "已经全部通关",
 };
 
+
+
+
+// DREAM_PRODUCTION_V5
+const dreamProductionWsDebug = () => {
+  try { return globalThis.localStorage?.getItem("dream_debug_verbose") === "true"; }
+  catch (_) { return false; }
+};
+const dreamProductionQuietCommands = new Set([
+  "fight_startdungeon", "fight_startdungeonresp", "dungeon_selecthero", "dungeon_buymerchant", "dungeon_buymerchantresp",
+]);
+const dreamProductionWsQuiet = (cmd) => !dreamProductionWsDebug()
+  && dreamProductionQuietCommands.has(typeof cmd === "string" ? cmd.toLowerCase() : cmd);
+const dreamProductionPacketQuiet = (packet, promises) => dreamProductionWsQuiet(packet?.cmd)
+  || dreamProductionWsQuiet(promises?.[packet?.resp]?.originalCmd);
+
+// DREAM_ROUND_FIX_V4
+// DREAM_FINAL_V3
+// DREAM_STATE_FIX_V2
+// DREAM_DIAGNOSTICS_V1
+const dreamV4WireCommands = new Set(["dungeon_selecthero", "fight_startdungeon", "role_getroleinfo", "fight_startlevel", "dungeon_buymerchant"]);
+const dreamV4PacketHint = (packet) => {
+  // 仓库ProtoMsg没有hint getter；只读取原始报文中的这个字段。
+  const value = packet.hint ?? packet._raw?.hint;
+  return typeof value === "string" ? value.slice(0, 500) : typeof value === "number" ? value : undefined;
+};
+const dreamV4HeaderError = (packet) => {
+  const value = packet.error ?? packet._raw?.error;
+  if (typeof value === "string") return value.slice(0, 500);
+  if (typeof value === "number" || typeof value === "boolean") return value;
+  if (!value || typeof value !== "object") return undefined;
+  const result = {};
+  for (const key of ["code", "message", "msg", "reason", "desc", "hint", "tip"]) {
+    if (typeof value[key] === "string") result[key] = value[key].slice(0, 500);
+    else if (typeof value[key] === "number") result[key] = value[key];
+  }
+  return result;
+};
+const dreamV4WireKeys = (body) => body && typeof body === "object"
+  ? Object.keys(body).filter((key) => !/token|password|cookie|session|authorization|secret|ticket/i.test(key)).slice(0, 20) : [];
+const dreamV4WireRequest = (raw, decodedBody) => {
+  const preview = {};
+  if (decodedBody && typeof decodedBody === "object") {
+    for (const key of ["heroId", "battleVersion", "id", "index", "pos"]) {
+      const value = decodedBody[key];
+      if (value === null || typeof value === "number" || (typeof value === "string" && /^\d{1,15}$/.test(value))) preview[key] = value;
+    }
+    if (decodedBody.battleTeam && typeof decodedBody.battleTeam === "object") {
+      preview.battleTeam = {};
+      for (const [key, value] of Object.entries(decodedBody.battleTeam).slice(0, 5)) {
+        if (/^[0-4]$/.test(key) && (typeof value === "number" || (typeof value === "string" && /^\d{1,9}$/.test(value)))) preview.battleTeam[key] = value;
+      }
+    }
+  }
+  return { cmd: raw.cmd, seq: raw.seq, ack: raw.ack, time: raw.time,
+    decoded: decodedBody !== undefined && decodedBody !== null && typeof decodedBody === "object",
+    bodyKeys: dreamV4WireKeys(decodedBody), body: preview };
+};
+const dreamV4ErrorBody = (packet) => {
+  const body = packet.rawData ?? packet.decodedBody ?? packet.body;
+  const detail = {};
+  if (body && typeof body === "object") {
+    for (const key of ["code", "errorCode", "errCode", "message", "reason", "desc", "tip", "hint"]) {
+      const value = body[key];
+      if (typeof value === "number" || typeof value === "boolean") detail[key] = value;
+      else if (typeof value === "string") detail[key] = value.slice(0, 500);
+    }
+  }
+  return detail;
+};
+const dreamDiagnosticWire = (packet, promiseData, requestSeq, matchMode) => ({
+  code: packet.code, hint: dreamV4PacketHint(packet), headerError: dreamV4HeaderError(packet),
+  requestCmd: promiseData.originalCmd, responseCmd: packet.cmd,
+  requestSeq: Number(requestSeq), resp: packet.resp, matchMode,
+  serverTime: packet.time, ack: packet.ack,
+  request: promiseData.dreamRequest,
+  responseBodyKeys: dreamV4WireKeys(packet.rawData ?? packet.decodedBody ?? packet.body),
+  serverError: packet.code ? dreamV4ErrorBody(packet) : undefined,
+});
+const dreamDiagnosticServerError = (packet, promiseData, requestSeq, matchMode) => {
+  const errorDesc = errorCodeMap[packet.code] || dreamV4PacketHint(packet) || "未知错误";
+  const error = new Error(`服务器错误: ${packet.code} - ${errorDesc}`);
+  Object.assign(error, dreamDiagnosticWire(packet, promiseData, requestSeq, matchMode));
+  return error;
+};
+const dreamDiagnosticAttach = (body, packet, promiseData, requestSeq, matchMode) => {
+  if (!dreamV4WireCommands.has(promiseData.originalCmd) || !body || typeof body !== "object") return body;
+  try {
+    Object.defineProperty(body, "__dreamDiagnostic", {
+      value: dreamDiagnosticWire(packet, promiseData, requestSeq, matchMode),
+      configurable: true, enumerable: false,
+    });
+  } catch (_) { /* 不改变冻结响应对象的既有行为 */ }
+  return body;
+};
+
 // 事件节流定义表，根据实际需要调整命令和节流时间
 const CmdDebounceMap = {
   role_getroleinfo: 1000,
@@ -526,7 +622,7 @@ export class XyzwWebSocketClient {
 
               // 处理消息体解码（ProtoMsg会自动解码）
               if (packet instanceof Object && packet.rawData !== undefined) {
-                gameLogger.verbose(
+                if (!dreamProductionPacketQuiet(packet, this.promises)) gameLogger.verbose(
                   "ProtoMsg Blob消息，使用rawData:",
                   packet.rawData,
                 );
@@ -537,7 +633,7 @@ export class XyzwWebSocketClient {
                     const bodyBytes = this.convertToUint8Array(packet.body);
                     if (bodyBytes) {
                       const decodedBody = this.utils.bon.decode(bodyBytes);
-                      gameLogger.debug(
+                      if (!dreamProductionPacketQuiet(packet, this.promises)) gameLogger.debug(
                         "BON Blob解码成功:",
                         packet.cmd,
                         decodedBody,
@@ -590,13 +686,13 @@ export class XyzwWebSocketClient {
           packet = evt.data;
         }
 
-        if (this.showMsg) {
+        if (this.showMsg && !dreamProductionPacketQuiet(packet, this.promises)) {
           gameLogger.verbose("收到消息:", packet);
         }
 
         // 处理消息体解码（ProtoMsg会自动解码）
         if (packet instanceof Object && packet.rawData !== undefined) {
-          gameLogger.verbose("ProtoMsg消息，使用rawData:", packet.rawData);
+          if (!dreamProductionPacketQuiet(packet, this.promises)) gameLogger.verbose("ProtoMsg消息，使用rawData:", packet.rawData);
         } else {
           // 处理可能存在_raw包装的情况
           const actualPacket = packet._raw || packet;
@@ -619,7 +715,7 @@ export class XyzwWebSocketClient {
                 const bodyBytes = this.convertToUint8Array(actualPacket.body);
                 if (bodyBytes) {
                   const decodedBody = this.utils.bon.decode(bodyBytes);
-                  gameLogger.debug(
+                  if (!dreamProductionPacketQuiet(packet, this.promises)) gameLogger.debug(
                     "BON解码成功:",
                     actualPacket.cmd || packet.cmd,
                     decodedBody,
@@ -918,8 +1014,13 @@ export class XyzwWebSocketClient {
 
       // 超时处理
       const timer = setTimeout(() => {
+        const pending = this.promises[requestSeq];
         delete this.promises[requestSeq];
-        reject(new Error(`请求超时: ${cmd} (${timeoutMs}ms)`));
+        const timeoutError = new Error(`请求超时: ${cmd} (${timeoutMs}ms)`);
+        if (dreamV4WireCommands.has(cmd)) {
+          Object.assign(timeoutError, { requestCmd: cmd, requestSeq, matchMode: "timeout", request: pending?.dreamRequest });
+        }
+        reject(timeoutError);
       }, timeoutMs);
 
       // 发送消息，直接传递seq
@@ -1004,7 +1105,11 @@ export class XyzwWebSocketClient {
         // 发送前日志（仅标准五段）
         if (raw && raw.cmd !== "_sys/ack") {
           const decodedBody = this.decodeBodyForLog(raw.body);
-          wsLogger.info("📤 发送报文", {
+          const pending = this.promises[task.seq];
+          if (pending && dreamV4WireCommands.has(task.cmd)) {
+            pending.dreamRequest = dreamV4WireRequest(raw, decodedBody);
+          }
+          if (!dreamProductionWsQuiet(task.cmd)) wsLogger.info("📤 发送报文", {
             cmd: raw.cmd,
             ack: raw.ack ?? 0,
             seq: raw.seq ?? 0,
@@ -1019,7 +1124,7 @@ export class XyzwWebSocketClient {
         const bin = this.registry.encodePacket(raw);
         this.socket?.send(bin);
 
-        if (this.showMsg || task.cmd === "heart_beat") {
+        if ((this.showMsg || task.cmd === "heart_beat") && !dreamProductionWsQuiet(task.cmd)) {
           wsLogger.wsMessage("local", task.cmd, false);
           if (this.showMsg) {
             wsLogger.verbose("原始数据:", raw);
@@ -1077,14 +1182,10 @@ export class XyzwWebSocketClient {
             : packet.body;
 
       if (packet.code === 0 || packet.code === undefined) {
-        promiseData.resolve(responseBody || packet);
+        promiseData.resolve(dreamDiagnosticAttach(responseBody || packet, packet, promiseData, packet.resp, "resp"));
       } else {
-        // 获取错误描述
-        const errorDesc =
-          errorCodeMap[packet.code] || packet.hint || "未知错误";
-
         promiseData.reject(
-          new Error(`服务器错误: ${packet.code} - ${errorDesc}`),
+          dreamDiagnosticServerError(packet, promiseData, packet.resp, "resp"),
         );
       }
       return;
@@ -1098,6 +1199,8 @@ export class XyzwWebSocketClient {
     // 命令到响应的映射 - 处理响应命令与原始命令不匹配的情况
     const responseToCommandMap = {
       // 1:1 响应映射（优先级高）
+      dungeon_buymerchantresp: "dungeon_buymerchant",
+      fight_startdungeonresp: "fight_startdungeon",
       fight_startpvpresp: "fight_startpvp",
       activity_getresp: "activity_get",
       collection_goodslistresp: "collection_goodslist",
@@ -1230,6 +1333,7 @@ export class XyzwWebSocketClient {
         "genie_buysweep",
         "system_signinreward",
         "dungeon_selecthero",
+        "dungeon_buymerchant",
         "artifact_exchange",
         "hero_exchange",
         "hero_rebirth",
@@ -1265,14 +1369,10 @@ export class XyzwWebSocketClient {
         }
 
         if (packet.code === 0 || packet.code === undefined) {
-          promiseData.resolve(responseBody || packet);
+          promiseData.resolve(dreamDiagnosticAttach(responseBody || packet, packet, promiseData, requestId, "cmd-fallback"));
         } else {
-          // 获取错误描述
-          const errorDesc =
-            errorCodeMap[packet.code] || packet.hint || "未知错误";
-
           promiseData.reject(
-            new Error(`服务器错误: ${packet.code} - ${errorDesc}`),
+            dreamDiagnosticServerError(packet, promiseData, requestId, "cmd-fallback"),
           );
         }
         break;

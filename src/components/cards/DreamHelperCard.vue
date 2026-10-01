@@ -130,6 +130,9 @@ import {
   isDungeonOpen,
 } from "@/utils/dreamConstants";
 
+import { DREAM_UNLOCK_LEVEL } from "@/utils/gameFeatureUnlocks";
+
+// DREAM_PRODUCTION_V5
 const tokenStore = useTokenStore();
 const message = useMessage();
 
@@ -508,7 +511,9 @@ async function buyItem(merchantId, index, pos) {
       15000,
     );
 
-    return response && response.code === 0;
+    const body = response?._rawData ?? response?.data ?? response;
+    if (!body || (body.code !== undefined && Number(body.code) !== 0)) return false;
+    return response?.__dreamDiagnostic?.code === 0 || body.code === 0 || body.reward !== undefined;
   } catch (error) {
     console.error("购买商品失败:", error);
     return false;
@@ -527,8 +532,8 @@ async function batchBuySelected() {
     return;
   }
 
-  if (levelId.value < 4000) {
-    message.warning("关卡数小于4000，无法购买金币商品");
+  if (levelId.value < DREAM_UNLOCK_LEVEL) {
+    message.warning(`梦境购买需达到${DREAM_UNLOCK_LEVEL}关`);
     return;
   }
 
@@ -581,8 +586,8 @@ async function buyAllGoldItems() {
     return;
   }
 
-  if (levelId.value < 4000) {
-    message.warning("关卡数小于4000，无法购买金币商品");
+  if (levelId.value < DREAM_UNLOCK_LEVEL) {
+    message.warning(`梦境购买需达到${DREAM_UNLOCK_LEVEL}关`);
     return;
   }
 
@@ -633,8 +638,8 @@ async function buyAllGoldFishItems() {
     return;
   }
 
-  if (levelId.value < 4000) {
-    message.warning("关卡数小于4000，无法购买金币商品");
+  if (levelId.value < DREAM_UNLOCK_LEVEL) {
+    message.warning(`梦境购买需达到${DREAM_UNLOCK_LEVEL}关`);
     return;
   }
 
