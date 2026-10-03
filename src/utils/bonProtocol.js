@@ -828,9 +828,9 @@ export function getEnc(name) {
 export function encode(obj, enc) {
   let bytes = bon.encode(obj, false);
   const out = enc.encrypt(bytes);
-  return out.buffer.byteLength === out.length
+  return out.buffer.byteLength === out.length && out.byteOffset === 0
     ? out.buffer
-    : out.buffer.slice(0, out.length);
+    : out.buffer.slice(out.byteOffset, out.byteOffset + out.length);
 }
 
 /** 对外：parse（解密 → bon.decode → ProtoMsg） */

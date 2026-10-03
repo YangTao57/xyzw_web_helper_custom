@@ -374,6 +374,12 @@
                 </n-button>
                 <n-button
                   size="small"
+                  @click="openBlackMarketPurchaseModal"
+                >
+                  黑市清单配置
+                </n-button>
+                <n-button
+                  size="small"
                   @click="store_purchase"
                   :disabled="isRunning || selectedTokens.length === 0"
                 >
@@ -583,6 +589,12 @@
                   :disabled="isRunning || selectedTokens.length === 0"
                 >
                   批量招募
+                </n-button>
+                <n-button
+                  size="small"
+                  @click="openRedeemCodeModal"
+                >
+                  兑换码配置与兑换
                 </n-button>
                 <n-button
                   size="small"
@@ -1527,6 +1539,36 @@
           <n-button type="primary" @click="executeHelper">开始执行</n-button>
         </div>
       </div>
+    </n-modal>
+
+    <n-modal v-model:show="showRedeemCodeModal" preset="card" title="兑换码配置与兑换" style="width: 90%; max-width: 600px">
+      <n-alert type="info" style="margin-bottom: 12px">支持换行、空格、逗号或分号分隔；已兑换记录会自动跳过。保存后可加入定时任务。</n-alert>
+      <n-input v-model:value="redeemDraft.codes" type="textarea" placeholder="每行填写一个兑换码" :autosize="{ minRows: 6, maxRows: 12 }" />
+      <n-input v-model:value="redeemDraft.platform" placeholder="平台类型，默认 h5" style="margin-top: 12px" />
+      <n-space justify="end" style="margin-top: 16px">
+        <n-button @click="showRedeemCodeModal = false">取消</n-button>
+        <n-button @click="saveRedeemCodeConfig">保存配置</n-button>
+        <n-button type="primary" :disabled="isRunning || !selectedTokens.length || !redeemDraft.codes.trim()" @click="executeRedeemCodes">保存并兑换</n-button>
+      </n-space>
+    </n-modal>
+
+    <n-modal v-model:show="showBlackMarketPurchaseModal" preset="card" title="黑市采购清单配置" style="width: 94%; max-width: 760px">
+      <n-alert type="info" style="margin-bottom: 12px">保存配置供手动或定时同步使用。下发会替换所选账号的黑市清单，保留采购次数，不会立即购买。</n-alert>
+      <n-space style="margin-bottom: 12px">
+        <n-button @click="blackMarketDraft.push(createBlackMarketPurchaseEntry())">新增条目</n-button>
+        <n-button @click="blackMarketDraft = defaultBlackMarketPurchaseList.map(item => ({ ...item }))">填入常用清单</n-button>
+      </n-space>
+      <div v-for="(item, index) in blackMarketDraft" :key="index" style="display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px">
+        <n-select :value="item.itemId" :options="blackMarketItemOptions" filterable placeholder="选择物品" style="width: 200px" @update:value="value => Object.assign(item, createBlackMarketPurchaseEntry(value))" />
+        <n-input-number v-model:value="item.itemId" :min="1" :precision="0" placeholder="物品 ID" style="width: 140px" />
+        <n-input-number v-model:value="item.discount" :min="1" :max="10" :precision="0" placeholder="折扣 1–10" style="width: 140px" />
+        <n-button type="error" secondary @click="blackMarketDraft.splice(index, 1)">删除</n-button>
+      </div>
+      <n-space justify="end" style="margin-top: 16px">
+        <n-button @click="showBlackMarketPurchaseModal = false">取消</n-button>
+        <n-button @click="saveBlackMarketPurchaseConfig">保存配置</n-button>
+        <n-button type="primary" :disabled="isRunning || !selectedTokens.length || !blackMarketDraft.length" @click="executeBlackMarketSync">保存并下发到所选账号</n-button>
+      </n-space>
     </n-modal>
 
     <!-- Dream Buy Modal -->
@@ -2974,8 +3016,11 @@ import {
   createTasksLegacy,
   createTasksFootball,
   createTasksApex,
+  createTasksUpstreamExtras,
+  normalizeRedeemCodes,
 } from "@/utils/batch";
 
+import { blackMarketItemCatalog, createBlackMarketPurchaseEntry, defaultBlackMarketPurchaseList, normalizeBlackMarketPurchaseList } from "@/utils/batch/blackMarketConfig.js";
 import { merchantConfig, goldItemsConfig } from "@/utils/dreamConstants";
 
 // Initialize token store, message service, and task runner
@@ -3467,6 +3512,9 @@ const batchSettings = reactive({
   boxCount: 100,
   fishCount: 100,
   recruitCount: 100,
+  cdkCodes: "",
+  cdkPlatformType: "h5",
+  blackMarketPurchaseList: [],
   defaultBoxType: 2001,
   defaultFishType: 1,
   targetBoxPoints: 1000,
@@ -3550,6 +3598,12 @@ const clearPushPlusConfig = () => {
   }
 };
 
+const normalizeExtrasSettings = () => {
+  batchSettings.cdkCodes = typeof batchSettings.cdkCodes === "string" ? batchSettings.cdkCodes : "";
+  batchSettings.cdkPlatformType = typeof batchSettings.cdkPlatformType === "string" ? batchSettings.cdkPlatformType.trim() || "h5" : "h5";
+  batchSettings.blackMarketPurchaseList = normalizeBlackMarketPurchaseList(batchSettings.blackMarketPurchaseList);
+};
+
 // Load batch settings from localStorage
 const loadBatchSettings = () => {
   try {
@@ -3557,6 +3611,7 @@ const loadBatchSettings = () => {
     if (saved) {
       const parsed = JSON.parse(saved);
       Object.assign(batchSettings, parsed);
+      normalizeExtrasSettings();
     }
   } catch (error) {
     console.error("Failed to load batch settings:", error);
@@ -3637,6 +3692,7 @@ const taskGroupDefinitions = [
       "batcharenafight",
       "batchSmartSendCar",
       "batchClaimCars",
+      "store_syncpurchaseconfig",
       "store_purchase",
       "collection_claimfreereward",
       "batchGenieSweep",
@@ -3673,6 +3729,7 @@ const taskGroupDefinitions = [
       "batchClaimBoxPointReward",
       "batchFish",
       "batchRecruit",
+      "batchRedeemCodes",
       "legion_storebuygoods",
     ],
   },
@@ -4051,6 +4108,9 @@ const exportConfig = () => {
         boxCount: batchSettings.boxCount,
         fishCount: batchSettings.fishCount,
         recruitCount: batchSettings.recruitCount,
+        cdkCodes: batchSettings.cdkCodes,
+        cdkPlatformType: batchSettings.cdkPlatformType,
+        blackMarketPurchaseList: batchSettings.blackMarketPurchaseList,
         defaultBoxType: batchSettings.defaultBoxType,
         defaultFishType: batchSettings.defaultFishType,
         carMinColor: batchSettings.carMinColor,
@@ -4163,6 +4223,7 @@ const importConfig = async ({ file }) => {
         // Import batch settings if provided
         if (importData.batchSettings) {
           Object.assign(batchSettings, importData.batchSettings);
+          normalizeExtrasSettings();
           saveBatchSettings();
         }
 
@@ -4987,6 +5048,7 @@ const createScopedScheduledTaskFunctions = (scopedTokenStatus) => {
     ...createTasksArena(deps),
     ...createTasksStore(deps),
     ...createTasksLegacy(deps),
+    ...createTasksUpstreamExtras(deps),
   };
 };
 
@@ -5011,6 +5073,8 @@ const resolveScheduledTaskFunction = (taskName, options = {}) => {
         batchClaimBoxPointReward,
         batchFish,
         batchRecruit,
+        batchRedeemCodes,
+        store_syncpurchaseconfig,
         batchbaoku13,
         batchbaoku45,
         batchmengjing,
@@ -5576,6 +5640,52 @@ const executeHelper = () => {
   } else if (helperType.value === "pointsBox") {
     batchOpenBoxByPoints();
   }
+};
+
+// 弹窗使用独立草稿；取消不会改变正在执行或已保存的配置。
+const showRedeemCodeModal = ref(false);
+const showBlackMarketPurchaseModal = ref(false);
+const redeemDraft = reactive({ codes: "", platform: "h5" });
+const blackMarketDraft = ref([]);
+const blackMarketItemOptions = blackMarketItemCatalog.map(item => ({ label: item.label, value: item.itemId }));
+const persistExtras = (patch) => {
+  try {
+    localStorage.setItem("batchSettings", JSON.stringify({ ...batchSettings, ...patch }));
+    Object.assign(batchSettings, patch);
+    message.success("配置已保存");
+    return true;
+  } catch (error) { message.error(`保存失败：${error.message}`); return false; }
+};
+const openRedeemCodeModal = () => {
+  redeemDraft.codes = batchSettings.cdkCodes;
+  redeemDraft.platform = batchSettings.cdkPlatformType;
+  showRedeemCodeModal.value = true;
+};
+const saveRedeemCodeConfig = () => persistExtras({
+  cdkCodes: normalizeRedeemCodes(redeemDraft.codes).join("\n"),
+  cdkPlatformType: redeemDraft.platform.trim() || "h5",
+});
+const executeRedeemCodes = async () => {
+  if (isRunning.value || !selectedTokens.value.length || !normalizeRedeemCodes(redeemDraft.codes).length) return;
+  if (!saveRedeemCodeConfig()) return;
+  showRedeemCodeModal.value = false;
+  await batchRedeemCodes();
+};
+const openBlackMarketPurchaseModal = () => {
+  blackMarketDraft.value = normalizeBlackMarketPurchaseList(batchSettings.blackMarketPurchaseList);
+  showBlackMarketPurchaseModal.value = true;
+};
+const saveBlackMarketPurchaseConfig = () => {
+  if (blackMarketDraft.value.some(item => !Number.isInteger(item.itemId) || item.itemId < 1 || !Number.isInteger(item.discount) || item.discount < 1 || item.discount > 10)) {
+    message.error("请填写有效物品 ID 和 1–10 的整数折扣"); return false;
+  }
+  return persistExtras({ blackMarketPurchaseList: normalizeBlackMarketPurchaseList(blackMarketDraft.value) });
+};
+const executeBlackMarketSync = async () => {
+  if (isRunning.value || !selectedTokens.value.length || !blackMarketDraft.value.length) return;
+  if (!saveBlackMarketPurchaseConfig()) return;
+  showBlackMarketPurchaseModal.value = false;
+  await store_syncpurchaseconfig();
 };
 
 // Dream Buy Modal Logic
@@ -6415,6 +6525,8 @@ const createTaskDeps = (overrides = {}) => ({
   loadSettings,
   ...overrides,
 });
+
+const { batchRedeemCodes, store_syncpurchaseconfig } = createTasksUpstreamExtras(createTaskDeps());
 
 // 初始化任务模块
 const tasksHangUp = createTasksHangUp(createTaskDeps());

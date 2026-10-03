@@ -268,6 +268,10 @@
             </div>
           </n-tab-pane>
 
+          <n-tab-pane name="island" tab="盐场积分" display-directive="show:lazy">
+            <IslandPanelBoundary :key="tokenStore.selectedToken?.id" :active="activeTab === 'island'" />
+          </n-tab-pane>
+
           <n-tab-pane name="members" tab="成员" display-directive="show:lazy">
             <div class="members" ref="exportDom">
               <n-data-table
@@ -592,10 +596,11 @@
 </template>
 
 <script setup>
-import { ref, computed, onMounted, onUnmounted, h, reactive, watch, nextTick } from "vue";
+import { ref, computed, onMounted, onUnmounted, h, reactive, watch, nextTick, defineComponent, onErrorCaptured } from "vue";
 import { useMessage, useDialog, NDataTable, NModal, NAvatar, NTag, NDescriptions, NDescriptionsItem, NButton, NSpace, NIcon, NGrid, NGi, NStatistic, NThing, NAlert, NCollapse, NCollapseItem, NCard } from "naive-ui";
 import { useTokenStore } from "@/stores/tokenStore";
 import { Copy, Refresh, People, BarChart, Flame, Skull, Megaphone, Person, ShieldCheckmark } from "@vicons/ionicons5";
+import ClubIslandPanel from "./ClubIslandPanel.vue";
 import ClubHistoryRecords from "./ClubHistoryRecords.vue";
 import ClubWeirdTowerInfo from "./ClubWeirdTowerInfo.vue";
 import CarScoreInfo from "./CarScoreInfo.vue";
@@ -603,6 +608,17 @@ import { $emit } from "@/stores/events";
 import { HERO_DICT, legacycolor, HeroFillInfo, getLineupType, LINEUP_RULES } from "@/utils/HeroList";
 import html2canvas from 'html2canvas';
 import { downloadCanvasAsImage } from "@/utils/imageExport";
+
+const IslandPanelBoundary = defineComponent({
+  props: { active: Boolean },
+  setup(props) {
+    const error = ref("");
+    onErrorCaptured(cause => { error.value = String(cause?.message || cause); return false; });
+    return () => error.value
+      ? h(NAlert, { type: "error", title: "盐场面板暂不可用" }, { default: () => [error.value, h(NButton, { size: "small", onClick: () => { error.value = ""; } }, { default: () => "重试" })] })
+      : h(ClubIslandPanel, { active: props.active });
+  },
+});
 
 const tokenStore = useTokenStore();
 const message = useMessage();
@@ -1576,7 +1592,7 @@ const clubOverview = computed(() => {
   const currentBossId = boss.bossId || 0;
   const unfoughtBosses = [];
   for (let k = 1; k <= 150; k++) {
-    if (!tokenStore.gameData?.roleInfo?.role?.statistics[`lb:${k}`]) {
+    if (!tokenStore.gameData?.roleInfo?.role?.statistics?.[`lb:${k}`]) {
       unfoughtBosses.push(k);
     }
   }
