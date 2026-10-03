@@ -51,12 +51,26 @@ const getTodayBossId = () => {
 };
 
 export class DailyTaskRunner {
-  constructor(tokenStore, delaySettings = null) {
+  constructor(tokenStore, delaySettings = null, options = {}) {
     this.tokenStore = tokenStore;
     this.delaySettings = delaySettings || {
       commandDelay: 500,
       taskDelay: 500
     };
+    // BATCH_DAILY_WARNING_V1: single-account callers keep their existing policy.
+    this.errorClassifier = typeof options.classifyError === "function"
+      ? options.classifyError
+      : null;
+  }
+
+  classifyTaskError(error) {
+    return this.errorClassifier
+      ? this.errorClassifier(error)
+      : {
+          level: "error",
+          code: error?.code ?? null,
+          message: String(error?.message || error || "未知错误"),
+        };
   }
 
   log(message, type = "info") {
@@ -88,7 +102,8 @@ export class DailyTaskRunner {
       if (description) this.log(`${description} - 成功`, "success");
       return result;
     } catch (error) {
-      if (description) {
+      // The batch task loop owns failure/warning logs and results.
+      if (description && !this.errorClassifier) {
         const token = this.tokenStore.gameTokens.find((t) => t.id === tokenId);
         const tokenName = token?.name || tokenId;
         this.log(`[${tokenName}] ${description} - 失败: ${error.message}`, "error");
@@ -140,6 +155,7 @@ export class DailyTaskRunner {
       this.log(`成功切换到${formationName}${targetFormation}`, "success");
       return true;
     } catch (error) {
+      if (this.classifyTaskError(error).level === "warning") throw error;
       this.log(`阵容检查失败，尝试强制切换: ${error.message}`, "warning");
       try {
         await this.executeGameCommand(
@@ -150,6 +166,7 @@ export class DailyTaskRunner {
         );
         return true;
       } catch (fallbackError) {
+        if (this.classifyTaskError(fallbackError).level === "warning") throw fallbackError;
         this.log(`强制切换也失败: ${fallbackError.message}`, "error");
         throw fallbackError;
       }
@@ -190,7 +207,10 @@ export class DailyTaskRunner {
       roleInfoResp = await this.tokenStore.sendGetRoleInfo(tokenId);
       this.log("角色信息获取成功", "success");
     } catch (error) {
-      this.log(`获取角色信息失败: ${error.message}`, "error");
+      if (!this.errorClassifier) {
+        this.log(`获取角色信息失败: ${error.message}`, "error");
+      }
+      // Without role data, the batch entry point ends this account's run.
       throw error;
     }
 
@@ -209,6 +229,7 @@ export class DailyTaskRunner {
     // 读取并保存当前阵容信息
     let originalFormation = null;
     let dreamBattleTeam = null;
+    const preparationWarnings = [];
     try {
       this.log("读取当前阵容信息...");
       const teamInfo = await this.executeGameCommand(
@@ -221,7 +242,20 @@ export class DailyTaskRunner {
       dreamBattleTeam = extractDreamBattleTeam(teamInfo);
       this.log(`当前阵容: ${originalFormation}`);
     } catch (error) {
-      this.log(`读取当前阵容失败: ${error.message}`, "warning");
+      const classified = this.classifyTaskError(error);
+      if (classified.level === "warning") {
+        preparationWarnings.push({
+          name: "读取当前阵容",
+          status: "warning",
+          code: classified.code,
+          warning: classified.message,
+          requestCmd: error?.requestCmd,
+        });
+        const token = this.tokenStore.gameTokens.find((t) => t.id === tokenId);
+        this.log(`[${token?.name || tokenId}] 读取当前阵容 - 警告[${classified.code}]: ${classified.message}`, "warning");
+      } else {
+        this.log(`读取当前阵容失败: ${error.message}`, "warning");
+      }
     }
 
     const completedTasks = roleData.dailyTask?.complete ?? {};
@@ -414,6 +448,8 @@ export class DailyTaskRunner {
                 `获取竞技场目标${i}`,
               );
             } catch (err) {
+              // Let the batch loop classify this; do not report a successful battle.
+              if (this.errorClassifier) throw err;
               this.log(
                 `竞技场战斗${i} - 获取对手失败: ${err.message}`,
                 "error",
@@ -456,6 +492,7 @@ export class DailyTaskRunner {
       if (remainingLegionBoss > 0) {
         taskList.push({
           name: "军团BOSS阵容检查",
+          provides: "legionBossFormation",
           execute: () =>
             this.switchToFormationIfNeeded(
               tokenId,
@@ -466,6 +503,7 @@ export class DailyTaskRunner {
         for (let i = 0; i < remainingLegionBoss; i++) {
           taskList.push({
             name: `军团BOSS ${i + 1}/${remainingLegionBoss}`,
+            requires: "legionBossFormation",
             execute: () =>
               this.executeGameCommand(
                 tokenId,
@@ -482,6 +520,7 @@ export class DailyTaskRunner {
     const todayBossId = getTodayBossId();
     taskList.push({
       name: "每日BOSS阵容检查",
+      provides: "dailyBossFormation",
       execute: () =>
         this.switchToFormationIfNeeded(
           tokenId,
@@ -492,6 +531,7 @@ export class DailyTaskRunner {
     for (let i = 0; i < 3; i++) {
       taskList.push({
         name: `每日BOSS ${i + 1}/3`,
+        requires: "dailyBossFormation",
         execute: () =>
           this.executeGameCommand(
             tokenId,
@@ -754,38 +794,88 @@ export class DailyTaskRunner {
       },
     );
 
-    // 执行
-    const totalTasks = taskList.length;
-    const taskResults = [];
-    this.log(`共有 ${totalTasks} 个任务待执行`);
+    // 执行。前置阵容读取警告也保留为一个已处理项。
+    const totalTasks = taskList.length + preparationWarnings.length;
+    const taskResults = [...preparationWarnings];
+    const prerequisiteWarnings = new Map();
+    this.log(`共有 ${taskList.length} 个任务待执行`);
 
     for (let i = 0; i < taskList.length; i++) {
       const task = taskList[i];
       try {
+        const prerequisite = this.errorClassifier && prerequisiteWarnings.get(task.requires);
+        if (prerequisite) {
+          throw Object.assign(new Error("前置阵容检查出现警告，本次战斗未执行"), {
+            code: prerequisite.code,
+            requestCmd: prerequisite.requestCmd,
+            notExecuted: true,
+          });
+        }
         await task.execute();
         taskResults.push({ name: task.name, status: "completed" });
-        const progress = Math.floor(((i + 1) / totalTasks) * 100);
-        if (this.callbacks?.onProgress) this.callbacks.onProgress(progress);
-        await new Promise((resolve) => setTimeout(resolve, this.delaySettings.taskDelay));
+        if (!this.errorClassifier) {
+          const progress = Math.floor(((i + 1) / totalTasks) * 100);
+          if (this.callbacks?.onProgress) this.callbacks.onProgress(progress);
+          await new Promise((resolve) => setTimeout(resolve, this.delaySettings.taskDelay));
+        }
       } catch (error) {
-        const errorMessage = error?.message || String(error);
-        taskResults.push({
-          name: task.name,
-          status: "failed",
-          error: errorMessage,
-        });
-        this.log(`任务执行失败: ${task.name} - ${errorMessage}`, "error");
+        const classified = this.classifyTaskError(error);
+        if (classified.level === "warning") {
+          if (task.provides) {
+            prerequisiteWarnings.set(task.provides, {
+              code: classified.code,
+              requestCmd: error?.requestCmd,
+            });
+          }
+          taskResults.push({
+            name: task.name,
+            status: "warning",
+            code: classified.code,
+            warning: classified.message,
+            requestCmd: error?.requestCmd,
+            executed: error?.notExecuted !== true,
+          });
+          const token = this.tokenStore.gameTokens.find((t) => t.id === tokenId);
+          this.log(`[${token?.name || tokenId}] ${task.name} - 警告[${classified.code}]: ${classified.message}`, "warning");
+        } else {
+          const errorMessage = error?.message || String(error);
+          taskResults.push({
+            name: task.name,
+            status: "failed",
+            error: errorMessage,
+            code: classified.code,
+            requestCmd: error?.requestCmd,
+          });
+          this.log(`任务执行失败: ${task.name} - ${errorMessage}`, "error");
+        }
+      } finally {
+        if (this.errorClassifier) {
+          const progress = Math.floor((taskResults.length / totalTasks) * 100);
+          if (this.callbacks?.onProgress) this.callbacks.onProgress(progress);
+          // Warning/failure paths must not bypass the configured pacing.
+          await new Promise((resolve) => setTimeout(resolve, this.delaySettings.taskDelay));
+        }
       }
     }
 
     if (this.callbacks?.onProgress) this.callbacks.onProgress(100);
-    this.log("所有任务执行完成", "success");
-
+    const completedResults = taskResults.filter((task) => task.status === "completed");
+    const warningTasks = taskResults.filter((task) => task.status === "warning");
     const failedTasks = taskResults.filter((task) => task.status === "failed");
+    if (this.errorClassifier) {
+      this.log(
+        `日常处理结束：成功${completedResults.length}项，警告${warningTasks.length}项，失败${failedTasks.length}项`,
+        warningTasks.length || failedTasks.length ? "warning" : "success",
+      );
+    } else {
+      this.log("所有任务执行完成", "success");
+    }
     return {
       totalTasks,
-      completedCount: taskResults.length - failedTasks.length,
+      completedCount: completedResults.length,
+      warningCount: warningTasks.length,
       failedCount: failedTasks.length,
+      warningTasks,
       failedTasks,
       taskResults,
     };

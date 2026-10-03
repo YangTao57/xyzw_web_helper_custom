@@ -111,6 +111,7 @@ const formatDuration = (milliseconds) => {
 const statusText = (status) => {
   const labels = {
     completed: "完成",
+    warning: "有警告",
     partial: "部分异常",
     failed: "失败",
     skipped: "跳过",
@@ -145,6 +146,7 @@ const ensureReportLength = (builders) => {
   throw new Error(`PushPlus 汇报内容超过安全上限 ${MAX_CONTENT_LENGTH} 字`);
 };
 
+// PUSHPLUS_DAILY_FAILURE_REPORT_V2
 export const buildBatchDailyPushReport = ({
   taskName,
   startedAt,
@@ -161,28 +163,106 @@ export const buildBatchDailyPushReport = ({
     <h3 style="margin:0 0 8px">定时任务汇总｜${escapePushPlusHtml(truncate(taskName, 40))}</h3>
     <div>时间：${formatDateTime(startedAt)}—${formatDateTime(finishedAt)}</div>
     <div>耗时：${formatDuration(finishedAt - startedAt)}｜账号：${accounts.length}｜任务：${Number(selectedTaskCount) || 0}</div>
-    <div style="margin:4px 0 8px">完成 ${counts.completed || 0}｜部分异常 ${counts.partial || 0}｜失败 ${counts.failed || 0}｜跳过 ${counts.skipped || 0}｜其他 ${(counts.stopped || 0) + (counts.unavailable || 0)}</div>
+    <div style="margin:4px 0 8px">已结束 ${(counts.completed || 0) + (counts.warning || 0)}｜部分异常 ${counts.partial || 0}｜失败 ${counts.failed || 0}｜跳过 ${counts.skipped || 0}｜其他 ${(counts.stopped || 0) + (counts.unavailable || 0)}</div>
   `;
+  const header = '<th style="width:160px;min-width:140px">账号</th><th style="width:70px;min-width:50px">结果</th><th style="width:65px;min-width:50px">已处理</th><th>失败/异常明细</th>';
+  const displayDetail = (value) => escapePushPlusHtml(value)
+    .replace(/\r\n?|\n/g, "<br>");
+  const renderRow = (account, details, continuation = false) => {
+    // A warning ends the workflow but does not prove business success.
+    const result = account.status === "warning" ? "已结束" : statusText(account.status);
+    const detailHtml = details.length
+      ? details.map((detail) => `<div data-failure-detail="true" style="padding:3px 0;white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word">${displayDetail(detail)}</div>`).join("")
+      : "无";
+    return `<tr><td style="min-width:140px;overflow-wrap:anywhere;word-break:normal">${escapePushPlusHtml(account.name)}${continuation ? "<br>（续）" : ""}</td><td>${escapePushPlusHtml(result)}</td><td>${Number(account.completedCount) || 0}/${Number(account.totalCount) || 0}</td><td style="text-align:left;overflow-wrap:anywhere;word-break:break-word">${detailHtml}</td></tr>`;
+  };
 
-  const rows = (compact = false) => accounts.map((account) => {
-    const exceptions = (account.exceptions || [])
-      .map((item) => truncate(item, compact ? 20 : 42))
-      .join("、") || "-";
-    return `<tr><td>${escapePushPlusHtml(truncate(account.name, compact ? 14 : 22))}</td><td>${escapePushPlusHtml(statusText(account.status))}</td><td>${Number(account.completedCount) || 0}/${Number(account.totalCount) || 0}</td><td>${escapePushPlusHtml(exceptions)}</td></tr>`;
-  }).join("");
+  // Reserve space for the page number. Full detail text is never truncated.
+  const rowBudget = MAX_CONTENT_LENGTH - reportShell(summary, header, "").length - 256;
+  if (rowBudget < 1024) throw new Error("定时任务汇总表头过长，无法容纳完整失败明细");
+  const pages = [];
+  let pageRows = "";
+  const addRow = (row) => {
+    if (row.length > rowBudget) throw new Error("单行汇总超过安全长度，未截断失败明细");
+    if (pageRows.length + row.length > rowBudget && pageRows) {
+      pages.push(pageRows);
+      pageRows = "";
+    }
+    pageRows += row;
+  };
 
-  const content = ensureReportLength([
-    () => reportShell(summary, "<th>账号</th><th>结果</th><th>进度</th><th>异常任务</th>", rows(false)),
-    () => reportShell(summary, "<th>账号</th><th>结果</th><th>进度</th><th>异常</th>", rows(true)),
-    () => ultraCompactShell(summary, accounts.map((account) => {
-      const exceptions = (account.exceptions || []).map((item) => truncate(item, 12)).join("、") || "-";
-      return `${escapePushPlusHtml(truncate(account.name, 12))}｜${escapePushPlusHtml(statusText(account.status))}｜${Number(account.completedCount) || 0}/${Number(account.totalCount) || 0}｜${escapePushPlusHtml(exceptions)}`;
-    })),
-  ]);
+  for (const account of accounts) {
+    const details = (Array.isArray(account.exceptions) ? account.exceptions : [])
+      .map((value) => String(value ?? ""))
+      .filter((value) => value.trim().length > 0);
+    // account.warnings is intentionally omitted from all push content.
+    let pending = [];
+    let continuation = false;
+    const flush = () => {
+      if (!pending.length) return;
+      addRow(renderRow(account, pending, continuation));
+      pending = [];
+      continuation = true;
+    };
+    if (!details.length) {
+      addRow(renderRow(account, [], false));
+      continue;
+    }
+    for (const detail of details) {
+      if (renderRow(account, pending.concat(detail), continuation).length <= rowBudget) {
+        pending.push(detail);
+        continue;
+      }
+      flush();
+      if (renderRow(account, [detail], continuation).length <= rowBudget) {
+        pending.push(detail);
+        continue;
+      }
+      // Extremely long single failures are split on Unicode code points.
+      // Every fragment is preserved, including HTML characters and newlines.
+      const points = Array.from(detail);
+      let offset = 0;
+      while (offset < points.length) {
+        let low = 1;
+        let high = points.length - offset;
+        let fit = 0;
+        while (low <= high) {
+          const size = Math.floor((low + high) / 2);
+          const candidate = points.slice(offset, offset + size).join("");
+          if (renderRow(account, [candidate], continuation).length <= rowBudget) {
+            fit = size;
+            low = size + 1;
+          } else {
+            high = size - 1;
+          }
+        }
+        if (points[offset + fit - 1] === "\r" && points[offset + fit] === "\n") fit--;
+        if (fit === 0) throw new Error("账号信息过长，无法分段保存失败明细");
+        addRow(renderRow(account, [points.slice(offset, offset + fit).join("")], continuation));
+        continuation = true;
+        offset += fit;
+      }
+    }
+    flush();
+  }
+  if (pageRows || pages.length === 0) pages.push(pageRows);
 
-  return {
-    title: `定时任务汇总｜${truncate(taskName, 48)}`,
-    content,
+  const baseTitle = `定时任务汇总｜${truncate(taskName, 48)}`;
+  const parts = pages.map((rows, index) => {
+    const label = pages.length > 1
+      ? `<div style="margin-bottom:8px">第 ${index + 1}/${pages.length} 部分（明细完整保留）</div>`
+      : "";
+    const content = reportShell(summary + label, header, rows);
+    if (content.length > MAX_CONTENT_LENGTH) throw new Error("定时汇总分页长度校验失败");
+    return {
+      title: pages.length > 1 ? `${baseTitle}【${index + 1}/${pages.length}】` : baseTitle,
+      content,
+    };
+  });
+  return parts.length === 1 ? parts[0] : {
+    title: baseTitle,
+    content: parts[0].content,
+    parts,
   };
 };
 
@@ -342,7 +422,49 @@ const sendNow = async ({ title, content, dedupeKey = "", settings = null }) => {
 };
 
 export const enqueuePushPlusNotification = (payload) => {
-  const scheduled = deliveryQueue.then(() => sendNow(payload));
+  const scheduled = deliveryQueue.then(async () => {
+    if (!Array.isArray(payload?.parts) || payload.parts.length === 0) {
+      return sendNow(payload);
+    }
+    const results = [];
+    for (let index = 0; index < payload.parts.length; index++) {
+      const part = payload.parts[index];
+      const result = await sendNow({
+        title: part.title || payload.title,
+        content: part.content,
+        settings: payload.settings,
+        dedupeKey: payload.dedupeKey
+          ? `${payload.dedupeKey}:part:${index + 1}/${payload.parts.length}`
+          : "",
+      });
+      results.push({ part: index + 1, ...result });
+    }
+    const acceptedCount = results.filter((result) => result.status === "accepted").length;
+    const failures = results.filter((result) => result.status === "failed");
+    const unsent = results.filter((result) =>
+      result.status === "skipped" && result.reason !== "duplicate",
+    );
+    if (failures.length > 0 || (acceptedCount > 0 && unsent.length > 0)) {
+      return {
+        status: "failed",
+        acceptedCount,
+        totalParts: results.length,
+        results,
+        error: failures.concat(unsent).map((result) =>
+          `第${result.part}部分：${result.error || result.reason || "未发送"}`,
+        ).join("；"),
+      };
+    }
+    if (acceptedCount > 0) {
+      return { status: "accepted", acceptedCount, totalParts: results.length, results };
+    }
+    return {
+      status: "skipped",
+      reason: results[0]?.reason || "duplicate",
+      totalParts: results.length,
+      results,
+    };
+  });
   deliveryQueue = scheduled.catch(() => {});
   return scheduled;
 };

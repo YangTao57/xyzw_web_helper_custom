@@ -2906,6 +2906,7 @@ import {
 import { useTokenStore, gameTokens, tokenGroups } from "@/stores/tokenStore";
 import { $emit } from "@/stores/events/index.ts";
 import { DailyTaskRunner } from "@/utils/dailyTaskRunner";
+import { classifyBatchDailyError } from "@/utils/batch/dailyErrorPolicy";
 import { taskPreemptionCoordinator } from "@/utils/taskPreemptionCoordinator";
 import {
   buildBatchDailyPushReport,
@@ -4784,6 +4785,7 @@ const verifyTaskDependencies = async (task) => {
 
 const SCHEDULED_TERMINAL_STATUSES = new Set([
   "completed",
+  "warning",
   "partial",
   "failed",
   "skipped",
@@ -4807,13 +4809,13 @@ const createScheduledReportCollector = (task, startedAt) => {
       tasks: new Map(
         taskNames.map((taskName) => [
           taskName,
-          { status: "waiting", details: [] },
+          { status: "waiting", details: [], warnings: [] },
         ]),
       ),
     });
   });
 
-  const update = (taskName, tokenId, status, details = []) => {
+  const update = (taskName, tokenId, status, details = [], warnings = []) => {
     const account = accounts.get(String(tokenId));
     if (!account || !account.tasks.has(taskName)) return;
     const normalizedDetails = (Array.isArray(details) ? details : [details])
@@ -4822,6 +4824,9 @@ const createScheduledReportCollector = (task, startedAt) => {
     account.tasks.set(taskName, {
       status: String(status || "failed"),
       details: normalizedDetails,
+      warnings: (Array.isArray(warnings) ? warnings : [warnings])
+        .map((item) => String(item || "").trim())
+        .filter(Boolean),
     });
   };
 
@@ -4873,6 +4878,7 @@ const createScheduledReportCollector = (task, startedAt) => {
         accountResult.tokenId,
         accountResult.status || "failed",
         accountResult.exceptions || [],
+        accountResult.warnings || [],
       );
     });
   };
@@ -4897,7 +4903,7 @@ const createScheduledReportCollector = (task, startedAt) => {
     const reportAccounts = [...accounts.values()].map((account) => {
       const entries = [...account.tasks.entries()];
       const completedCount = entries.filter(([, entry]) =>
-        ["completed", "skipped"].includes(entry.status),
+        ["completed", "skipped", "warning"].includes(entry.status),
       ).length;
       const abnormalEntries = entries.filter(([, entry]) =>
         ["partial", "failed", "stopped", "unavailable"].includes(
@@ -4923,6 +4929,15 @@ const createScheduledReportCollector = (task, startedAt) => {
         }
       }
 
+      const warnings = entries.flatMap(([taskName, entry]) => {
+        const label = taskLabels.get(taskName) || taskName;
+        return (entry.warnings || []).map((detail) => `${label}（${detail}）`);
+      });
+      if (abnormalEntries.length === 0 &&
+          (warnings.length > 0 || entries.some(([, entry]) => entry.status === "warning"))) {
+        status = "warning";
+      }
+
       const exceptions = abnormalEntries.map(([taskName, entry]) => {
         const label = taskLabels.get(taskName) || taskName;
         return entry.details.length > 0
@@ -4935,6 +4950,8 @@ const createScheduledReportCollector = (task, startedAt) => {
         completedCount,
         totalCount: entries.length,
         exceptions,
+        warnings,
+        warningCount: warnings.length,
       };
     });
 
@@ -5996,6 +6013,7 @@ const handleSelectAll = (checked) => {
 const getStatusType = (tokenId) => {
   const status = tokenStatus.value[tokenId];
   if (status === "completed") return "success";
+  if (status === "warning") return "warning";
   if (status === "failed") return "error";
   if (status === "partial" || status === "stopped") return "warning";
   if (status === "skipped") return "default";
@@ -6007,6 +6025,7 @@ const getStatusType = (tokenId) => {
 const getStatusText = (tokenId) => {
   const status = tokenStatus.value[tokenId];
   if (status === "completed") return "已完成";
+  if (status === "warning") return "有警告";
   if (status === "failed") return "失败";
   if (status === "partial") return "部分异常";
   if (status === "skipped") return "已跳过";
@@ -6516,6 +6535,9 @@ const startBatch = async (options = {}) => {
     let success = false;
     let accountStatus = "failed";
     let exceptions = [];
+    let warnings = [];
+    let executionFinished = false;
+    let runCounts = { completedCount: 0, warningCount: 0, failedCount: 0 };
 
     while (retryCount <= MAX_RETRIES && !success) {
       if (shouldStop.value) break;
@@ -6541,7 +6563,7 @@ const startBatch = async (options = {}) => {
         const runner = new DailyTaskRunner(tokenStore, {
           commandDelay: batchSettings.commandDelay,
           taskDelay: batchSettings.taskDelay,
-        });
+        }, { classifyError: classifyBatchDailyError });
 
         // Run tasks
         const runResult = await runner.run(tokenId, {
@@ -6557,17 +6579,38 @@ const startBatch = async (options = {}) => {
             ? `${taskResult.name}：${taskResult.error}`
             : taskResult.name,
         );
-        accountStatus = exceptions.length > 0 ? "partial" : "completed";
+        warnings = (runResult?.warningTasks || []).map((taskResult) =>
+          `${taskResult.name} [${taskResult.code}]：${taskResult.warning}`,
+        );
+        executionFinished = true;
+        runCounts = {
+          completedCount: runResult?.completedCount || 0,
+          warningCount: runResult?.warningCount || 0,
+          failedCount: runResult?.failedCount || 0,
+        };
+        accountStatus = exceptions.length > 0 ? "partial"
+          : warnings.length > 0 ? "warning" : "completed";
         statusRef.value[tokenId] = accountStatus;
         addLog({
           time: new Date().toLocaleTimeString(),
-          message:
-            accountStatus === "partial"
-              ? `=== ${tokenName} 执行完成，${exceptions.length} 项异常 ===`
-              : `=== ${tokenName} 执行完成 ===`,
-          type: accountStatus === "partial" ? "warning" : "success",
+          message: `=== ${tokenName} 日常处理结束：成功${runCounts.completedCount}项，警告${runCounts.warningCount}项，失败${runCounts.failedCount}项 ===`,
+          type: accountStatus === "completed" ? "success" : "warning",
         });
       } catch (error) {
+        const classified = classifyBatchDailyError(error);
+        if (classified.level === "warning") {
+          accountStatus = "warning";
+          warnings = [`前置步骤 [${classified.code}]：${classified.message}；后续日常未执行`];
+          runCounts.warningCount = 1;
+          exceptions = [];
+          statusRef.value[tokenId] = "warning";
+          addLog({
+            time: new Date().toLocaleTimeString(),
+            message: `[${tokenName}] 本轮已结束 - 警告[${classified.code}]: ${classified.message}；后续日常未执行`,
+            type: "warning",
+          });
+          break;
+        }
         console.error(error);
         if (retryCount < MAX_RETRIES && !shouldStop.value) {
           addLog({
@@ -6616,6 +6659,9 @@ const startBatch = async (options = {}) => {
       name: tokenName,
       status: accountStatus,
       exceptions,
+      warnings,
+      executionFinished,
+      ...runCounts,
     };
   });
 
@@ -6627,7 +6673,15 @@ const startBatch = async (options = {}) => {
 
   isRunning.value = false;
   currentRunningTokenId.value = null;
-  message.success("批量任务执行结束");
+  const abnormalCount = accountResults.filter((item) =>
+    ["partial", "failed", "stopped", "unavailable"].includes(item.status),
+  ).length;
+  const warningCount = accountResults.filter((item) => item.warningCount > 0).length;
+  if (abnormalCount || warningCount) {
+    message.warning(`批量日常已结束：${warningCount}个账号有警告，${abnormalCount}个账号有异常`);
+  } else {
+    message.success("批量任务执行结束");
+  }
   return accountResults;
 };
 
