@@ -340,13 +340,34 @@ export class DailyTaskRunner {
     if (!isTaskCompleted(5) && settings.claimHangUp) {
       taskList.push({
         name: "领取挂机奖励",
-        execute: () =>
-          this.executeGameCommand(
-            tokenId,
-            "system_claimhangupreward",
-            {},
-            "领取挂机奖励",
-          ),
+        execute: async () => {
+          // DAILY_HANGUP_FIVE_V1: 加钟不计入领取次数。
+          // complete[5] 只按现有协议约定识别 -1；不猜测其它值的次数含义。
+          for (let attempt = 1; attempt <= 5; attempt++) {
+            if (attempt > 1) {
+              this.log("等待 5.1 秒后继续领取挂机奖励...");
+              // 从上一次响应之后等待，不受 commandDelay/taskDelay 调小影响。
+              await new Promise((resolve) => setTimeout(resolve, 5100));
+            }
+            await this.executeGameCommand(
+              tokenId,
+              "system_claimhangupreward",
+              {},
+              `领取挂机奖励（本次第 ${attempt}/5 次）`,
+            );
+
+            // 直接读取当前账号的服务端数据，避免使用多账号共享的缓存。
+            const latestRoleInfo = await this.tokenStore.sendGetRoleInfo(tokenId);
+            if (!latestRoleInfo?.role) {
+              throw new Error("领取挂机奖励后刷新角色信息失败，已停止后续领取");
+            }
+            if (latestRoleInfo.role.dailyTask?.complete?.[5] === -1) {
+              this.log(`挂机日常已完成，本次成功领取 ${attempt} 次`, "success");
+              return;
+            }
+          }
+          this.log("本次已成功领取 5 次挂机奖励", "success");
+        },
       });
       for (let i = 0; i < 4; i++) {
         taskList.push({
