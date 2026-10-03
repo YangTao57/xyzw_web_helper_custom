@@ -157,21 +157,26 @@ const dreamProductionLog = (addLog, accountName, runId) => {
       }
       let text;
       if (label === "连续战斗武将") {
-        text = `使用${dreamProductionHeroName(value.heroId)}（战力${value.power ?? "未返回；本轮只有此武将"}），开始连续战斗，间隔${value.intervalMs / 1000}秒`;
+        text = `使用${dreamProductionHeroName(value.heroId)}（战力${value.power ?? "未确认；唯一候选"}），开始连续战斗，间隔${value.intervalMs / 1000}秒`;
       } else if (label === "战斗结果") {
         if (!value.isWin || value.battles % DREAM_PRODUCTION_OPTIONS.progressEvery !== 0) return;
         text = `已战斗${value.battles}次：胜${value.wins}次，败${value.losses}次`;
       } else if (label === "结束统计") {
-        text = `结束：战斗${value.battles}次，胜${value.wins}次，败${value.losses}次${value.unconfirmed ? `，胜负未返回${value.unconfirmed}次` : ""}；${value.reason}`;
-        if (/战败|血量|归零|停止码/.test(value.reason)) type = "warning";
+        const reason = String(value.reason ?? "").replace(/；末次胜负未返回$/, "");
+        text = `结束：战斗${value.battles}次，胜${value.wins}次，败${value.losses}次${value.unconfirmed ? `，胜负未返回${value.unconfirmed}次` : ""}；${reason}`;
+        // 已确认的阵亡/战败属于正常结束，未确认的胜负仍如实保留。
+        if (value.status === "completed") type = "success";
+        else if (value.status === "skipped") type = "warning";
       } else if (label === "异常停止") {
         text = `异常停止 [${value.stage}${value.code !== undefined ? `，code=${value.code}` : ""}]：${value.message}`;
         if (value.progress) text += `（已确认胜${value.progress.wins}次，败${value.progress.losses}次${value.progress.unconfirmed ? `，胜负未返回${value.progress.unconfirmed}次` : ""}）`;
         if (value.stateSummary) text += `；${value.stateSummary}`;
       } else if (label === "本轮单将阵容") {
-        text = `本轮仅上阵${dreamProductionHeroName(value.heroId)}，战力${value.power ?? "未返回；当前仅有此武将"}`;
+        return; // 正常模式由“开始连续战斗”统一报告，调试模式保留原始详情。
+      } else if (label === "单将确认成功") {
+        return; // 阵容核验失败仍输出异常摘要。
       } else if (label === "保留锁定阵容") {
-        text = `本轮阵容已锁定，使用其中战力最高的${dreamProductionHeroName(value.heroId)}`;
+        return; // 后续开始日志已包含实际使用武将。
       } else if (label === "限频冷却") {
         text = `收到400340（按项目限频处理），冷却${value.seconds}秒后核对状态（${value.attempt}/${value.max}）`;
       } else if (label === "限频后恢复") {
@@ -183,7 +188,7 @@ const dreamProductionLog = (addLog, accountName, runId) => {
       } else if (label === "结束后状态读取失败") {
         text = `结束后状态读取失败：${value.message}`;
       } else if (label === "连接释放") {
-        text = `连接已关闭（当前连接数：${value.active}）`;
+        return; // 正常模式不重复报告连接释放，调试模式仍可查看。
       } else {
         return;
       }
@@ -274,6 +279,8 @@ const dreamV4CheckCode = (response, label) => {
       { code: body.code, hint: body.hint, request: response?.__dreamDiagnostic?.request });
   }
 };
+// DREAM_LOGS_V8
+// DREAM_SAFE_V7
 // DREAM_SAFE_V6
 const DREAM_V6_RECOVERY = Object.freeze({ limitedIntervalMs: 5000, cooldownMs: 15000,
   maxRateRecoveries: 2, confirmDelaysMs: Object.freeze([1500, 3000]), maxUnknownContinuations: 3 });
@@ -331,26 +338,30 @@ const dreamV6Powers = (roleInfo, versionResponse, profileResponse) => {
   const battle = dreamFinalBody(versionResponse)?.battleData;
   const profile = dreamFinalBody(profileResponse)?.roleInfo;
   const powers = new Map();
-  // 仅使用服务端power字段，不用等级、总战力或血量估算单将战力。
-  const add = (heroes, keyedById) => {
+  // V7：当前角色 > 当前战斗 > 补充资料。首个正值优先，零值不能覆盖。
+  // 不从旧梦境阵容读取战力，避免跨轮次污染。
+  const add = (heroes, keyedById, source) => {
     if (!heroes || typeof heroes !== "object") return;
     for (const [key, hero] of Object.entries(heroes)) {
       if (!hero || typeof hero !== "object") continue;
       const id = Number(hero.heroId ?? hero.id ?? (keyedById ? key : NaN));
       const power = dreamV6Number(hero.power);
-      if (Number.isSafeInteger(id) && id > 0 && power !== null) powers.set(id, power);
+      if (Number.isSafeInteger(id) && id > 0 && power !== null && power > 0 && !powers.has(id)) {
+        powers.set(id, power);
+        powers.sources.set(id, source);
+      }
     }
   };
-  add(role?.heroes, true);
-  add(role?.battleTeam, false);
-  add(role?.dungeon?.battleTeam, false);
-  add(battle?.leftTeam?.team, false);
-  add(profile?.heroes, true);
+  powers.sources = new Map();
+  add(role?.heroes, true, "role.heroes");
+  add(role?.battleTeam, false, "role.battleTeam");
+  add(battle?.leftTeam?.team, false, "fight.leftTeam");
+  add(profile?.heroes, true, "rank.heroes");
   return powers;
 };
 const dreamV6Choose = (roleInfo, team, powers) => {
   const heroes = Object.entries(team ?? {}).filter(([, id]) => id > 0)
-    .map(([slot, id]) => ({ heroId: id, slot: Number(slot), power: powers.get(id) ?? null }));
+    .map(([slot, id]) => ({ heroId: id, slot: Number(slot), power: powers.get(id) ?? null, source: powers.sources?.get(id) ?? "唯一候选；战力未确认" }));
   if (!heroes.length) throw new Error("没有可选择的梦境武将");
   const missing = heroes.filter((hero) => hero.power === null);
   if (heroes.length > 1 && missing.length) {
@@ -377,7 +388,7 @@ const dreamFinalFlow = async ({ tokenStore, tokenId, stopped, log, stage, attemp
     if (stopped()) return finish("skipped", "手动停止");
     const clock = dreamV4Clock(roleInfo);
     const round = dreamV4Round(clock.nowMs);
-    log("开始", { version: "dream-safe-v6", maxBattles: DREAM_FINAL_LIMITS.maxBattles,
+    log("开始", { version: "dream-safe-v7", maxBattles: DREAM_FINAL_LIMITS.maxBattles,
       intervalMs: DREAM_FINAL_LIMITS.intervalMs });
     log("梦境状态", dreamFinalState(roleInfo));
     if (!round.open) return finish("skipped", "按北京时间开放日规则，当前不在梦境开放日");
@@ -418,30 +429,38 @@ const dreamFinalFlow = async ({ tokenStore, tokenId, stopped, log, stage, attemp
     const heroId = actor.heroId;
     if (needsSelection) {
       if (stopped()) return finish("skipped", "手动停止");
-      const submittedTeam = { "0": 0, "1": 0, "2": 0, "3": 0, "4": 0, [String(actor.slot)]: heroId };
-      // 仍是已验证的五槽位协议，只保留当前上阵队伍中战力最高的一名。
-      log("本轮单将阵容", { heroId, power: actor.power, slot: actor.slot });
+      const submittedTeam = { [String(actor.slot)]: heroId };
+      // 只发送有效武将，保留原槽位；不提交空槽位heroId=0。
+      log("本轮单将阵容", { heroId, power: actor.power, slot: actor.slot, source: actor.source });
       stage("dungeon_selecthero");
       attempted("selection");
       log("选阵容参数", { cmd: "dungeon_selecthero", body: { battleTeam: submittedTeam } });
       let selectionError;
+      let selectionSummary = `提交=${JSON.stringify(submittedTeam)}，选将前beginTime=${role?.dungeon?.beginTime ?? "未返回"}`;
       try {
         const result = await tokenStore.sendMessageWithPromise(tokenId, "dungeon_selecthero", { battleTeam: submittedTeam }, 15000);
         dreamV4CheckCode(result, "选阵容");
         log("选阵容响应", dreamDiagnosticResult(result));
-      } catch (error) { selectionError = error; log("选阵容错误", dreamDiagnosticError(error), "warning"); }
+      } catch (error) { selectionError = error; selectionError.requestCmd = "dungeon_selecthero"; log("选阵容错误", dreamDiagnosticError(error), "warning"); }
       if (stopped()) return finish("skipped", "手动停止");
       try {
         const verified = await readRole("确认单将阵容");
         const verifyClock = dreamV4Clock(verified);
         const verifyRound = dreamV4Round(verifyClock.nowMs);
         const verifiedTeam = dreamStateTeam(dreamFinalRole(verified)?.dungeon?.battleTeam, "服务端梦境阵容");
+        selectionSummary += `，读回beginTime=${dreamFinalRole(verified)?.dungeon?.beginTime ?? "未返回"}，轮次=${dreamV4RoundStatus(verified, round, verifyClock.nowMs)}，读回队伍=${JSON.stringify(verifiedTeam)}`;
         if (!verifyRound.open || verifyRound.startMs !== round.startMs
           || dreamV4RoundStatus(verified, round, verifyClock.nowMs) !== "current") throw new Error("选阵容后未确认本轮队伍；未发送梦境战斗");
         const selected = Object.values(verifiedTeam ?? {}).filter((id) => id > 0);
         if (selected.length !== 1 || selected[0] !== heroId) throw new Error("读回的本轮队伍不是提交的单将阵容；未重发选阵容或战斗");
         roleInfo = verified;
-      } catch (verifyError) { if (selectionError) throw selectionError; throw verifyError; }
+      } catch (verifyError) {
+        const error = selectionError ?? verifyError;
+        error.dreamStateSummary = `${selectionSummary}；核验=${verifyError.message}`;
+        if (selectionError) stage("dungeon_selecthero（后续读回未确认）");
+        throw error;
+      }
+      log("单将确认成功", { heroId, summary: selectionSummary });
       if (selectionError) log("使用读回队伍", { reason: "选队响应异常，但已读回确认提交的本轮单将阵容" }, "warning");
     } else if (ids.length > 1) {
       log("保留锁定阵容", { heroId, power: actor.power, count: ids.length });
@@ -931,6 +950,14 @@ export function createTasksDungeon(deps) {
           log("当前不在北京时间梦境开放日，已跳过", "warning");
           return;
         }
+        const purchaseRoundStatus = dreamV4RoundStatus(response, round, clock.nowMs);
+        const purchaseTeam = dreamStateTeam(role?.dungeon?.battleTeam, "本轮梦境阵容");
+        if (purchaseRoundStatus !== "current" || !purchaseTeam) {
+          tokenStatus.value[tokenId] = "skipped";
+          log(`本轮梦境尚未初始化或状态未确认，已跳过购买${dreamProductionDebug() ? `；轮次=${purchaseRoundStatus}，beginTime=${role?.dungeon?.beginTime ?? "未返回"}，队伍=${JSON.stringify(purchaseTeam)}` : "；请先完成本轮选将"}`, "warning");
+          return;
+        }
+        if (dreamProductionDebug()) log(`本轮商店核验通过；beginTime=${role.dungeon.beginTime}`);
         const merchants = role?.dungeon?.merchant;
         if (!merchants || typeof merchants !== "object") throw new Error("无法获取梦境商店数据");
         const operations = [];
@@ -969,6 +996,17 @@ export function createTasksDungeon(deps) {
           } catch (error) {
             failCount++;
             log(`${name}购买失败${error?.code !== undefined ? ` [code=${error.code}]` : ""}：${formatTaskError(error)}`, "warning");
+            // 失败后不继续使用旧pos，也不自动重试可能已经扣费的请求。
+            try {
+              const fresh = await tokenStore.sendMessageWithPromise(tokenId, "role_getroleinfo", {}, 15000);
+              dreamV4CheckCode(fresh, "购买失败后核验");
+              const freshClock = dreamV4Clock(fresh);
+              const freshRole = dreamFinalRole(fresh);
+              log(`购买失败后停止该账号后续商品；cmd=dungeon_buymerchant，商品=${op.merchantId}-${op.index}，pos=${op.pos}，轮次=${dreamV4RoundStatus(fresh, round, freshClock.nowMs)}，beginTime=${freshRole?.dungeon?.beginTime ?? "未返回"}，该商人列表=${JSON.stringify(freshRole?.dungeon?.merchant?.[op.merchantId] ?? null)}`, "warning");
+            } catch (readError) {
+              log(`购买失败后状态读取失败：${formatTaskError(readError)}；已停止后续商品，未重试`, "warning");
+            }
+            break;
           }
           await dreamFinalPause(500, () => shouldStop.value);
         }
@@ -982,7 +1020,7 @@ export function createTasksDungeon(deps) {
         finally {
           if (slotHeld) releaseConnectionSlot();
           dreamFinalActiveTokens.delete(tokenId);
-          log(`连接已关闭（当前连接数：${connectionQueue.active}）`);
+          if (dreamProductionDebug()) log(`连接已关闭（当前连接数：${connectionQueue.active}）`);
         }
       }
     });
