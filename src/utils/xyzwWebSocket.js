@@ -307,6 +307,7 @@ export function registerDefaultCommands(reg) {
     .register("legion_resetresearch")
 
     .register("legion_getinfobyid")
+    .register("legion_applyjoin", { legionId: 0 })
     .register("legion_getarearank")
     .register("saltroad_getsaltroadwartotalrank")
     .register("legionwar_getgoldmonthwarrank")
@@ -1288,6 +1289,8 @@ export class XyzwWebSocketClient {
       book_claimpointrewardresp: "book_claimpointreward",
       // 军团信息
       legion_getinforesp: "legion_getinfo",
+      legion_getinfobyidresp: "legion_getinfobyid",
+      legion_applyjoinresp: "legion_applyjoin",
       legion_getinforresp: "legion_getinfo",
       // 车辆相关响应映射
       car_getrolecarresp: "car_getrolecar",

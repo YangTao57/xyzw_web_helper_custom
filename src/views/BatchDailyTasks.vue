@@ -327,6 +327,13 @@
                 </n-button>
                 <n-button
                   size="small"
+                  @click="openApplyLegionModal"
+                  :disabled="isRunning || selectedTokens.length === 0"
+                >
+                  批量申请俱乐部
+                </n-button>
+                <n-button
+                  size="small"
                   @click="batchclubsign"
                   :disabled="isRunning || selectedTokens.length === 0"
                 >
@@ -1571,6 +1578,25 @@
       </n-space>
     </n-modal>
 
+    <n-modal v-model:show="showApplyLegionModal" preset="card" title="批量申请俱乐部" style="width: 94%; max-width: 680px">
+      <n-alert type="info" style="margin-bottom: 12px">已加入俱乐部的账号会跳过。手动点击提交会重新发送申请，旧的提交记录不会阻止本次操作；申请提交后仍需等待审核。</n-alert>
+      <n-space align="center" style="margin-bottom: 12px">
+        <n-input v-model:value="applyLegionTargetId" placeholder="输入目标俱乐部 ID" :disabled="isRunning" style="width: 240px" />
+        <n-button :loading="applyLegionLoading" :disabled="isRunning || !selectedTokens.length || !normalizeLegionId(applyLegionTargetId)" @click="fetchApplyLegionTargetInfo">查询俱乐部</n-button>
+      </n-space>
+      <n-alert v-if="applyLegionError" type="error" style="margin-bottom: 12px">{{ applyLegionError }}</n-alert>
+      <n-card v-if="applyLegionPreview" size="small" style="margin-bottom: 12px">
+        <div>{{ applyLegionPreview.name }}（ID：{{ applyLegionPreview.id }}）</div>
+        <div>等级：{{ applyLegionPreview.level }} · 成员：{{ applyLegionPreview.memberCount }}</div>
+        <div>本次选中 {{ selectedTokens.length }} 个账号</div>
+      </n-card>
+      <n-checkbox v-model:checked="allowLegionResubmit" :disabled="isRunning">上次申请超时或结果不明时：我已在游戏内核对，允许本次重新提交</n-checkbox>
+      <n-space justify="end" style="margin-top: 16px">
+        <n-button @click="showApplyLegionModal = false">关闭</n-button>
+        <n-button type="primary" :disabled="isRunning || !selectedTokens.length || !applyLegionPreview" @click="handleBatchApplyLegion">向已查询的俱乐部提交申请</n-button>
+      </n-space>
+    </n-modal>
+
     <!-- Dream Buy Modal -->
     <n-modal
       v-model:show="showDreamBuyModal"
@@ -1698,6 +1724,7 @@
           <div style="margin-bottom: 8px">
             <span style="color: #6b7280">选中任务：</span>
             <span>{{ task.selectedTasks.length }} 个</span>
+            <div v-if="task.selectedTasks.includes('batchApplyLegion')">申请目标俱乐部：{{ task.legionApplyTargetId || '未配置' }}</div>
           </div>
           <div style="display: flex; gap: 8px">
             <n-button size="tiny" @click="editTask(task)"> 编辑 </n-button>
@@ -1903,6 +1930,11 @@
               </n-space>
             </div>
 
+            <div v-if="taskForm.selectedTasks.includes('batchApplyLegion')" style="margin-bottom: 12px">
+              <label class="setting-label">申请的目标俱乐部 ID</label>
+              <n-input v-model:value="taskForm.legionApplyTargetId" placeholder="请先在手动入口验证此俱乐部，再配置定时申请" />
+              <div style="font-size: 12px; margin-top: 6px">每条任务分别保存目标；已提交或结果未确认的本地记录会阻止自动重复申请。</div>
+            </div>
             <n-checkbox-group v-model:value="taskForm.selectedTasks">
               <n-tabs
                 type="line"
@@ -3017,6 +3049,8 @@ import {
   createTasksFootball,
   createTasksApex,
   createTasksUpstreamExtras,
+  createTasksLegionApply,
+  normalizeLegionId,
   normalizeRedeemCodes,
 } from "@/utils/batch";
 
@@ -3673,6 +3707,7 @@ const taskForm = reactive({
   cronExpression: "", // Cron expression for complex scheduling
   selectedTokens: [], // Selected token IDs
   selectedTasks: [], // Selected task function names
+  legionApplyTargetId: "",
   enabled: true, // Whether the task is enabled
 });
 
@@ -3688,6 +3723,7 @@ const taskGroupDefinitions = [
       "resetBottles",
       "batchlingguanzi",
       "batchclubsign",
+      "batchApplyLegion",
       "batchStudy",
       "batcharenafight",
       "batchSmartSendCar",
@@ -3845,6 +3881,7 @@ const openTaskModal = () => {
     cronExpression: "",
     selectedTokens: [],
     selectedTasks: [],
+    legionApplyTargetId: "",
     enabled: true,
   });
   taskScheduleSelectedGroupIds.value = [];
@@ -3870,7 +3907,7 @@ const editTask = (task) => {
       minutes,
     );
   }
-  Object.assign(taskForm, taskData);
+  Object.assign(taskForm, taskData, { legionApplyTargetId: String(taskData.legionApplyTargetId ?? "") });
   taskScheduleSelectedGroupIds.value = [];
   showTaskModal.value = true;
 };
@@ -3943,6 +3980,11 @@ const saveTask = () => {
     return;
   }
 
+  if (taskForm.selectedTasks.includes("batchApplyLegion") && !normalizeLegionId(taskForm.legionApplyTargetId)) {
+    message.warning("请填写有效的目标俱乐部 ID");
+    return;
+  }
+
   // Format runTime as string for storage
   let formattedRunTime = null;
   if (taskForm.runType === "daily" && taskForm.runTime) {
@@ -3962,6 +4004,7 @@ const saveTask = () => {
     cronExpression: taskForm.runType === "cron" ? taskForm.cronExpression : "",
     selectedTokens: [...taskForm.selectedTokens],
     selectedTasks: [...taskForm.selectedTasks],
+    legionApplyTargetId: taskForm.selectedTasks.includes("batchApplyLegion") ? normalizeLegionId(taskForm.legionApplyTargetId) : null,
     enabled: taskForm.enabled,
   };
 
@@ -4771,6 +4814,10 @@ const scheduleTaskExecution = () => {
 
 // Verify task dependencies - 只验证基础依赖，WebSocket连接由具体任务函数处理
 const verifyTaskDependencies = async (task) => {
+  if (task.selectedTasks?.includes("batchApplyLegion") && !normalizeLegionId(task.legionApplyTargetId)) {
+    addLog({ time: new Date().toLocaleTimeString(), type: "error", message: "定时申请俱乐部缺少有效的目标 ID，任务已取消" });
+    return false;
+  }
   addLog({
     time: new Date().toLocaleTimeString(),
     message: `=== 开始验证定时任务 ${task.name} 的依赖 ===`,
@@ -5049,6 +5096,7 @@ const createScopedScheduledTaskFunctions = (scopedTokenStatus) => {
     ...createTasksStore(deps),
     ...createTasksLegacy(deps),
     ...createTasksUpstreamExtras(deps),
+    ...createTasksLegionApply(deps),
   };
 };
 
@@ -5079,6 +5127,7 @@ const resolveScheduledTaskFunction = (taskName, options = {}) => {
         batchbaoku45,
         batchmengjing,
         batchclubsign,
+        batchApplyLegion,
         batcharenafight,
         batchTopUpFish,
         batchTopUpArena,
@@ -5284,6 +5333,8 @@ const executeScheduledTask = async (task, options = {}) => {
           ].includes(taskName)
         ) {
           taskResult = await taskFunction(true);
+        } else if (taskName === "batchApplyLegion") {
+          taskResult = await taskFunction(task.legionApplyTargetId);
         } else {
           taskResult = await taskFunction();
         }
@@ -5686,6 +5737,49 @@ const executeBlackMarketSync = async () => {
   if (!saveBlackMarketPurchaseConfig()) return;
   showBlackMarketPurchaseModal.value = false;
   await store_syncpurchaseconfig();
+};
+
+// 俱乐部申请：目标/账号变化后撤销旧预览，异步旧查询不能重新启用申请按钮。
+const showApplyLegionModal = ref(false);
+const applyLegionTargetId = ref("");
+const applyLegionPreview = ref(null);
+const applyLegionError = ref("");
+const applyLegionLoading = ref(false);
+const allowLegionResubmit = ref(false);
+let applyLegionGeneration = 0;
+const clearApplyLegionPreview = () => {
+  applyLegionGeneration++;
+  applyLegionPreview.value = null;
+  applyLegionError.value = "";
+  allowLegionResubmit.value = false;
+};
+watch([applyLegionTargetId, () => selectedTokens.value.join("|")], clearApplyLegionPreview, { flush: "sync" });
+watch(showApplyLegionModal, show => { if (!show) clearApplyLegionPreview(); }, { flush: "sync" });
+const openApplyLegionModal = () => {
+  clearApplyLegionPreview();
+  showApplyLegionModal.value = true;
+};
+const fetchApplyLegionTargetInfo = async () => {
+  const id = normalizeLegionId(applyLegionTargetId.value);
+  const tokenId = selectedTokens.value[0];
+  if (!id || !tokenId || isRunning.value) return;
+  clearApplyLegionPreview();
+  const generation = applyLegionGeneration;
+  const isCurrent = () => generation === applyLegionGeneration && showApplyLegionModal.value;
+  applyLegionLoading.value = true;
+  try {
+    const preview = await queryLegionById(tokenId, id, { isCurrent });
+    if (isCurrent()) applyLegionPreview.value = preview;
+  } catch (error) {
+    if (isCurrent()) applyLegionError.value = error.message || "查询失败";
+  } finally { applyLegionLoading.value = false; }
+};
+const handleBatchApplyLegion = async () => {
+  const id = normalizeLegionId(applyLegionTargetId.value);
+  if (isRunning.value || !selectedTokens.value.length || !id || applyLegionPreview.value?.id !== id) return;
+  const allowResubmit = allowLegionResubmit.value;
+  showApplyLegionModal.value = false;
+  await batchApplyLegion(id, { allowResubmit, manual: true });
 };
 
 // Dream Buy Modal Logic
@@ -6527,6 +6621,8 @@ const createTaskDeps = (overrides = {}) => ({
 });
 
 const { batchRedeemCodes, store_syncpurchaseconfig } = createTasksUpstreamExtras(createTaskDeps());
+
+const { queryLegionById, batchApplyLegion } = createTasksLegionApply(createTaskDeps());
 
 // 初始化任务模块
 const tasksHangUp = createTasksHangUp(createTaskDeps());

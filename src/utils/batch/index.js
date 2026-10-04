@@ -27,3 +27,5 @@ export { createTasksFootball } from './tasksFootball.js';
 export { createTasksApex } from './tasksApex.js';
 
 export { createTasksUpstreamExtras, normalizeRedeemCodes } from './tasksUpstreamExtras.js';
+
+export { createTasksLegionApply, normalizeLegionId } from './tasksLegionApply.js';
