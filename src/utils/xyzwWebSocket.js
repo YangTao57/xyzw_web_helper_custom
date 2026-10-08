@@ -385,6 +385,15 @@ export function registerDefaultCommands(reg) {
     .register("presetteam_getinfo")
     .register("presetteam_setteam")
     .register("presetteam_saveteam", { teamId: 1 })
+    // CAMP_STAGE1_V1: 只读营地命令
+    .register("club_getinfo")
+    .register("club_gettargetteam")
+    .register("club_getattackrecord")
+    .register("club_getdefenserecord")
+    .register("club_getgrouprank")
+    .register("club_attack")
+    .register("club_attackmonster")
+    .register("club_taskclaim")
     .register("role_gettargetteam")
     .register("hero_exchange")
     .register("hero_gointobattle")
@@ -1301,6 +1310,15 @@ export class XyzwWebSocketClient {
       car_getmemberrankresp: "car_getmemberrank",
       car_researchresp: "car_research",
       car_claimpartconsumerewardresp: "car_claimpartconsumereward",
+      // CAMP_STAGE1_V1: 营地查询响应映射
+      club_getinforesp: "club_getinfo",
+      club_gettargetteamresp: "club_gettargetteam",
+      club_getattackrecordresp: "club_getattackrecord",
+      club_getdefenserecordresp: "club_getdefenserecord",
+      club_getgrouprankresp: "club_getgrouprank",
+      club_attackresp: "club_attack",
+      club_attackmonsterresp: "club_attackmonster",
+      club_taskclaimresp: "club_taskclaim",
       role_gettargetteamresp: "role_gettargetteam",
       activity_warorderclaimresp: "activity_recyclewarorderrewardclaim",
       arena_getarearankresp: "arena_getarearank",

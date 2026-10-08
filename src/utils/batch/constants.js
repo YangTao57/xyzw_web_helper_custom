@@ -50,6 +50,7 @@ export const availableTasks = [
   { label: "一键宝库前3层", value: "batchbaoku13" },
   { label: "一键宝库4,5层", value: "batchbaoku45" },
   { label: "一键梦境", value: "batchmengjing" },
+  { label: "营地空投保底（周二至周四）", value: "batchCampChallengePet" },
   { label: "一键俱乐部签到", value: "batchclubsign" },
   { label: "批量申请俱乐部", value: "batchApplyLegion" },
   { label: "一键竞技场战斗3次", value: "batcharenafight" },

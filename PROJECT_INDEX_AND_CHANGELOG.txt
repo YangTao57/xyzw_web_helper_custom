@@ -1,0 +1,474 @@
+﻿xyzw_web_helper_custom 项目管理与代码索引
+版本：1.0 | 整理日期：2026-10-05（北京时间）
+建议位置：项目根目录/项目管理与代码索引.txt
+仓库：https://github.com/yt3238642935-afk/xyzw_web_helper_custom
+核对基线：main / 08031fc66e0c022fd9014625687445fbc63ad4e6
+
+【使用说明】
+本文件负责三件事：按功能找到代码；记住关键修改；按文件反查修改来源。
+建议与源码一起提交 Git，后续每次修改同步更新本文件，保留编号。
+TXT 不会自动监测源码变化，也不会因聊天继续而自动更新。
+查功能：搜索“[功能]”；查历史：搜索提交短哈希或记录编号；查文件：搜索完整路径。
+
+依据：初始《代码定位与修改指南深度调研报告.pdf》、历次项目讨论、
+本次实际获取的 Git main 目录树及提交记录；重点核对近期梦境和导出/挂机差异。
+“修改文件”以下面的 Git 清单为准，不把调用到的文件也算成已修改文件。
+状态分别记录：代码已提交 / 用户实测 / 待验证；三者不能互相替代。
+本次仅制作管理文件，没有修改业务源码、运行游戏任务或推送仓库。
+Git 只能证明仓库中的状态，不能证明你本机还有没有未提交补丁。
+
+============================================================
+一、当前状态与后续边界
+============================================================
+1. 当前最新提交 08031fc：批量俱乐部申请、手动重发及正式日志已入库；
+   用户已确认该功能完善并提交。字段核验异常的旧版记录不作为当前失败结论。
+2. 梦境：v7 选将、连续战斗及购买已有用户成功日志；v8 正式日志代码
+   已包含于 ed10bad（DREAM_LOGS_V8 标记）。v8 独立实机日志确认未见。
+   正式日志默认每20次战斗汇报进度，详细诊断由 dream_debug_verbose 控制。
+3. 批量日常错误分类、PushPlus 报告、挂机领取及 PNG 导出均已有 Git 提交。
+   挂机领取用户明确确认验证；图片导出不据“已提交”推断所有浏览器均已实测。
+4. 兑换码、黑市清单、盐场积分面板、BON 偏移修正已随 162cb3f 入库。
+   盐场非活动期刷新：暂时放弃继续修改；不等同于删除已有积分面板。
+   BON：已有离线验证记录；真实复杂场景验证不足，后续按必要性处理。
+5. 玄武活动：未实施，后续考虑。即使历史中生成过方案或补丁，也不计作已迁入。
+6. 设备相关超时：曾出现同账号在另一设备正常、原设备部分账号超时；
+   当前缺少完整闭环证据，不直接归因于 Token、BON 或某一次梦境修改。
+
+============================================================
+二、代码快速索引（以下路径已对照当前 Git 目录）
+============================================================
+项目链路：Token导入 → Pinia状态 → WebSocket → BON编解码 → 命令/响应
+          → 日常或批量任务 → Vue界面/PushPlus报告。
+主要技术：Vue 3 / Vite / Pinia；日常开发使用 pnpm。
+
+[功能] 入口、导航和界面
+  src/main.js
+    应用启动
+  src/App.vue
+    根组件/全局主题
+  src/router/index.js
+    路由和访问条件
+  src/layout/DefaultLayout.vue
+    菜单、导航和主布局
+  src/views/GameFeatures.vue
+    游戏功能入口
+  src/views/BatchDailyTasks.vue
+    批量按钮、设置、任务调度接线
+
+[功能] Token、连接和协议
+  src/views/TokenImport/index.vue
+    Token管理界面
+  src/stores/tokenStore.ts
+    账号状态与连接生命周期
+  src/utils/token.ts
+    Token解析
+  src/utils/batch/connectionManager.js
+    批量连接队列
+  src/utils/xyzwWebSocket.js
+    命令注册、发送、响应映射、错误处理
+  src/utils/gameCommands.js
+    兼容式命令构造
+  src/utils/bonProtocol.js
+    BON二进制编解码
+  src/utils/wsAgent.js
+    连接代理辅助
+
+[功能] 日常、挂机、错误码和推送
+  src/utils/dailyTaskRunner.js
+    日常编排；每日挂机最多领取5次
+  src/utils/batch/tasksHangUp.js
+    独立批量挂机入口，与日常内领取区分
+  src/utils/batch/tasksBottle.js
+    盐罐任务
+  src/utils/batch/dailyErrorPolicy.js
+    批量日常错误分类规则
+  src/utils/pushPlusNotifier.js
+    PushPlus报告和长消息处理
+  src/utils/taskPreemptionCoordinator.js
+    任务协调/抢占
+  src/utils/batch/cronUtils.js
+    定时计算
+  src/utils/batch/logUtils.js
+    批量日志辅助
+
+[功能] 梦境及购买
+  src/utils/batch/tasksDungeon.js
+    批量选将、连续战斗、购买流程
+  src/components/cards/DreamHelperCard.vue
+    梦境卡片及手动购买
+  src/utils/dreamTeam.js
+    阵容解析/标准化
+  src/utils/gameFeatureUnlocks.js
+    主线等级和开放条件
+  src/utils/dreamConstants.js
+    梦境时间/常量
+
+[功能] 俱乐部申请、兑换码和黑市
+  src/utils/batch/tasksLegionApply.js
+    所属俱乐部核验、申请、手动重发
+  src/utils/batch/tasksUpstreamExtras.js
+    首批迁移的批量业务
+  src/utils/batch/blackMarketConfig.js
+    黑市清单配置
+  src/utils/batch/tasksStore.js
+    既有商店业务
+  src/utils/batch/index.js
+    任务模块统一导出
+  src/utils/batch/constants.js
+    任务注册、默认配置
+
+[功能] 盐场、蟠桃和图片导出
+  src/utils/imageExport.js
+    公共PNG下载；多个页面共用
+  src/components/Club/ClubInfo.vue
+    俱乐部页面及积分面板接入
+  src/components/Club/ClubIslandPanel.vue
+    盐场岛屿/积分面板
+  src/views/LegionWar.vue
+    盐场页面
+  src/utils/legionWar.js
+    盐场业务
+  src/utils/clubBattleUtils.js
+    盐场条件与辅助
+  src/components/Club/PeachInfo.vue
+    蟠桃信息
+  src/components/Club/PeachInfoV2.vue
+    蟠桃信息另一入口
+  src/components/Club/PeachBattleRecords.vue
+    蟠桃战报
+
+[功能] 其他常用业务
+  src/utils/batch/tasksItem.js
+    宝箱、钓鱼、物品
+  src/utils/batch/tasksTower.js
+    爬塔
+  src/utils/batch/tasksCar.js
+    车辆
+  src/utils/batch/tasksArena.js
+    竞技场
+  src/views/PushingLevels.vue
+    主线推关
+  src/utils/studyQuestionsFromJSON.js
+    答题题库匹配
+  public/answer.json
+    题库
+  src/utils/helperTaskRunner.js
+    游戏助手业务
+  src/utils/identityExcel.js
+    Excel导出
+
+[功能] 部署与运行
+  package.json
+    脚本与依赖；以实际内容为准
+  pnpm-lock.yaml
+    依赖锁定
+  vite.config.js
+    开发代理/构建
+  worker.js
+    Cloudflare生产代理
+  render-backend/server.js
+    可选后端定时任务
+  render-backend/lib/gameClient.js
+    可选Node游戏连接
+  render-backend/lib/bonProtocol.js
+    可选Node协议实现
+
+响应已到但界面未更新：再查 src/stores/events/ 对应事件模块。
+图片导出改公共工具即可影响调用方；不等于所有导出页面都改过源码。
+新增批量功能通常涉及：业务文件 → index.js → constants.js → 页面接线；
+若新增命令，再查 xyzwWebSocket.js；不要直接在页面手拼BON包。
+render-backend 是另一运行环境，前端修改不会自动同步到后端。
+source/、src/xyzw/、public/game/大型bundle、xyzw_web_helper-main/ 是
+参考/运行时/历史内容，通常不作为业务修改入口。生成的 *.d.ts 不手写业务。
+
+============================================================
+三、关键修改台账（新记录优先；逐条文件来自 Git）
+============================================================
+范围：初始自定义版本之后与维护相关的提交，不展开上游全部历史。
+M=修改；A=新增；D=删除。日期采用 Git 记录的提交日期。
+
+[R13] 2026-10-04 | 08031fc
+关键：批量申请俱乐部：核验当前归属、申请目标俱乐部、手动重发、正式日志。
+状态：代码已提交；用户确认完善并提交。
+文件：
+  M src/utils/batch/constants.js
+  M src/utils/batch/index.js
+  A src/utils/batch/tasksLegionApply.js
+  M src/utils/xyzwWebSocket.js
+  M src/views/BatchDailyTasks.vue
+
+[R12] 2026-10-04 | ed10bad
+关键：梦境v7/v8：有效单将提交、战力来源修复、本轮状态核验、购买防重复/异常停止及正式日志。
+状态：代码已提交；v7有真实成功记录；v8日志单独实测待补。
+文件：
+  M src/components/cards/DreamHelperCard.vue
+  M src/utils/batch/tasksDungeon.js
+
+[R11] 2026-10-04 | 162cb3f
+关键：迁入兑换码、黑市清单、盐场积分面板和BON byteOffset修正。components.d.ts 为随提交变化的生成声明。
+状态：代码已提交；BON有离线验证记录，盐场刷新暂缓；非全部功能实机验收。
+文件：
+  M components.d.ts
+  M src/components/Club/ClubInfo.vue
+  A src/components/Club/ClubIslandPanel.vue
+  A src/utils/batch/blackMarketConfig.js
+  M src/utils/batch/constants.js
+  M src/utils/batch/index.js
+  A src/utils/batch/tasksUpstreamExtras.js
+  M src/utils/bonProtocol.js
+  M src/utils/xyzwWebSocket.js
+  M src/views/BatchDailyTasks.vue
+
+[R10] 2026-10-03 | 0d62838
+关键：日常挂机最多领取5次，每次响应后等待5.1秒，读回完成状态后可提前结束；图片导出改公共PNG下载，移除优先系统分享。
+状态：代码已提交；挂机用户确认通过；图片导出各浏览器覆盖待补。
+文件：
+  M src/utils/dailyTaskRunner.js
+  M src/utils/imageExport.js
+
+[R09] 2026-10-03 | 923f8bc
+关键：批量日常错误分类与PushPlus报告调整；报告按用户要求完整显示失败、忽略警告。
+状态：代码已提交；不把历史补丁本地检查等同全部真实推送验证。
+文件：
+  A src/utils/batch/dailyErrorPolicy.js
+  M src/utils/dailyTaskRunner.js
+  M src/utils/pushPlusNotifier.js
+  M src/views/BatchDailyTasks.vue
+
+[R08] 2026-10-02 | 7fc6d9b
+关键：梦境阶段修复：战斗/购买与诊断；包含WebSocket改动。后续R12继续修复。
+状态：代码已提交；提交时未完全验证；不作为当前推荐回退点。
+文件：
+  M src/components/cards/DreamHelperCard.vue
+  M src/utils/batch/tasksDungeon.js
+  M src/utils/xyzwWebSocket.js
+
+[R07] 2026-09-29 | 0d84de4
+关键：移除一次性 apply_daily_unlocks_dream_fix.py；并非撤销对应业务源码。
+状态：代码已提交。
+文件：
+  D apply_daily_unlocks_dream_fix.py
+
+[R06] 2026-09-21 | 4f67349
+关键：功能开放条件、梦境阵容和相关日常/批量逻辑，新增配套测试。
+状态：代码已提交；属于初始报告中的既有改动。
+文件：
+  A apply_daily_unlocks_dream_fix.py
+  M src/utils/batch/tasksDungeon.js
+  M src/utils/batch/tasksItem.js
+  M src/utils/dailyTaskRunner.js
+  A src/utils/dreamTeam.js
+  A src/utils/gameFeatureUnlocks.js
+  M src/views/BatchDailyTasks.vue
+  A test/dreamTeam.test.js
+  A test/gameFeatureUnlocks.test.js
+
+[R05] 2026-09-20 | 3050d13
+关键：运行体验及PushPlus报告能力。
+状态：代码已提交；后续R09继续修改报告。
+文件：
+  M src/layout/DefaultLayout.vue
+  M src/utils/dailyTaskRunner.js
+  A src/utils/pushPlusNotifier.js
+  M src/views/BatchDailyTasks.vue
+  M src/views/PushingLevels.vue
+
+[R04] 2026-09-20 | 37e6f2a
+关键：日常任务抢占/协调机制，涉及连接状态、推关和任务页面。
+状态：代码已提交；公共调度历史依赖。
+文件：
+  M package.json
+  M pnpm-lock.yaml
+  M src/layout/DefaultLayout.vue
+  M src/router/index.js
+  M src/stores/tokenStore.ts
+  A src/utils/taskPreemptionCoordinator.js
+  M src/views/BatchDailyTasks.vue
+  M src/views/PushingLevels.vue
+  M vite.config.js
+
+[R03] 2026-09-17 | 37f0516
+关键：Token选择式批量操作。
+状态：代码已提交。
+文件：
+  M src/views/TokenImport/index.vue
+
+[R02] 2026-09-17 | a3eed01
+关键：定时任务由eval调用改为白名单。
+状态：代码已提交；新增任务需沿用注册机制。
+文件：
+  M src/views/BatchDailyTasks.vue
+
+[R01] 2026-09-17 | 137cd93
+关键：自定义开发说明与换行规范。
+状态：代码已提交。
+文件：
+  A .gitattributes
+  M README.md
+
+补充的仓库整理：2026-09-17 c5e0499 删除旧 .bak；9c78d46 调整忽略规则。
+初始自定义导入 e2b3b79 不逐文件展开；不把整个项目都记成后续修改。
+
+历史尝试（不当成当前已启用功能）：
+H01 2026-09-24 梦境400080/2600040早期补丁：用户随后要求回退。
+    曾涉及 tasksDungeon.js、bonProtocol.js、xyzwWebSocket.js；
+    当前是否保留某段逻辑以现有源码为准，不能按旧补丁名整体覆盖恢复。
+H02 梦境v1-v6：诊断、选将、战斗节奏和返回状态多轮调整，核心历史归入R08。
+    后续v7/v8归入R12；不再把旧诊断版当作最新部署版。
+H03 patch_daily_schedule_serial_v1.py：历史曾提供日常/挂机/罐子串行补丁。
+    本台账未逐段确认该补丁是否保留；归为待核验，不宣称已经完成部署。
+H04 玄武：仅存在讨论/候选补丁，用户本轮明确未修改，后续考虑。
+
+重要纠正：R12仅改两个梦境文件，不代表xyzwWebSocket.js从未修改。
+它至少在R08、R11、R13被修改；BON在R11被修改。应分提交追踪。
+
+============================================================
+四、按文件反查修改记录
+============================================================
+以下由第三节Git清单汇总；未列出的文件不代表整个仓库历史中从未修改。
+.gitattributes
+  R01/137cd93
+README.md
+  R01/137cd93
+apply_daily_unlocks_dream_fix.py
+  R07/0d84de4；R06/4f67349
+components.d.ts
+  R11/162cb3f
+package.json
+  R04/37e6f2a
+pnpm-lock.yaml
+  R04/37e6f2a
+src/components/Club/ClubInfo.vue
+  R11/162cb3f
+src/components/Club/ClubIslandPanel.vue
+  R11/162cb3f
+src/components/cards/DreamHelperCard.vue
+  R12/ed10bad；R08/7fc6d9b
+src/layout/DefaultLayout.vue
+  R05/3050d13；R04/37e6f2a
+src/router/index.js
+  R04/37e6f2a
+src/stores/tokenStore.ts
+  R04/37e6f2a
+src/utils/batch/blackMarketConfig.js
+  R11/162cb3f
+src/utils/batch/constants.js
+  R13/08031fc；R11/162cb3f
+src/utils/batch/dailyErrorPolicy.js
+  R09/923f8bc
+src/utils/batch/index.js
+  R13/08031fc；R11/162cb3f
+src/utils/batch/tasksDungeon.js
+  R12/ed10bad；R08/7fc6d9b；R06/4f67349
+src/utils/batch/tasksItem.js
+  R06/4f67349
+src/utils/batch/tasksLegionApply.js
+  R13/08031fc
+src/utils/batch/tasksUpstreamExtras.js
+  R11/162cb3f
+src/utils/bonProtocol.js
+  R11/162cb3f
+src/utils/dailyTaskRunner.js
+  R10/0d62838；R09/923f8bc；R06/4f67349；R05/3050d13
+src/utils/dreamTeam.js
+  R06/4f67349
+src/utils/gameFeatureUnlocks.js
+  R06/4f67349
+src/utils/imageExport.js
+  R10/0d62838
+src/utils/pushPlusNotifier.js
+  R09/923f8bc；R05/3050d13
+src/utils/taskPreemptionCoordinator.js
+  R04/37e6f2a
+src/utils/xyzwWebSocket.js
+  R13/08031fc；R11/162cb3f；R08/7fc6d9b
+src/views/BatchDailyTasks.vue
+  R13/08031fc；R11/162cb3f；R09/923f8bc；R06/4f67349；R05/3050d13；R04/37e6f2a；R02/a3eed01
+src/views/PushingLevels.vue
+  R05/3050d13；R04/37e6f2a
+src/views/TokenImport/index.vue
+  R03/37f0516
+test/dreamTeam.test.js
+  R06/4f67349
+test/gameFeatureUnlocks.test.js
+  R06/4f67349
+vite.config.js
+  R04/37e6f2a
+
+============================================================
+五、后续每次修改如何维护本文件
+============================================================
+1. 修改前：读本文件，查当前分支/提交与工作区差异，确定本次功能和涉及文件。
+2. 修改后：只记实际新增、修改、删除的路径；补丁生成不等于已运行应用。
+3. 验证后：分别记“构建/本地检查”和“游戏实测”，没有验证就写待验证。
+4. 提交前：新增一条R编号，更新反向索引和第一节状态；随业务代码一起提交。
+5. 当条记录提交哈希可先写“见本条所在Git提交”，后续维护时再回填。
+   不为把提交自身哈希写入自身而反复 amend；新提交的哈希会随内容变化。
+6. 回退时保留记录并标“已回退”，新增回退说明，避免把已撤销内容当作现状。
+
+最小记录模板（通常5行即可）：
+[R14] YYYY-MM-DD | 功能名称 | 提交：见本条所在Git提交
+关键：一句话描述行为变化。
+文件：M/A/D 完整相对路径；完整相对路径。
+验证：构建通过/未运行；实测通过/待验证；关键结果。
+状态：已应用未提交/已提交/已回退；必要时标明回退依据。
+
+给后续协作者的固定要求：
+“先读项目管理与代码索引.txt，对照最新Git和实际源码定位。
+完成修改后同步更新关键台账、实际文件清单、验证状态和反向索引。
+未实施方案只放待办，不写成完成；保留本次范围外既有修改。
+玄武活动尚未实施，除非本次明确要求，否则不自行迁入。”
+
+============================================================
+六、检索与核对命令（在项目根目录执行）
+============================================================
+看当前基线及未提交文件：
+  git branch --show-current
+  git rev-parse HEAD
+  git status --short
+  git diff --name-status
+  git diff --cached --name-status
+说明：未跟踪文件看status；未暂存/已暂存分别看两种diff。
+
+看提交改了哪些文件：
+  git log -15 --oneline
+  git show --format=fuller --stat 08031fc
+  git diff-tree --no-commit-id --name-status -r 08031fc
+  git show 08031fc -- src/utils/batch/tasksLegionApply.js
+
+看一个文件的历史：
+  git log --oneline --follow -- src/utils/xyzwWebSocket.js
+  git log --oneline --follow -- src/views/BatchDailyTasks.vue
+
+按功能文字/协议检索（装有rg时）：
+  rg -n "梦境|dungeon_selecthero|fight_startdungeon" src
+  rg -n "俱乐部申请|legion_apply|手动重发" src
+  rg -n "领取挂机奖励|system_claimhangupreward" src
+  rg -n "downloadCanvasAsImage|imageExport" src
+  rg -n "dailyErrorPolicy|pushPlus" src
+  rg --files src/utils/batch src/components/Club
+没有rg时可在VS Code使用Ctrl+Shift+F，或用git grep检索已跟踪文件。
+
+开发和构建：
+  pnpm run dev
+  pnpm run build
+按修改范围选择已有测试，例如梦境阵容/开放条件：
+  node --test test/dreamTeam.test.js test/gameFeatureUnlocks.test.js
+仅构建通过不能证明服务端协议和真实游戏任务通过。
+运行lint前看package.json：历史lint脚本带--fix，会产生额外文件变更。
+
+备份与回退：
+补丁脚本/备份按既有习惯放项目外单独保存，记录对应提交或补丁版本。
+同一文件有多项功能修改时，不整文件覆盖旧备份；先查看diff。
+Git正式回退应定位具体提交并处理后续依赖，本文件不提供一键清空工作区命令。
+
+============================================================
+七、待办（不视为已完成）
+============================================================
+T01 玄武活动迁移：未实施，等待后续明确安排。
+T02 盐场非活动期刷新：暂缓；保留现有积分面板。
+T03 BON复杂场景：已有修正和离线验证记录，按实际需要补实测。
+T04 设备相关个别账号超时：待复现闭环；保留“另一设备正常”的事实。
+T05 梦境v8日志、各浏览器PNG下载、完整PushPlus失败报告：补充真实结果。
+T06 串行调度旧补丁是否仍保留：需要时按源码及Git差异核验。
+T07 每次新增功能后同步本TXT；它是人工维护的项目入口，不是自动审计工具。

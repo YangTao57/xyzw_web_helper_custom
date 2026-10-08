@@ -410,6 +410,8 @@
             </n-tab-pane>
             <n-tab-pane name="dungeon" tab="副本">
               <n-space>
+                <n-button size="small" @click="batchCampChallengePet({ manual: true })"
+                  :disabled="isRunning || selectedTokens.length === 0">营地空投保底</n-button>
                 <n-button
                   size="small"
                   @click="climbTower"
@@ -3050,6 +3052,7 @@ import {
   createTasksApex,
   createTasksUpstreamExtras,
   createTasksLegionApply,
+  createTasksCampChallenge,
   normalizeLegionId,
   normalizeRedeemCodes,
 } from "@/utils/batch";
@@ -3739,6 +3742,7 @@ const taskGroupDefinitions = [
     label: "副本",
     tasks: [
       "climbTower",
+      "batchCampChallengePet",
       "batchmengjing",
       "skinChallenge",
       "batchClaimPeachTasks",
@@ -5097,6 +5101,7 @@ const createScopedScheduledTaskFunctions = (scopedTokenStatus) => {
     ...createTasksLegacy(deps),
     ...createTasksUpstreamExtras(deps),
     ...createTasksLegionApply(deps),
+    ...createTasksCampChallenge(deps),
   };
 };
 
@@ -5128,6 +5133,9 @@ const resolveScheduledTaskFunction = (taskName, options = {}) => {
         batchmengjing,
         batchclubsign,
         batchApplyLegion,
+        batchCampChallenge,
+        batchCampChallengePet,
+        batchCampClaimTasks,
         batcharenafight,
         batchTopUpFish,
         batchTopUpArena,
@@ -5223,8 +5231,8 @@ const executeScheduledTask = async (task, options = {}) => {
     // Always use the latest selectedTokens from the task that exist in current tokens.value
     selectedTokens.value = [...availableTokens];
 
-    // Execute selected tasks in parallel
-    const taskPromises = task.selectedTasks.map(async (taskName) => {
+    // 含营地写操作时串行执行，避免其他任务中途关闭连接或同时更换战斗状态。
+    const executeSelectedTask = async (taskName) => {
       const taskLabel =
         availableTasks.find((item) => item.value === taskName)?.label || taskName;
       const skipTask = (reason) => {
@@ -5350,10 +5358,14 @@ const executeScheduledTask = async (task, options = {}) => {
       } finally {
         reportCollector?.finalizeTask(taskName, availableTokens);
       }
-    });
+    };
 
-    // Wait for all tasks to complete
-    await Promise.all(taskPromises);
+    const hasCampTask = task.selectedTasks.some(name => ["batchCampChallenge", "batchCampChallengePet", "batchCampClaimTasks"].includes(name));
+    if (hasCampTask) {
+      for (const name of task.selectedTasks) await executeSelectedTask(name);
+    } else {
+      await Promise.all(task.selectedTasks.map(executeSelectedTask));
+    }
 
     addLog({
       time: new Date().toLocaleTimeString(),
@@ -6623,6 +6635,8 @@ const createTaskDeps = (overrides = {}) => ({
 const { batchRedeemCodes, store_syncpurchaseconfig } = createTasksUpstreamExtras(createTaskDeps());
 
 const { queryLegionById, batchApplyLegion } = createTasksLegionApply(createTaskDeps());
+const { batchCampChallenge, batchCampChallengePet, batchCampClaimTasks } = createTasksCampChallenge(createTaskDeps());
+
 
 // 初始化任务模块
 const tasksHangUp = createTasksHangUp(createTaskDeps());

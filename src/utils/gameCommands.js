@@ -692,6 +692,87 @@ export class GameCommands {
       time: Date.now(),
     };
   }
+  // CAMP_STAGE1_V1: 营地只读查询封装
+  club_getinfo(ack = 0, seq = 0, params = {}) {
+    return {
+      ack,
+      body: this.g_utils.bon.encode({
+        ...params,
+      }),
+      cmd: "club_getinfo",
+      seq,
+      time: Date.now(),
+    };
+  }
+
+  /**
+   * 获取营地挑战成员阵容详情
+   *
+   * @param {number} ack 应答序号
+   * @param {number} seq 请求序号
+   * @param {object} params 参数，包含 targetId (成员角色 ID)
+   * @returns {object} WebSocket 协议数据包
+   */
+  club_gettargetteam(ack = 0, seq = 0, params = {}) {
+    return {
+      ack,
+      body: this.g_utils.bon.encode({
+        targetId: 0,
+        ...params,
+      }),
+      cmd: "club_gettargetteam",
+      seq,
+      time: Date.now(),
+    };
+  }
+
+  /**
+   * 获取营地挑战个人进攻战报流水
+   *
+   * @param {number} ack 应答序号
+   * @param {number} seq 请求序号
+   * @param {object} params 参数
+   * @returns {object} WebSocket 协议数据包
+   */
+  club_getattackrecord(ack = 0, seq = 0, params = {}) {
+    return {
+      ack,
+      body: this.g_utils.bon.encode({
+        ...params,
+      }),
+      cmd: "club_getattackrecord",
+      seq,
+      time: Date.now(),
+    };
+  }
+
+  /**
+   * 获取营地挑战成员防守战报流水
+   *
+   * @param {number} ack 应答序号
+   * @param {number} seq 请求序号
+   * @param {object} params 参数，包含 targetId (成员角色 ID), targetIsMirror
+   * @returns {object} WebSocket 协议数据包
+   */
+  club_getdefenserecord(ack = 0, seq = 0, params = {}) {
+    return {
+      ack,
+      body: this.g_utils.bon.encode({
+        targetId: 0,
+        targetIsMirror: false,
+        ...params,
+      }),
+      cmd: "club_getdefenserecord",
+      seq,
+      time: Date.now(),
+    };
+  }
+
+  club_getgrouprank(ack = 0, seq = 0, params = {}) {
+    return { ack, body: this.g_utils.bon.encode({ ...params }), cmd: "club_getgrouprank", seq, time: Date.now() };
+  }
+
+
 }
 
 // 三国答题题库（基于mirror代码中的题目）

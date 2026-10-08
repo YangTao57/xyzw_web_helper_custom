@@ -29,3 +29,4 @@ export { createTasksApex } from './tasksApex.js';
 export { createTasksUpstreamExtras, normalizeRedeemCodes } from './tasksUpstreamExtras.js';
 
 export { createTasksLegionApply, normalizeLegionId } from './tasksLegionApply.js';
+export { createTasksCampChallenge } from './tasksCampChallenge.js';
