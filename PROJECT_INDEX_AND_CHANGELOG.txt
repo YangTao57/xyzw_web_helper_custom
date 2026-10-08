@@ -1,6 +1,6 @@
 ﻿xyzw_web_helper_custom 项目管理与代码索引
 版本：1.0 | 整理日期：2026-10-05（北京时间）
-建议位置：项目根目录/项目管理与代码索引.txt
+建议位置：项目根目录/PROJECT_INDEX_AND_CHANGELOG.txt
 仓库：https://github.com/yt3238642935-afk/xyzw_web_helper_custom
 核对基线：main / 08031fc66e0c022fd9014625687445fbc63ad4e6
 
@@ -14,13 +14,13 @@ TXT 不会自动监测源码变化，也不会因聊天继续而自动更新。
 本次实际获取的 Git main 目录树及提交记录；重点核对近期梦境和导出/挂机差异。
 “修改文件”以下面的 Git 清单为准，不把调用到的文件也算成已修改文件。
 状态分别记录：代码已提交 / 用户实测 / 待验证；三者不能互相替代。
-本次仅制作管理文件，没有修改业务源码、运行游戏任务或推送仓库。
+初次整理仅制作管理文件；后续源码修改及验证情况见新增台账。
 Git 只能证明仓库中的状态，不能证明你本机还有没有未提交补丁。
 
 ============================================================
 一、当前状态与后续边界
 ============================================================
-1. 当前最新提交 08031fc：批量俱乐部申请、手动重发及正式日志已入库；
+1. 初始整理基线提交 08031fc：批量俱乐部申请、手动重发及正式日志已入库；
    用户已确认该功能完善并提交。字段核验异常的旧版记录不作为当前失败结论。
 2. 梦境：v7 选将、连续战斗及购买已有用户成功日志；v8 正式日志代码
    已包含于 ed10bad（DREAM_LOGS_V8 标记）。v8 独立实机日志确认未见。
@@ -33,6 +33,23 @@ Git 只能证明仓库中的状态，不能证明你本机还有没有未提交�
 5. 玄武活动：未实施，后续考虑。即使历史中生成过方案或补丁，也不计作已迁入。
 6. 设备相关超时：曾出现同账号在另一设备正常、原设备部分账号超时；
    当前缺少完整闭环证据，不直接归因于 Token、BON 或某一次梦境修改。
+
+[WEIRD_TOWER_FINAL_V4_STATE_BEGIN]
+[历史状态；当前已进入v5修复验证] 怪异塔综合处理v4（2026-10-08）
+  沿用用户已验证的 v3 流程；原三个独立按钮保留，综合按钮与定时选项去掉“调试”。
+  默认每账号仅输出开始和结束汇总；异常、停止、保护退出明确保留，不误报完成。
+  v3 实测：使用63把钥匙、合成77次、领取11次奖励；末尾钥匙0、免费道具0、无合成组合。
+  另一个账号连接超时；正式版仅整理日志，未因此宣称连接问题已经修复。
+  本次已应用；完整构建及正式版游戏实测待验证，提交哈希由后续维护记录。
+  应用前本机 Git HEAD：301d98beb9d804f01a9da35c963384b8e67e5595（不是本次修改的提交哈希）。
+[WEIRD_TOWER_FINAL_V4_STATE_END]
+
+
+[WEIRD_TOWER_RECOVERY_V5_STATE_BEGIN]
+[当前补充状态] 用户实测基本满足预期，作为本轮正式版归档。已实现查询降频、有限重试和跨账号冷却；400340 的具体含义仍未确认，后续按实际异常继续维护。
+  应用前本机Git HEAD：301d98beb9d804f01a9da35c963384b8e67e5595（不是本次补丁的提交哈希）。
+[WEIRD_TOWER_RECOVERY_V5_STATE_END]
+
 
 ============================================================
 二、代码快速索引（以下路径已对照当前 Git 目录）
@@ -90,6 +107,34 @@ Git 只能证明仓库中的状态，不能证明你本机还有没有未提交�
     定时计算
   src/utils/batch/logUtils.js
     批量日志辅助
+
+[WEIRD_TOWER_RECOVERY_V5_INDEX_BEGIN]
+[功能] 怪异塔综合处理（R15 / v5查询恢复修复，待实测）
+  src/utils/batch/tasksWeirdTowerIntegrated.js
+    readEndpoint：独立重试失败的只读命令；不会因读取失败重发开箱/合成/领奖。
+    read：开箱/合成后逐次读回棋盘；以服务器累计消耗计算剩余钥匙，最多复用不足10次消耗。
+    领取奖励、初始化、最终确认及活动/库存数据异常时，必须重新查询真实钥匙状态。
+    queryControls：本模块跨账号的查询间隔及失败后冷却；不修改WebSocket公共底层。
+    日志保留开始/结果/查询异常与恢复；汇总塔查询次数和重试次数，不输出整张棋盘。
+    调试：weird_tower_debug_verbose=1，每轮任务启动时读取，下一轮可直接切换。
+  PROJECT_INDEX_AND_CHANGELOG.txt
+    本次故障事实、修复范围、真实验证状态；原v1-v4历史继续保留。
+  既有接入仍在tasksTower.js、BatchDailyTasks.vue和constants.js，本次不修改这些文件。
+[WEIRD_TOWER_RECOVERY_V5_INDEX_END]
+
+[WEIRD_TOWER_FINAL_V4_INDEX_BEGIN]
+[v4入口沿革，当前修复见上方v5] 怪异塔综合处理（R14）
+  src/utils/batch/tasksWeirdTowerIntegrated.js
+    综合循环：领每日钥匙 → 使用 → 满格连续合成 → 进度/合成领奖 → 收尾免费道具。
+    有剩余组合先合成；奖励增加钥匙后返回使用；读回确认、有限重读及5分钟保护保留。
+    默认精简日志；调试开关 weird_tower_debug_verbose=1，仅影响日志，不能改变任务请求。
+  src/utils/batch/tasksTower.js
+    v1 已接入 createWeirdTowerIntegrated；本次未修改，原独立任务保持原样。
+  src/views/BatchDailyTasks.vue
+    综合按钮、函数绑定、活动判断、定时白名单与串行调度；本次只调整按钮名称。
+  src/utils/batch/constants.js
+    定时任务选项；标识 batchWeirdTowerIntegrated 保持不变，旧配置继续可用。
+[WEIRD_TOWER_FINAL_V4_INDEX_END]
 
 [功能] 梦境及购买
   src/utils/batch/tasksDungeon.js
@@ -182,10 +227,43 @@ source/、src/xyzw/、public/game/大型bundle、xyzw_web_helper-main/ 是
 参考/运行时/历史内容，通常不作为业务修改入口。生成的 *.d.ts 不手写业务。
 
 ============================================================
-三、关键修改台账（新记录优先；逐条文件来自 Git）
+三、关键修改台账（新记录优先；Git提交与本地补丁分别标注）
 ============================================================
 范围：初始自定义版本之后与维护相关的提交，不展开上游全部历史。
 M=修改；A=新增；D=删除。日期采用 Git 记录的提交日期。
+
+[WEIRD_TOWER_RECOVERY_V5_RECORD_BEGIN]
+[R15] 2026-10-08 | 怪异塔综合v5：400340查询恢复修复 | 提交：见本条所在Git提交
+问题：v4每次开箱/合成都查询evotower_getinfo，失败时还重复已成功的棋盘查询；短重试后退出。
+事实：2026-10-08多账号日志，一个完成（69钥匙/69合成/13次领奖）；另两个在该查询上返回400340。
+关键：拆开两类查询；按已确认消耗复用库存；失败端点3/9/15秒有限重试；持续失败后跨账号冷却。
+确认：奖励领取后和任务结束前必须读回真实库存；读取失败不重放消费请求、不虚报完成。
+本次文件：
+  M src/utils/batch/tasksWeirdTowerIntegrated.js
+  M PROJECT_INDEX_AND_CHANGELOG.txt
+验证：交付前离线模拟覆盖连续400340恢复、请求减少、不重放消费、最终核验、停止和冷却。
+状态：已应用；本机完整构建、真实多账号验证和Git提交待用户补充，不能标为已全面修复。
+日志：默认精简，异常显示失败命令、错误码、等待/恢复；结果增加塔查询及查询重试计数。
+回退：python upgrade_weird_tower_integrated_v5.py --restore latest，恢复本次两文件到应用前状态。
+边界：400340原因仍待确认；本次不修改WebSocket/BON、旧按钮、定时任务标识及其他业务。
+[WEIRD_TOWER_RECOVERY_V5_RECORD_END]
+
+[WEIRD_TOWER_FINAL_V4_RECORD_BEGIN]
+[R14] 2026-10-08 | 怪异塔综合正式版 v4 | 提交：见本条所在Git提交
+关键：保留已验证业务流程，关闭逐次操作/棋盘JSON/阶段进度日志，按账号汇总结果；未知错误不隐去。
+沿革：v1新增综合任务；v2领奖失败独立处理；v3先连续合成、状态查询有限重读；v4正式日志。
+本次文件：
+  M src/utils/batch/tasksWeirdTowerIntegrated.js
+  M src/views/BatchDailyTasks.vue（综合按钮文案）
+  M src/utils/batch/constants.js（同一任务标识的选项文案）
+  M PROJECT_INDEX_AND_CHANGELOG.txt
+前期v1接入：A 综合任务文件；M tasksTower.js、BatchDailyTasks.vue、constants.js；本次不重做接入。
+验证：v3有真实完成日志；补丁预检查通过才写入；完整项目构建/正式版游戏实测待用户补充。
+状态：已应用，提交情况待核对；未自动提交Git。非本次范围的既有记录保持不变。
+调试：localStorage.setItem('weird_tower_debug_verbose', '1')，下一次任务开始生效；removeItem关闭。
+恢复：python finalize_weird_tower_integrated.py --restore latest；恢复本补丁修改的源码与本TXT。
+边界：特殊功能道具的主动使用未新增；满格无可执行组合、资源剩余、未知领奖错误均不标为完成。
+[WEIRD_TOWER_FINAL_V4_RECORD_END]
 
 [R13] 2026-10-04 | 08031fc
 关键：批量申请俱乐部：核验当前归属、申请目标俱乐部、手动重发、正式日志。
@@ -325,7 +403,20 @@ H04 玄武：仅存在讨论/候选补丁，用户本轮明确未修改，后续
 ============================================================
 四、按文件反查修改记录
 ============================================================
-以下由第三节Git清单汇总；未列出的文件不代表整个仓库历史中从未修改。
+以下由第三节实际文件清单汇总（含已提交记录与本地补丁）；未列出的文件不代表整个仓库历史中从未修改。
+[WEIRD_TOWER_FINAL_V4_REVERSE_BEGIN]
+src/utils/batch/tasksWeirdTowerIntegrated.js
+  R15/v5查询恢复；R14/怪异塔正式日志；v1-v3综合任务新增与修复。
+src/utils/batch/tasksTower.js
+  前期v1综合任务接入；本次v4未修改。
+PROJECT_INDEX_AND_CHANGELOG.txt
+  R15/v5查询恢复；R14/怪异塔入口、关键沿革、文件清单与验证状态。
+[WEIRD_TOWER_FINAL_V4_REVERSE_END]
+
+[WEIRD_TOWER_RECOVERY_V5_REVERSE_BEGIN]
+[反向索引更新] R15仅修改综合任务文件和本TXT；具体路径见下方。
+[WEIRD_TOWER_RECOVERY_V5_REVERSE_END]
+
 .gitattributes
   R01/137cd93
 README.md
@@ -353,7 +444,7 @@ src/stores/tokenStore.ts
 src/utils/batch/blackMarketConfig.js
   R11/162cb3f
 src/utils/batch/constants.js
-  R13/08031fc；R11/162cb3f
+  R14/怪异塔正式日志；R13/08031fc；R11/162cb3f
 src/utils/batch/dailyErrorPolicy.js
   R09/923f8bc
 src/utils/batch/index.js
@@ -383,7 +474,7 @@ src/utils/taskPreemptionCoordinator.js
 src/utils/xyzwWebSocket.js
   R13/08031fc；R11/162cb3f；R08/7fc6d9b
 src/views/BatchDailyTasks.vue
-  R13/08031fc；R11/162cb3f；R09/923f8bc；R06/4f67349；R05/3050d13；R04/37e6f2a；R02/a3eed01
+  R14/怪异塔正式日志；R13/08031fc；R11/162cb3f；R09/923f8bc；R06/4f67349；R05/3050d13；R04/37e6f2a；R02/a3eed01
 src/views/PushingLevels.vue
   R05/3050d13；R04/37e6f2a
 src/views/TokenImport/index.vue
@@ -407,14 +498,14 @@ vite.config.js
 6. 回退时保留记录并标“已回退”，新增回退说明，避免把已撤销内容当作现状。
 
 最小记录模板（通常5行即可）：
-[R14] YYYY-MM-DD | 功能名称 | 提交：见本条所在Git提交
+[R16] YYYY-MM-DD | 功能名称 | 提交：见本条所在Git提交
 关键：一句话描述行为变化。
 文件：M/A/D 完整相对路径；完整相对路径。
 验证：构建通过/未运行；实测通过/待验证；关键结果。
 状态：已应用未提交/已提交/已回退；必要时标明回退依据。
 
 给后续协作者的固定要求：
-“先读项目管理与代码索引.txt，对照最新Git和实际源码定位。
+“先读PROJECT_INDEX_AND_CHANGELOG.txt，对照最新Git和实际源码定位。
 完成修改后同步更新关键台账、实际文件清单、验证状态和反向索引。
 未实施方案只放待办，不写成完成；保留本次范围外既有修改。
 玄武活动尚未实施，除非本次明确要求，否则不自行迁入。”

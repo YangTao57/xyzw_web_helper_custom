@@ -1,3 +1,4 @@
+import { createWeirdTowerIntegrated } from "./tasksWeirdTowerIntegrated.js";
 import { getTowerActId } from "../towerActId.js";
 
 /**
@@ -1328,6 +1329,7 @@ export function createTasksTower(deps) {
   };
 
   return {
+    ...createWeirdTowerIntegrated(deps),
     climbTower,
     climbWeirdTower,
     batchClaimFreeEnergy,

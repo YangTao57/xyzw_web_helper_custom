@@ -527,6 +527,15 @@
                 >
                   一键爬怪异塔
                 </n-button>
+                <!-- WEIRD_TOWER_INTEGRATED_FINAL_V4: keep all legacy buttons -->
+                <n-button
+                  size="small"
+                  type="primary"
+                  @click="batchWeirdTowerIntegrated"
+                  :disabled="isRunning || selectedTokens.length === 0 || !isWeirdTowerActivityOpen"
+                >
+                  一键怪异塔综合处理
+                </n-button>
                 <n-button
                   size="small"
                   @click="batchUseItems"
@@ -3755,6 +3764,7 @@ const taskGroupDefinitions = [
     label: "怪异塔",
     tasks: [
       "climbWeirdTower",
+      "batchWeirdTowerIntegrated",
       "batchUseItems",
       "batchMergeItems",
       "batchClaimFreeEnergy",
@@ -5146,6 +5156,7 @@ const resolveScheduledTaskFunction = (taskName, options = {}) => {
         collection_claimfreereward,
         batchLegacyClaim,
         batchLegacyGiftSendEnhanced,
+        batchWeirdTowerIntegrated,
         batchUseItems,
         batchMergeItems,
         batchClaimPeachTasks,
@@ -5295,6 +5306,7 @@ const executeScheduledTask = async (task, options = {}) => {
         if (
           [
             "climbWeirdTower",
+            "batchWeirdTowerIntegrated",
             "batchUseItems",
             "batchMergeItems",
             "batchClaimFreeEnergy",
@@ -5361,7 +5373,7 @@ const executeScheduledTask = async (task, options = {}) => {
     };
 
     const hasCampTask = task.selectedTasks.some(name => ["batchCampChallenge", "batchCampChallengePet", "batchCampClaimTasks"].includes(name));
-    if (hasCampTask) {
+    if (hasCampTask || task.selectedTasks.includes("batchWeirdTowerIntegrated")) {
       for (const name of task.selectedTasks) await executeSelectedTask(name);
     } else {
       await Promise.all(task.selectedTasks.map(executeSelectedTask));
@@ -6659,6 +6671,7 @@ const {
   skinChallenge,
   batchUseItems,
   batchMergeItems,
+  batchWeirdTowerIntegrated,
 } = tasksTower;
 
 const tasksCar = createTasksCar(createTaskDeps());
