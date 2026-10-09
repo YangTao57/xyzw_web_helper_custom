@@ -30,3 +30,6 @@ export { createTasksUpstreamExtras, normalizeRedeemCodes } from './tasksUpstream
 
 export { createTasksLegionApply, normalizeLegionId } from './tasksLegionApply.js';
 export { createTasksCampChallenge } from './tasksCampChallenge.js';
+
+
+export { createTasksSaltOnce } from './tasksSaltOnce.js';

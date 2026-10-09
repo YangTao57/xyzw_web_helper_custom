@@ -3,6 +3,19 @@
     <div class="main-layout">
       <!-- Left Column -->
       <div class="left-column">
+        <n-card v-if="saltOnceRows.length" title="盐场参与一次" size="small" style="margin-bottom: 12px">
+          <p>先逐号布阵行军，再逐号核验到达并攻击。每号至少等待120秒；结果不明时禁止重攻。请保持页面打开。</p>
+          <div v-for="row in saltOnceRows" :key="row.tokenId" style="margin-bottom: 6px; overflow-wrap: anywhere">
+            {{ tokens.find(t => t.id === row.tokenId)?.name || row.tokenId }}：
+            {{ ({pending:'待布阵',preparing:'布阵中',marching:'行军中',ready:'待攻击',fighting:'战斗中',completed:'已完成',failed:'失败',unknown:'待核验（禁止重攻）',stopped:'已停止'})[row.state] }}
+            · 尝试 {{ row.attempts }}/3
+            <span v-if="row.target"> · 目标 {{ row.target.buildingId }}</span>
+            <span v-if="row.marchStartedAt"> · 行军 {{ new Date(row.marchStartedAt).toLocaleTimeString() }}</span>
+            <span v-if="row.error"> · {{ row.error }}</span>
+          </div>
+          <n-button size="small" :disabled="!isSaltOnceRunning()" @click="stopSaltOnce">停止盐场任务</n-button>
+        </n-card>
+
         <!-- Header -->
         <div
           class="page-header"
@@ -410,6 +423,8 @@
             </n-tab-pane>
             <n-tab-pane name="dungeon" tab="副本">
               <n-space>
+                <n-button size="small" @click="batchSaltOnce"
+                  :disabled="isRunning || selectedTokens.length === 0">盐场参与一次</n-button>
                 <n-button size="small" @click="batchCampChallengePet({ manual: true })"
                   :disabled="isRunning || selectedTokens.length === 0">营地空投保底</n-button>
                 <n-button
@@ -3062,6 +3077,7 @@ import {
   createTasksUpstreamExtras,
   createTasksLegionApply,
   createTasksCampChallenge,
+  createTasksSaltOnce,
   normalizeLegionId,
   normalizeRedeemCodes,
 } from "@/utils/batch";
@@ -3277,6 +3293,7 @@ const warGuessActivityTip = computed(() => {
 
 const selectedTokens = ref([]);
 const tokenStatus = ref({}); // { tokenId: 'waiting' | 'running' | 'completed' | 'failed' }
+const saltOnceRows = ref([]);
 const isRunning = ref(false);
 const shouldStop = ref(false);
 
@@ -4620,7 +4637,7 @@ const healthCheck = () => {
   if (isRunning.value) {
     const now = Date.now();
     const tenMinutesAgo = now - 10 * 60 * 1000; // 10 minutes ago
-    if (lastTaskExecution && lastTaskExecution < tenMinutesAgo) {
+    if (!isSaltOnceRunning() && lastTaskExecution && lastTaskExecution < tenMinutesAgo) {
       console.error(
         `[${new Date().toISOString()}] isRunning has been true for more than 10 minutes, resetting to false`,
       );
@@ -4774,6 +4791,7 @@ onActivated(() => {
 
 // Cleanup countdown interval on unmount
 onBeforeUnmount(() => {
+  stopSaltOnce();
   if (preparedPreemption) {
     releasePreemptionLease(preparedPreemption, "batch-page-unmounted").catch((error) => {
       console.error("批量日常页面卸载时恢复推图失败", error);
@@ -6648,6 +6666,7 @@ const { batchRedeemCodes, store_syncpurchaseconfig } = createTasksUpstreamExtras
 
 const { queryLegionById, batchApplyLegion } = createTasksLegionApply(createTaskDeps());
 const { batchCampChallenge, batchCampChallengePet, batchCampClaimTasks } = createTasksCampChallenge(createTaskDeps());
+const { batchSaltOnce, stopSaltOnce, isSaltOnceRunning } = createTasksSaltOnce({ ...createTaskDeps(), saltOnceRows });
 
 
 // 初始化任务模块
@@ -6921,6 +6940,7 @@ const startBatch = async (options = {}) => {
 };
 
 const stopBatch = () => {
+  stopSaltOnce();
   shouldStop.value = true;
   addLog({
     time: new Date().toLocaleTimeString(),
@@ -7319,3 +7339,4 @@ const stopBatch = () => {
   }
 }
 </style>
+
