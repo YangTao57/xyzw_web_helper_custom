@@ -49,53 +49,83 @@ export function createTasksSaltOnce(deps) {
         close: cleanup };
     } catch (error) { cleanup(); throw error; }
   }
-  async function batchSaltOnce() {
-    if (controller || isRunning.value || !selectedTokens.value.length) return;
-    if (!globalThis.navigator?.locks) {
-      deps.message?.error('浏览器不支持跨标签页锁，请使用 HTTPS 下的新版 Chrome/Edge'); return;
-    }
+  // SALT_SCHEDULE_V1: one controller for manual and scheduled runs.
+  async function batchSaltOnce(options = {}) {
     const ids = [...new Set(selectedTokens.value)];
-    // Web Locks release automatically when a tab crashes and prevent two tabs
-    // from performing the same read-check-write sequence at once.
-    return navigator.locks.request('xyzw-salt-once-batch-v1', { ifAvailable: true }, async lock => {
-      if (!lock) { deps.message?.warning('另一个标签页正在执行盐场任务'); return; }
-      if (controller || isRunning.value) return;
-      controller = new AbortController();
-      const signal = controller.signal;
-      shouldStop.value = false; isRunning.value = true;
-      saltOnceRows.value = ids.map(tokenId => ({ tokenId, state: 'pending', attempts: 0 }));
-      const records = createRecordStore(globalThis.localStorage), lastMessages = new Map();
-      const update = record => {
-        const index = saltOnceRows.value.findIndex(row => row.tokenId === record.tokenId);
-        if (index >= 0) saltOnceRows.value[index] = { ...record };
-        tokenStatus.value[record.tokenId] = record.state === 'completed' ? 'completed'
-          : ['failed', 'unknown'].includes(record.state) ? 'failed' : record.state === 'stopped' ? 'stopped' : 'running';
-        const detail = `${LABELS[record.state]}；尝试 ${record.attempts}/3${record.target ? `；目标 ${record.target.buildingId}` : ''}${record.error ? `；${record.error}` : ''}${record.proof ? `；${record.proof}` : ''}${record.observedRole ? `；角色 ${record.observedRole.state}，aB=${record.beforeAttack?.aB}→${record.observedRole.aB}，d=${record.beforeAttack?.d}→${record.observedRole.d}` : ''}`;
-        if (lastMessages.get(record.tokenId) !== detail) {
-          log(record.tokenId, detail, record.state === 'completed' ? 'success' : record.error ? 'warning' : 'info');
-          lastMessages.set(record.tokenId, detail);
-        }
-      };
-      const timer = setInterval(() => { if (shouldStop.value) controller?.abort(); }, 100);
-      try {
-        const runners = ids.map(tokenId => new SaltOnceRunner({ tokenId, records, connect, signal, onUpdate: update }));
-        await runSaltBatch(runners, signal);
-      } catch (error) {
-        log('批次', error.message, 'error');
-      } finally {
-        clearInterval(timer);
-        // Stopping before a runner is visited must not leave a misleading live status.
-        for (const row of saltOnceRows.value) {
-          if (!['completed', 'failed', 'unknown'].includes(row.state)) {
-            row.state = signal.aborted ? 'stopped' : 'failed';
-            tokenStatus.value[row.tokenId] = row.state;
+    const statusRef = options?.tokenStatusRef || tokenStatus;
+    const failedToStart = reason => {
+      log('批次', reason, 'warning');
+      return ids.map(tokenId => ({ tokenId, status: 'failed', exceptions: [reason] }));
+    };
+    if (!ids.length) return [];
+    if (controller || isRunning.value) return failedToStart('已有批量任务正在运行，盐场任务未启动');
+    if (!globalThis.navigator?.locks) {
+      const reason = '浏览器不支持跨标签页锁，请使用 HTTPS 下的新版 Chrome/Edge';
+      deps.message?.error(reason);
+      return failedToStart(reason);
+    }
+    // The scheduled wrapper uses this same instance so stop/unmount/health checks
+    // always see the active controller. Only its reporting sink is scoped.
+    try {
+      return await navigator.locks.request('xyzw-salt-once-batch-v1', { ifAvailable: true }, async lock => {
+        if (!lock) return failedToStart('另一个标签页正在执行盐场任务，本次未启动');
+        if (controller || isRunning.value) return failedToStart('已有批量任务正在运行，盐场任务未启动');
+        controller = new AbortController();
+        const activeController = controller;
+        const signal = activeController.signal;
+        let timer = null;
+        let batchError = '';
+        shouldStop.value = false; isRunning.value = true;
+        try {
+          saltOnceRows.value = ids.map(tokenId => ({ tokenId, state: 'pending', attempts: 0 }));
+          const records = createRecordStore(globalThis.localStorage), lastMessages = new Map();
+          const update = record => {
+            const index = saltOnceRows.value.findIndex(row => row.tokenId === record.tokenId);
+            if (index >= 0) saltOnceRows.value[index] = { ...record };
+            statusRef.value[record.tokenId] = record.state === 'completed' ? 'completed'
+              : ['failed', 'unknown'].includes(record.state) ? 'failed' : record.state === 'stopped' ? 'stopped' : 'running';
+            const detail = `${LABELS[record.state]}；尝试 ${record.attempts}/3${record.target ? `；目标 ${record.target.buildingId}` : ''}${record.error ? `；${record.error}` : ''}${record.proof ? `；${record.proof}` : ''}${record.observedRole ? `；角色 ${record.observedRole.state}，aB=${record.beforeAttack?.aB}→${record.observedRole.aB}，d=${record.beforeAttack?.d}→${record.observedRole.d}` : ''}`;
+            if (lastMessages.get(record.tokenId) !== detail) {
+              log(record.tokenId, detail, record.state === 'completed' ? 'success' : record.error ? 'warning' : 'info');
+              lastMessages.set(record.tokenId, detail);
+            }
+          };
+          timer = setInterval(() => { if (shouldStop.value) activeController.abort(); }, 100);
+          const runners = ids.map(tokenId => new SaltOnceRunner({ tokenId, records, connect, signal, onUpdate: update }));
+          await runSaltBatch(runners, signal);
+        } catch (error) {
+          batchError = error?.message || String(error);
+          log('批次', batchError, 'error');
+        } finally {
+          clearInterval(timer);
+          try {
+            for (const row of saltOnceRows.value) {
+              if (!['completed', 'failed', 'unknown', 'stopped'].includes(row.state)) {
+                row.state = signal.aborted ? 'stopped' : 'failed';
+                row.error = row.error || batchError || (signal.aborted ? '任务已停止' : '任务未返回终态');
+              }
+              statusRef.value[row.tokenId] = row.state === 'unknown' ? 'failed' : row.state;
+            }
+            const done = saltOnceRows.value.filter(row => row.state === 'completed').length;
+            log('批次', `结束：已确认完成 ${done}/${ids.length}；其余账号请查看状态和日志`);
+          } finally {
+            activeController.abort(); controller = null; isRunning.value = false;
           }
         }
-        const done = saltOnceRows.value.filter(row => row.state === 'completed').length;
-        log('批次', `结束：已确认完成 ${done}/${ids.length}；其余账号请查看状态和日志`);
-        controller.abort(); controller = null; isRunning.value = false;
-      }
-    });
+        // Preserve the exact failure reason in scheduled / PushPlus reports.
+        return saltOnceRows.value.map(row => ({
+          tokenId: row.tokenId,
+          status: row.state === 'unknown' ? 'failed' : row.state,
+          exceptions: row.state === 'completed' ? [] : [
+            row.state === 'unknown'
+              ? `待核验（禁止重攻）：${row.error || '未取得个人战斗结算证据'}`
+              : row.error || (row.state === 'stopped' ? '任务已停止' : '盐场任务失败'),
+          ],
+        }));
+      });
+    } catch (error) {
+      return failedToStart(`盐场启动或执行异常：${error?.message || String(error)}`);
+    }
   }
   return { batchSaltOnce, stopSaltOnce, isSaltOnceRunning };
 }

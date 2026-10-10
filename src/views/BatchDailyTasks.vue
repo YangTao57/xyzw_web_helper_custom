@@ -3768,6 +3768,7 @@ const taskGroupDefinitions = [
     label: "副本",
     tasks: [
       "climbTower",
+      "batchSaltOnce", // SALT_SCHEDULE_V1
       "batchCampChallengePet",
       "batchmengjing",
       "skinChallenge",
@@ -5130,6 +5131,8 @@ const createScopedScheduledTaskFunctions = (scopedTokenStatus) => {
     ...createTasksUpstreamExtras(deps),
     ...createTasksLegionApply(deps),
     ...createTasksCampChallenge(deps),
+    // Reuse the page instance: preserve stop/unmount/health-check ownership.
+    batchSaltOnce: () => batchSaltOnce({ tokenStatusRef: scopedTokenStatus }),
   };
 };
 
@@ -5161,6 +5164,7 @@ const resolveScheduledTaskFunction = (taskName, options = {}) => {
         batchmengjing,
         batchclubsign,
         batchApplyLegion,
+        batchSaltOnce,
         batchCampChallenge,
         batchCampChallengePet,
         batchCampClaimTasks,
@@ -5260,7 +5264,7 @@ const executeScheduledTask = async (task, options = {}) => {
     // Always use the latest selectedTokens from the task that exist in current tokens.value
     selectedTokens.value = [...availableTokens];
 
-    // 含营地写操作时串行执行，避免其他任务中途关闭连接或同时更换战斗状态。
+    // 含营地、怪异塔综合或盐场时串行执行，避免并行任务抢占运行状态及连接。
     const executeSelectedTask = async (taskName) => {
       const taskLabel =
         availableTasks.find((item) => item.value === taskName)?.label || taskName;
@@ -5391,7 +5395,7 @@ const executeScheduledTask = async (task, options = {}) => {
     };
 
     const hasCampTask = task.selectedTasks.some(name => ["batchCampChallenge", "batchCampChallengePet", "batchCampClaimTasks"].includes(name));
-    if (hasCampTask || task.selectedTasks.includes("batchWeirdTowerIntegrated")) {
+    if (hasCampTask || task.selectedTasks.includes("batchWeirdTowerIntegrated") || task.selectedTasks.includes("batchSaltOnce")) {
       for (const name of task.selectedTasks) await executeSelectedTask(name);
     } else {
       await Promise.all(task.selectedTasks.map(executeSelectedTask));
