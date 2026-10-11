@@ -1,4 +1,6 @@
-import { isDungeonOpen, merchantConfig, goldItemsConfig } from "@/utils/dreamConstants";
+// [PROJECT_DREAM_RELEASE_20261011]
+// DREAM_PURCHASE_TEMPLATES_V1
+import { isDungeonOpen, merchantConfig, goldItemsConfig, resolveDreamPurchasePlan, dreamPurchaseItemLabel } from "@/utils/dreamConstants";
 import { HERO_DICT } from "@/utils/HeroList.js";
 import {
   DREAM_UNLOCK_LEVEL,
@@ -897,21 +899,14 @@ export function createTasksDungeon(deps) {
       message.warning?.("所选账号已有梦境任务执行中，请等任务结束后再购买");
       return;
     }
-    const configured = [...new Set(batchSettings.dreamPurchaseList || [])];
-    if (configured.length === 0) {
-      message.warning("请先在设置中配置购买清单");
-      return;
-    }
-    let purchaseList;
-    try {
-      purchaseList = configured.map((key) => {
-        if (typeof key !== "string" || !/^\d+-\d+$/.test(key)) throw new Error("梦境购买清单格式无效");
-        const [merchantId, index] = key.split("-").map(Number);
-        if (!merchantConfig[merchantId]?.items?.[index]) throw new Error(`未识别的梦境商品：${key}`);
-        return { merchantId, index };
-      });
-    } catch (error) {
-      message.warning?.(formatTaskError(error));
+    // 批次开始固定设置；每个账号读回角色后独立识别主公等级。
+    const purchaseSettings = {
+      dreamPurchaseManualEnabled: batchSettings.dreamPurchaseManualEnabled === true,
+      dreamPurchaseBlackMarketEnabled: batchSettings.dreamPurchaseBlackMarketEnabled === true,
+      dreamPurchaseList: Array.isArray(batchSettings.dreamPurchaseList) ? [...batchSettings.dreamPurchaseList] : [],
+    };
+    if (purchaseSettings.dreamPurchaseManualEnabled && !purchaseSettings.dreamPurchaseList.length) {
+      message.warning("单独购买已开启但未勾选商品，不会回退到其他模板");
       return;
     }
     isRunning.value = true;
@@ -926,9 +921,10 @@ export function createTasksDungeon(deps) {
       let slotHeld = false;
       let successCount = 0;
       let failCount = 0;
+      let purchasePlanName = "";
       const log = (text, type = "info") => addLog({ time: new Date().toLocaleTimeString(), message: `[梦境购买][${accountName}] ${text}`, type });
       try {
-        log("开始购买配置清单中的商品");
+        if (dreamProductionDebug()) log("开始购买配置清单中的商品");
         const wasConnected = tokenStore.getWebSocketStatus?.(tokenId) === "connected";
         await ensureConnection(tokenId);
         connectionReady = true;
@@ -958,6 +954,15 @@ export function createTasksDungeon(deps) {
           return;
         }
         if (dreamProductionDebug()) log(`本轮商店核验通过；beginTime=${role.dungeon.beginTime}`);
+        const plan = resolveDreamPurchasePlan(purchaseSettings, role);
+        if (plan.reason) {
+          tokenStatus.value[tokenId] = "skipped";
+          log(plan.reason, "warning");
+          return;
+        }
+        const purchaseList = plan.items;
+        purchasePlanName = plan.name;
+        if (dreamProductionDebug()) log(`使用“${plan.name}”${plan.level === null ? "" : `，主公${plan.level}级`}`);
         const merchants = role?.dungeon?.merchant;
         if (!merchants || typeof merchants !== "object") throw new Error("无法获取梦境商店数据");
         const operations = [];
@@ -972,7 +977,7 @@ export function createTasksDungeon(deps) {
         operations.sort((a, b) => a.merchantId - b.merchantId || b.pos - a.pos);
         if (operations.length === 0) {
           tokenStatus.value[tokenId] = "skipped";
-          log("配置的商品未出现或已买完，未提交购买");
+          log(`已跳过（${purchasePlanName}）：商品未出现或已买完`);
           return;
         }
         for (const op of operations) {
@@ -980,10 +985,10 @@ export function createTasksDungeon(deps) {
           const currentRound = dreamV4Round(Date.now() + clock.offsetMs);
           if (!currentRound.open || currentRound.startMs !== round.startMs) {
             tokenStatus.value[tokenId] = "skipped";
-            log(`本轮时间已结束，已停止购买：成功${successCount}件，失败${failCount}件`, "warning");
+            log(`购买停止（${purchasePlanName}）：成功${successCount}件，失败${failCount}件；本轮时间已结束`, "warning");
             return;
           }
-          const name = `${merchantConfig[op.merchantId].name}－${merchantConfig[op.merchantId].items[op.index]}`;
+          const name = `${merchantConfig[op.merchantId].name}－${dreamPurchaseItemLabel(op.merchantId, op.index)}`;
           try {
             const result = await tokenStore.sendMessageWithPromise(tokenId, "dungeon_buymerchant",
               { id: op.merchantId, index: op.index, pos: op.pos }, 15000);
@@ -995,14 +1000,15 @@ export function createTasksDungeon(deps) {
             successCount++;
           } catch (error) {
             failCount++;
-            log(`${name}购买失败${error?.code !== undefined ? ` [code=${error.code}]` : ""}：${formatTaskError(error)}`, "warning");
+            log(`${name}购买失败${error?.code !== undefined ? ` [code=${error.code}]` : ""}：${formatTaskError(error)}`, "error");
             // 失败后不继续使用旧pos，也不自动重试可能已经扣费的请求。
             try {
               const fresh = await tokenStore.sendMessageWithPromise(tokenId, "role_getroleinfo", {}, 15000);
               dreamV4CheckCode(fresh, "购买失败后核验");
               const freshClock = dreamV4Clock(fresh);
               const freshRole = dreamFinalRole(fresh);
-              log(`购买失败后停止该账号后续商品；cmd=dungeon_buymerchant，商品=${op.merchantId}-${op.index}，pos=${op.pos}，轮次=${dreamV4RoundStatus(fresh, round, freshClock.nowMs)}，beginTime=${freshRole?.dungeon?.beginTime ?? "未返回"}，该商人列表=${JSON.stringify(freshRole?.dungeon?.merchant?.[op.merchantId] ?? null)}`, "warning");
+              if (dreamProductionDebug()) log(`购买失败后停止该账号后续商品；cmd=dungeon_buymerchant，商品=${op.merchantId}-${op.index}，pos=${op.pos}，轮次=${dreamV4RoundStatus(fresh, round, freshClock.nowMs)}，beginTime=${freshRole?.dungeon?.beginTime ?? "未返回"}，该商人列表=${JSON.stringify(freshRole?.dungeon?.merchant?.[op.merchantId] ?? null)}`, "warning");
+              else log(`已停止后续购买，未重试；读回轮次=${dreamV4RoundStatus(fresh, round, freshClock.nowMs)}`, "warning");
             } catch (readError) {
               log(`购买失败后状态读取失败：${formatTaskError(readError)}；已停止后续商品，未重试`, "warning");
             }
@@ -1011,7 +1017,7 @@ export function createTasksDungeon(deps) {
           await dreamFinalPause(500, () => shouldStop.value);
         }
         tokenStatus.value[tokenId] = shouldStop.value ? "skipped" : failCount ? "failed" : "completed";
-        log(`${shouldStop.value ? "手动停止" : "购买结束"}：成功${successCount}件，失败${failCount}件`, failCount || shouldStop.value ? "warning" : "success");
+        log(`${shouldStop.value ? "手动停止" : failCount ? "购买停止" : "购买完成"}（${purchasePlanName}）：成功${successCount}件，失败${failCount}件`, failCount ? "error" : shouldStop.value ? "warning" : "success");
       } catch (error) {
         tokenStatus.value[tokenId] = "failed";
         log(`购买停止：${formatTaskError(error)}`, "error");

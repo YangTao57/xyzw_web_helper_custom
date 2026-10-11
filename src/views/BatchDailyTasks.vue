@@ -1633,15 +1633,39 @@
       <div class="settings-content">
         <div class="settings-grid">
           <n-alert type="info" show-icon style="margin-bottom: 12px">
-            请勾选需要购买的商品。只会购买列表中存在的商品。
+            优先级：单独勾选 ＞ 黑市周 ＞ 等级自动识别。每个账号只使用一种清单，只购买当前商店中存在的商品。
+            <div style="margin-top: 6px">保存后生效模式：{{ dreamBuyModeLabel }}</div>
           </n-alert>
+          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px">
+            <span>单独购买（默认关闭，优先使用下方勾选清单）</span>
+            <n-switch v-model:value="dreamBuyManualEnabled" />
+          </div>
+          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px">
+            <span>黑市周（默认关闭，需手动开启）</span>
+            <n-switch v-model:value="dreamBuyBlackMarketEnabled" />
+          </div>
+          <div v-if="dreamBuyManualEnabled" style="margin-bottom: 12px; color: var(--text-secondary)">
+            单独购买已开启，黑市周和自动模板暂不生效。未勾选商品时不购买，不会回退到其他模板。
+          </div>
+          <div v-else style="margin-bottom: 12px; color: var(--text-secondary)">
+            单独勾选清单已保留但不生效。自动模板使用主公等级，不使用主线关卡；恰好4000级归入第一个模板。
+          </div>
+          <details style="margin-bottom: 16px">
+            <summary style="cursor: pointer; font-weight: bold">查看三个购买模板</summary>
+            <div v-for="template in dreamPurchaseTemplates" :key="template.id" style="padding: 10px 0; border-bottom: 1px solid var(--border-color)">
+              <strong>{{ template.name }}</strong> · {{ template.rule }}
+              <div v-for="(merchant, id) in merchantConfig" :key="id" style="margin-top: 4px; line-height: 1.6">
+                {{ merchant.name }}：{{ dreamPurchaseTemplateSummary(template, id) }}
+              </div>
+            </div>
+          </details>
 
           <div style="display: flex; gap: 12px; margin-bottom: 12px">
-            <n-button size="small" type="warning" @click="selectGoldItems">
+            <n-button size="small" type="warning" @click="selectGoldItems" :disabled="!dreamBuyManualEnabled">
               一键勾选金币商品
             </n-button>
-            <n-button size="small" @click="selectAllItems"> 全选所有 </n-button>
-            <n-button size="small" @click="clearAllItems"> 清空选择 </n-button>
+            <n-button size="small" @click="selectAllItems" :disabled="!dreamBuyManualEnabled"> 全选所有 </n-button>
+            <n-button size="small" @click="clearAllItems" :disabled="!dreamBuyManualEnabled"> 清空选择 </n-button>
           </div>
 
           <div
@@ -1657,11 +1681,12 @@
                 <n-checkbox
                   :value="`${id}-${index}`"
                   :checked="dreamBuyList.includes(`${id}-${index}`)"
+                  :disabled="!dreamBuyManualEnabled"
                   @update:checked="
                     (checked) => toggleDreamItem(`${id}-${index}`, checked)
                   "
                 >
-                  {{ item }}
+                  {{ dreamPurchaseItemLabel(id, index) }}
                 </n-checkbox>
               </n-grid-item>
             </n-grid>
@@ -3083,7 +3108,8 @@ import {
 } from "@/utils/batch";
 
 import { blackMarketItemCatalog, createBlackMarketPurchaseEntry, defaultBlackMarketPurchaseList, normalizeBlackMarketPurchaseList } from "@/utils/batch/blackMarketConfig.js";
-import { merchantConfig, goldItemsConfig } from "@/utils/dreamConstants";
+// DREAM_PURCHASE_TEMPLATES_V1
+import { merchantConfig, goldItemsConfig, dreamPurchaseTemplates, dreamPurchaseItemLabel, dreamPurchaseTemplateSummary } from "@/utils/dreamConstants";
 
 // Initialize token store, message service, and task runner
 const tokenStore = useTokenStore();
@@ -3572,6 +3598,8 @@ for (const merchantId in goldItemsConfig) {
 
 const batchSettings = reactive({
   dreamPurchaseList: defaultDreamPurchaseList,
+  dreamPurchaseManualEnabled: false,
+  dreamPurchaseBlackMarketEnabled: false,
   boxCount: 100,
   fishCount: 100,
   recruitCount: 100,
@@ -4180,6 +4208,9 @@ const exportConfig = () => {
       })),
       scheduledTasks: filteredScheduledTasks,
       batchSettings: {
+        dreamPurchaseList: [...batchSettings.dreamPurchaseList],
+        dreamPurchaseManualEnabled: batchSettings.dreamPurchaseManualEnabled === true,
+        dreamPurchaseBlackMarketEnabled: batchSettings.dreamPurchaseBlackMarketEnabled === true,
         boxCount: batchSettings.boxCount,
         fishCount: batchSettings.fishCount,
         recruitCount: batchSettings.recruitCount,
@@ -4297,7 +4328,7 @@ const importConfig = async ({ file }) => {
 
         // Import batch settings if provided
         if (importData.batchSettings) {
-          Object.assign(batchSettings, importData.batchSettings);
+          Object.assign(batchSettings, { dreamPurchaseManualEnabled: false, dreamPurchaseBlackMarketEnabled: false }, importData.batchSettings);
           normalizeExtrasSettings();
           saveBatchSettings();
         }
@@ -5831,10 +5862,15 @@ const handleBatchApplyLegion = async () => {
 // Dream Buy Modal Logic
 const showDreamBuyModal = ref(false);
 const dreamBuyList = ref([]);
+const dreamBuyManualEnabled = ref(false);
+const dreamBuyBlackMarketEnabled = ref(false);
+const dreamBuyModeLabel = computed(() => dreamBuyManualEnabled.value ? "单独勾选" : dreamBuyBlackMarketEnabled.value ? "黑市周" : "按每个账号的主公等级自动识别");
 
 const openDreamBuyModal = () => {
   // Load saved settings
-  dreamBuyList.value = batchSettings.dreamPurchaseList || [];
+  dreamBuyList.value = Array.isArray(batchSettings.dreamPurchaseList) ? [...batchSettings.dreamPurchaseList] : [];
+  dreamBuyManualEnabled.value = batchSettings.dreamPurchaseManualEnabled === true;
+  dreamBuyBlackMarketEnabled.value = batchSettings.dreamPurchaseBlackMarketEnabled === true;
   showDreamBuyModal.value = true;
 };
 
@@ -5849,12 +5885,12 @@ const toggleDreamItem = (itemKey, checked) => {
 };
 
 const saveDreamBuyConfig = () => {
-  // Save settings
-  batchSettings.dreamPurchaseList = [...dreamBuyList.value];
-  saveBatchSettings();
-
+  if (!persistExtras({
+    dreamPurchaseList: [...dreamBuyList.value],
+    dreamPurchaseManualEnabled: dreamBuyManualEnabled.value,
+    dreamPurchaseBlackMarketEnabled: dreamBuyBlackMarketEnabled.value,
+  })) return;
   showDreamBuyModal.value = false;
-  message.success("梦境购买配置已保存");
 };
 
 const selectGoldItems = () => {
