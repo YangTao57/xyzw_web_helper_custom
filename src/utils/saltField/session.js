@@ -125,8 +125,12 @@ export async function openSaltSession({ token, info, signal, Client = SaltOnceCl
       if (!bf?.roles || !Object.prototype.hasOwnProperty.call(bf.roles, String(roleCodeId))) {
         throw new Error('战场刷新未返回本角色快照，无法核验状态');
       }
-      snapshot = { roles: {}, buildingData: {}, marches: {} };
-      mergeBattlefield(snapshot, bf);
+      // send() already merged this response. Preserve dynamic tile ownership
+      // when a role-only refresh omits buildingData; otherwise static defaults
+      // could overwrite a previously known friendly tile. New connections start
+      // with a fresh snapshot and explicit null tile updates remain tombstones.
+      snapshot.roles[String(roleCodeId)] = bf.roles[String(roleCodeId)] == null
+        ? null : { ...bf.roles[String(roleCodeId)] };
       return snapshot.roles[String(roleCodeId)];
     };
     await refresh();

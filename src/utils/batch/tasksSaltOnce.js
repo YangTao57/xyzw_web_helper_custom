@@ -84,7 +84,12 @@ export function createTasksSaltOnce(deps) {
             if (index >= 0) saltOnceRows.value[index] = { ...record };
             statusRef.value[record.tokenId] = record.state === 'completed' ? 'completed'
               : ['failed', 'unknown'].includes(record.state) ? 'failed' : record.state === 'stopped' ? 'stopped' : 'running';
-            const detail = `${LABELS[record.state]}；尝试 ${record.attempts}/3${record.target ? `；目标 ${record.target.buildingId}` : ''}${record.error ? `；${record.error}` : ''}${record.proof ? `；${record.proof}` : ''}${record.observedRole ? `；角色 ${record.observedRole.state}，aB=${record.beforeAttack?.aB}→${record.observedRole.aB}，d=${record.beforeAttack?.d}→${record.observedRole.d}` : ''}`;
+            if (record.state === 'pending' && record.targetingRecoveryVersion === 2
+              && !lastMessages.has(`recovered:${record.tokenId}`)) {
+              log(record.tokenId, '已恢复旧版出发前失败记录：服务端已确认空闲，尚未提交行军/攻击；保留原失败历史');
+              lastMessages.set(`recovered:${record.tokenId}`, true);
+            }
+            const detail = `${LABELS[record.state]}；尝试 ${record.attempts}/3${record.target ? `；目标 ${record.target.buildingId}${record.target.source ? `（${record.target.source === 'static-road' ? '静态道路+服务端校验' : '实时地图'}，${record.target.distance}格）` : ''}` : ''}${record.state === 'marching' && record.marchAccepted ? '；行军已被服务器接受' : ''}${record.error ? `；${record.error}` : ''}${record.proof ? `；${record.proof}` : ''}${record.observedRole ? `；角色 ${record.observedRole.state}，aB=${record.beforeAttack?.aB}→${record.observedRole.aB}，d=${record.beforeAttack?.d}→${record.observedRole.d}` : ''}`;
             if (lastMessages.get(record.tokenId) !== detail) {
               log(record.tokenId, detail, record.state === 'completed' ? 'success' : record.error ? 'warning' : 'info');
               lastMessages.set(record.tokenId, detail);

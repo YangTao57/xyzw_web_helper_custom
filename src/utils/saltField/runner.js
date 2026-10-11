@@ -1,5 +1,5 @@
 import { MIN_MARCH_MS, MAX_ATTEMPTS, TEAM, arrived, counters, nearestTarget,
-  settlementEvidence, targetLegal } from './model.js';
+  settlementEvidence, targetLegal, navigationMap, NAVIGATION_VERSION, canRecoverLegacyTargetFailure } from './model.js';
 
 export const abortError = () => Object.assign(new Error('任务已停止'), { stopped: true });
 export function wait(ms, signal) {
@@ -34,11 +34,17 @@ export class SaltOnceRunner {
         // may already have completed, making this runner's in-memory record stale.
         this.record = this.records.get(session.battlefieldId, session.roleCodeId) || this.record || {
           tokenId: this.tokenId, battlefieldId: session.battlefieldId, roleCodeId: session.roleCodeId,
-          state: 'pending', attempts: 1 + this.entryFailures, excluded: [], createdAt: this.now(),
+          state: 'pending', attempts: 1 + this.entryFailures, excluded: [], createdAt: this.now(), navigationVersion: NAVIGATION_VERSION,
         };
         // Persistent role-based key also prevents the same account imported under a different token ID from attacking again.
         this.record.tokenId = this.tokenId;
-        this.save({});
+        if (canRecoverLegacyTargetFailure(this.record, session.role)) {
+          // One-time recovery of the pre-march v1 defect, after a fresh server
+          // read proves the same role is idle. Preserve the old failure history.
+          this.save({ legacyFailure: { attempts: this.record.attempts, error: this.record.error, recoveredAt: this.now() },
+            targetingRecoveryVersion: NAVIGATION_VERSION, navigationVersion: NAVIGATION_VERSION,
+            state: 'pending', attempts: 1, error: null });
+        } else this.save({});
       }
       return session;
     } catch (error) { session.close(); throw error; }
@@ -88,7 +94,7 @@ export class SaltOnceRunner {
     }
     if (role?.state !== 'idle') throw new Error('角色尚未空闲，未提交行军');
     const target = nearestTarget(role, session.snapshot.buildingData, this.record.excluded);
-    this.save({ target, state: 'marching', marchIntentAt: this.now() });
+    this.save({ target, state: 'marching', marchIntentAt: this.now(), error: null, navigationVersion: NAVIGATION_VERSION });
     this.check();
     try {
       await session.send('war_startmarch', { target: { x: target.x, y: target.y } });
@@ -122,7 +128,7 @@ export class SaltOnceRunner {
     const remaining = this.record.marchStartedAt + MIN_MARCH_MS - this.now();
     if (remaining > 0) await this.sleep(remaining, this.signal);
     const role = await this.until(session, r => arrived(r, this.record.target), 60000);
-    if (!targetLegal(session.snapshot.buildingData[this.record.target.buildingId], role.legionID)) {
+    if (!targetLegal(navigationMap(role, session.snapshot.buildingData)[this.record.target.buildingId], role.legionID)) {
       // Refresh first; safely start a new march on the next bounded attempt.
       this.save({ marchIntentAt: null, marchStartedAt: null, marchAccepted: false,
         excluded: [...this.record.excluded, this.record.target.buildingId] });
