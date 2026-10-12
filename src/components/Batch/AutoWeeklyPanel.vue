@@ -1,0 +1,92 @@
+<template>
+  <n-card class="auto-weekly-panel" size="small" title="自动周计划">
+    <div class="auto-toolbar">
+      <n-switch :value="config.enabled" @update:value="change({ enabled: $event })"></n-switch>
+      <span>{{ config.enabled ? "已开启" : "已关闭" }}</span>
+      <span>{{ runtimeState.leader ? "本页负责调度" : config.enabled ? "等待调度权 / 其他标签页调度" : "" }}</span>
+      <n-button size="small" @click="showWeek = !showWeek">{{ showWeek ? "收起本周计划" : "查看本周计划" }}</n-button>
+    </div>
+    <p>北京时间 {{ formatGameTime(now) }} · {{ weekdays[getGameWeekday(now)] }}</p>
+    <p>当前活动：{{ activity.label }} · 下一活动：{{ activity.nextLabel }} · 切换时间：{{ formatGameTime(activity.endAt) }}</p>
+    <p v-if="activity.overridden">已使用手动活动覆盖；切换时间为原周期推算，覆盖值不会自动切换。</p>
+    <div class="auto-settings">
+      <label v-for="id in ['A', 'B', 'C']" :key="id">
+        批次 {{ id }}（{{ batches.batches[id].tokenIds.length }} 个账号）
+        <n-select clearable placeholder="选择 Token 分组" :options="groupOptions" :value="config.batches[id].groupId" @update:value="bind(id, $event)"></n-select>
+        <n-checkbox :checked="config.batches[id].enabled" @update:checked="enableBatch(id, $event)">启用此批次</n-checkbox>
+      </label>
+      <label>补执行窗口（分钟）<n-input-number :max="60" :min="0" :value="config.graceMinutes" @update:value="change({ graceMinutes: $event })"></n-input-number></label>
+      <label>活动识别<n-select :options="cycleOptions" :value="config.manualCycleOverride" @update:value="change({ manualCycleOverride: $event })"></n-select></label>
+    </div>
+    <n-alert v-if="!batches.valid" class="auto-alert" type="error">自动计划批次存在重复账号（{{ batches.duplicates.length }} 个），请调整分组；任务将跳过。</n-alert>
+    <n-alert v-if="error" class="auto-alert" type="error">{{ error }}</n-alert>
+    <p class="auto-note">需保持此页面所在网站打开、设备唤醒。关闭后停止新增执行，正在运行的 Bundle 自然结束。超出补执行窗口的任务不会自动补跑。日常和梦境购买沿用账号现有设置。</p>
+    <details open>
+      <summary>今日计划</summary>
+      <div class="auto-table-wrap">
+        <table>
+          <thead><tr><th>计划时间</th><th>批次 / 任务</th><th>状态</th><th>实际开始 / 结束</th><th>操作</th></tr></thead>
+          <tbody>
+            <tr v-for="item in today" :key="item.id">
+              <td>{{ time(item.scheduledAt) }}<span v-if="item.type === 'reserved'">–{{ item.reservedMinutes + (item.scheduledAt - gameTimestamp(item.dateKey)) / 60000 === 1440 ? '24:00' : time(item.scheduledAt + item.reservedMinutes * 60000) }}</span></td>
+              <td>{{ item.batchId }} · {{ item.label }}<small v-if="item.type === 'task'">预留 {{ item.reservedMinutes }} 分钟</small></td>
+              <td>{{ item.type === 'reserved' ? '备用窗口（不执行）' : STATUS_LABELS[record(item)?.status || 'waiting'] }}<small v-if="record(item)?.parentExecutionKey">手动重试</small><small>{{ record(item)?.reason }}</small></td>
+              <td>{{ formatGameTime(record(item)?.startedAt) }}<br>{{ formatGameTime(record(item)?.endedAt) }}</td>
+              <td>
+                <n-button v-if="retryable(item)" size="tiny" :disabled="!config.enabled || !runtimeState.leader" @click="retry(item)">手动重试</n-button>
+                <details v-if="history(item).length"><summary>记录</summary><div v-for="entry in history(item)" :key="entry.executionKey"><strong>{{ STATUS_LABELS[entry.status] }} · {{ formatGameTime(entry.startedAt || entry.queuedAt || entry.updatedAt) }}</strong><p>{{ entry.reason }}</p><p v-for="(step, index) in entry.entries || []" :key="index">{{ step.tokenId }} / {{ step.taskName }}：{{ step.status }} {{ step.details?.join('；') }}</p></div></details>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </details>
+    <div v-if="showWeek" class="auto-week">
+      <details v-for="day in week" :key="day.dateKey">
+        <summary>{{ day.dateKey }} · {{ weekdays[getGameWeekday(gameTimestamp(day.dateKey))] }}</summary>
+        <p v-for="item in day.items" :key="item.id">{{ time(item.scheduledAt) }} · {{ item.batchId }} · {{ item.label }} · {{ item.reservedMinutes }} 分钟</p>
+      </details>
+    </div>
+  </n-card>
+</template>
+
+<script setup>
+import { computed, ref } from "vue";
+
+import { formatGameTime, gameTimestamp, getGameWeekday } from "@/utils/autoSchedule/activityCycle.js";
+import { canRetry, STATUS_LABELS } from "@/utils/autoSchedule/scheduleGuard.js";
+
+const props = defineProps({ config: Object, now: Number, activity: Object, batches: Object, groups: Array, today: Array, week: Array, records: Array, runtimeState: Object, error: String });
+const emit = defineEmits(["save", "retry"]);
+const showWeek = ref(false);
+const weekdays = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"];
+const cycleOptions = [{ label: "自动识别（默认）", value: "auto" }, { label: "手动：黑市周", value: "blackMarket" }, { label: "手动：招募周", value: "recruit" }, { label: "手动：宝箱周", value: "box" }];
+const groupOptions = computed(() => props.groups.map((group) => ({ label: group.name, value: group.id })));
+const change = (value) => emit("save", { ...props.config, ...value });
+const bind = (id, groupId) => change({ batches: { ...props.config.batches, [id]: { ...props.config.batches[id], groupId } } });
+const enableBatch = (id, enabled) => change({ batches: { ...props.config.batches, [id]: { ...props.config.batches[id], enabled } } });
+const time = (value) => formatGameTime(value).slice(11, 16);
+const history = (item) => item.executionKey ? props.records.filter((r) => r.executionKey === item.executionKey || r.parentExecutionKey === item.executionKey).sort((a, b) => (b.queuedAt || b.updatedAt) - (a.queuedAt || a.updatedAt)) : [];
+const record = (item) => history(item)[0];
+const retryable = (item) => item.type === "task" && canRetry(record(item), props.records);
+const retry = (item) => {
+  // eslint-disable-next-line no-alert -- explicit confirmation for a potentially repeated purchase
+  if (window.confirm(`重新执行 ${item.batchId} ${item.label} 的完整任务链？请先核对游戏实际结果，重试可能重复领取或购买；原记录会保留。`))
+    emit("retry", item);
+};
+</script>
+
+<style scoped>
+.auto-weekly-panel { margin-bottom: 16px; }
+.auto-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
+.auto-settings { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; }
+.auto-settings label { display: grid; gap: 6px; }
+.auto-alert { margin-top: 12px; }
+.auto-note { color: #697586; font-size: 12px; }
+.auto-table-wrap { overflow: auto; max-height: 500px; margin-top: 12px; }
+table { width: 100%; border-collapse: collapse; font-size: 12px; }
+th, td { border-bottom: 1px solid #cbd5e1; padding: 8px; text-align: left; vertical-align: top; min-width: 85px; }
+small { display: block; max-width: 240px; }
+.auto-week { margin-top: 12px; }
+summary { cursor: pointer; }
+</style>

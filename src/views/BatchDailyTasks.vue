@@ -16,6 +16,14 @@
           <n-button size="small" :disabled="!isSaltOnceRunning()" @click="stopSaltOnce">停止盐场任务</n-button>
         </n-card>
 
+        <AutoWeeklyPanel
+          :config="autoConfig" :now="autoNow" :activity="autoActivity"
+          :batches="autoBatches" :groups="tokenGroups" :today="autoToday" :week="autoWeek"
+          :records="autoRecords" :runtime-state="autoRuntimeState"
+          :error="autoStorageError || autoRuntimeState.error"
+          @save="saveAutoConfig" @retry="retryAutoPlan"
+        />
+
         <!-- Header -->
         <div
           class="page-header"
@@ -88,14 +96,14 @@
             <n-button
               type="primary"
               @click="startBatch"
-              :disabled="isRunning || selectedTokens.length === 0"
+              :disabled="(isRunning || autoExecutionActive) || selectedTokens.length === 0"
               size="medium"
             >
-              {{ isRunning ? "执行中..." : "开始执行" }}
+              {{ (isRunning || autoExecutionActive) ? "执行中..." : "开始执行" }}
             </n-button>
             <n-button
               @click="stopBatch"
-              :disabled="!isRunning"
+              :disabled="!(isRunning || autoExecutionActive)"
               type="error"
               size="medium"
             >
@@ -313,49 +321,49 @@
                 <n-button
                   size="small"
                   @click="claimHangUpRewards"
-                  :disabled="isRunning || selectedTokens.length === 0"
+                  :disabled="(isRunning || autoExecutionActive) || selectedTokens.length === 0"
                 >
                   领取挂机
                 </n-button>
                 <n-button
                   size="small"
                   @click="batchAddHangUpTime"
-                  :disabled="isRunning || selectedTokens.length === 0"
+                  :disabled="(isRunning || autoExecutionActive) || selectedTokens.length === 0"
                 >
                   一键加钟
                 </n-button>
                 <n-button
                   size="small"
                   @click="resetBottles"
-                  :disabled="isRunning || selectedTokens.length === 0"
+                  :disabled="(isRunning || autoExecutionActive) || selectedTokens.length === 0"
                 >
                   重置罐子
                 </n-button>
                 <n-button
                   size="small"
                   @click="batchlingguanzi"
-                  :disabled="isRunning || selectedTokens.length === 0"
+                  :disabled="(isRunning || autoExecutionActive) || selectedTokens.length === 0"
                 >
                   一键领取罐子
                 </n-button>
                 <n-button
                   size="small"
                   @click="openApplyLegionModal"
-                  :disabled="isRunning || selectedTokens.length === 0"
+                  :disabled="(isRunning || autoExecutionActive) || selectedTokens.length === 0"
                 >
                   批量申请俱乐部
                 </n-button>
                 <n-button
                   size="small"
                   @click="batchclubsign"
-                  :disabled="isRunning || selectedTokens.length === 0"
+                  :disabled="(isRunning || autoExecutionActive) || selectedTokens.length === 0"
                 >
                   一键俱乐部签到
                 </n-button>
                 <n-button
                   size="small"
                   @click="batchStudy"
-                  :disabled="isRunning || selectedTokens.length === 0"
+                  :disabled="(isRunning || autoExecutionActive) || selectedTokens.length === 0"
                 >
                   一键答题
                 </n-button>
@@ -363,7 +371,7 @@
                   size="small"
                   @click="batcharenafight"
                   :disabled="
-                    isRunning ||
+                    (isRunning || autoExecutionActive) ||
                     selectedTokens.length === 0 ||
                     !isarenaActivityOpen
                   "
@@ -374,7 +382,7 @@
                   size="small"
                   @click="batchSmartSendCar"
                   :disabled="
-                    isRunning ||
+                    (isRunning || autoExecutionActive) ||
                     selectedTokens.length === 0 ||
                     !isCarActivityOpen
                   "
@@ -385,7 +393,7 @@
                   size="small"
                   @click="batchClaimCars"
                   :disabled="
-                    isRunning ||
+                    (isRunning || autoExecutionActive) ||
                     selectedTokens.length === 0 ||
                     !isCarActivityOpen
                   "
@@ -401,21 +409,21 @@
                 <n-button
                   size="small"
                   @click="store_purchase"
-                  :disabled="isRunning || selectedTokens.length === 0"
+                  :disabled="(isRunning || autoExecutionActive) || selectedTokens.length === 0"
                 >
                   一键黑市采购
                 </n-button>
                 <n-button
                   size="small"
                   @click="collection_claimfreereward"
-                  :disabled="isRunning || selectedTokens.length === 0"
+                  :disabled="(isRunning || autoExecutionActive) || selectedTokens.length === 0"
                 >
                   一键领取珍宝阁
                 </n-button>
                 <n-button
                   size="small"
                   @click="batchGenieSweep"
-                  :disabled="isRunning || selectedTokens.length === 0"
+                  :disabled="(isRunning || autoExecutionActive) || selectedTokens.length === 0"
                 >
                   一键灯神扫荡
                 </n-button>
@@ -424,13 +432,13 @@
             <n-tab-pane name="dungeon" tab="副本">
               <n-space>
                 <n-button size="small" @click="batchSaltOnce"
-                  :disabled="isRunning || selectedTokens.length === 0">盐场参与一次</n-button>
+                  :disabled="(isRunning || autoExecutionActive) || selectedTokens.length === 0">盐场参与一次</n-button>
                 <n-button size="small" @click="batchCampChallengePet({ manual: true })"
-                  :disabled="isRunning || selectedTokens.length === 0">营地空投保底</n-button>
+                  :disabled="(isRunning || autoExecutionActive) || selectedTokens.length === 0">营地空投保底</n-button>
                 <n-button
                   size="small"
                   @click="climbTower"
-                  :disabled="isRunning || selectedTokens.length === 0"
+                  :disabled="(isRunning || autoExecutionActive) || selectedTokens.length === 0"
                 >
                   一键爬塔
                 </n-button>
@@ -438,7 +446,7 @@
                   size="small"
                   @click="batchmengjing"
                   :disabled="
-                    isRunning ||
+                    (isRunning || autoExecutionActive) ||
                     selectedTokens.length === 0 ||
                     !ismengjingActivityOpen
                   "
@@ -448,14 +456,14 @@
                 <n-button
                   size="small"
                   @click="skinChallenge"
-                  :disabled="isRunning || selectedTokens.length === 0"
+                  :disabled="(isRunning || autoExecutionActive) || selectedTokens.length === 0"
                 >
                   一键换皮闯关
                 </n-button>
                 <n-button
                   size="small"
                   @click="batchClaimPeachTasks"
-                  :disabled="isRunning || selectedTokens.length === 0"
+                  :disabled="(isRunning || autoExecutionActive) || selectedTokens.length === 0"
                 >
                   一键领取蟠桃园任务
                 </n-button>
@@ -463,7 +471,7 @@
                   size="small"
                   @click="batchBuyDreamItems"
                   :disabled="
-                    isRunning ||
+                    (isRunning || autoExecutionActive) ||
                     selectedTokens.length === 0 ||
                     !ismengjingActivityOpen
                   "
@@ -478,14 +486,14 @@
                 >
                   <n-button
                     size="small"
-                    :disabled="isRunning || selectedTokens.length === 0"
+                    :disabled="(isRunning || autoExecutionActive) || selectedTokens.length === 0"
                   >
                     一键竞猜({{ footballPickLabel }})
                   </n-button>
                 </n-popselect>
                 <n-button
                   size="small"
-                  :disabled="isRunning || selectedTokens.length === 0"
+                  :disabled="(isRunning || autoExecutionActive) || selectedTokens.length === 0"
                   @click="batchApexGuess(apexScheduleId)"
                 >
                   逐鹿盐山竞猜
@@ -498,7 +506,7 @@
                   size="small"
                   @click="batchbaoku13"
                   :disabled="
-                    isRunning ||
+                    (isRunning || autoExecutionActive) ||
                     selectedTokens.length === 0 ||
                     !isbaokuActivityOpen
                   "
@@ -509,7 +517,7 @@
                   size="small"
                   @click="batchbaoku45"
                   :disabled="
-                    isRunning ||
+                    (isRunning || autoExecutionActive) ||
                     selectedTokens.length === 0 ||
                     !isbaokuActivityOpen
                   "
@@ -528,14 +536,14 @@
                   :precision="0"
                   :show-button="false"
                   placeholder="次数"
-                  :disabled="isRunning"
+                  :disabled="(isRunning || autoExecutionActive)"
                 />
                 <span class="weird-tower-count-unit">次</span>
                 <n-button
                   size="small"
                   @click="climbWeirdTower"
                   :disabled="
-                    isRunning ||
+                    (isRunning || autoExecutionActive) ||
                     selectedTokens.length === 0 ||
                     !isWeirdTowerActivityOpen
                   "
@@ -547,7 +555,7 @@
                   size="small"
                   type="primary"
                   @click="batchWeirdTowerIntegrated"
-                  :disabled="isRunning || selectedTokens.length === 0 || !isWeirdTowerActivityOpen"
+                  :disabled="(isRunning || autoExecutionActive) || selectedTokens.length === 0 || !isWeirdTowerActivityOpen"
                 >
                   一键怪异塔综合处理
                 </n-button>
@@ -555,7 +563,7 @@
                   size="small"
                   @click="batchUseItems"
                   :disabled="
-                    isRunning ||
+                    (isRunning || autoExecutionActive) ||
                     selectedTokens.length === 0 ||
                     !isWeirdTowerActivityOpen
                   "
@@ -566,7 +574,7 @@
                   size="small"
                   @click="batchMergeItems"
                   :disabled="
-                    isRunning ||
+                    (isRunning || autoExecutionActive) ||
                     selectedTokens.length === 0 ||
                     !isWeirdTowerActivityOpen
                   "
@@ -577,7 +585,7 @@
                   size="small"
                   @click="batchClaimFreeEnergy"
                   :disabled="
-                    isRunning ||
+                    (isRunning || autoExecutionActive) ||
                     selectedTokens.length === 0 ||
                     !isWeirdTowerActivityOpen
                   "
@@ -591,35 +599,35 @@
                 <n-button
                   size="small"
                   @click="openHelperModal('box')"
-                  :disabled="isRunning || selectedTokens.length === 0"
+                  :disabled="(isRunning || autoExecutionActive) || selectedTokens.length === 0"
                 >
                   批量开箱
                 </n-button>
                 <n-button
                   size="small"
                   @click="openHelperModal('pointsBox')"
-                  :disabled="isRunning || selectedTokens.length === 0"
+                  :disabled="(isRunning || autoExecutionActive) || selectedTokens.length === 0"
                 >
                   按积分开箱
                 </n-button>
                 <n-button
                   size="small"
                   @click="batchClaimBoxPointReward"
-                  :disabled="isRunning || selectedTokens.length === 0"
+                  :disabled="(isRunning || autoExecutionActive) || selectedTokens.length === 0"
                 >
                   领取宝箱积分
                 </n-button>
                 <n-button
                   size="small"
                   @click="openHelperModal('fish')"
-                  :disabled="isRunning || selectedTokens.length === 0"
+                  :disabled="(isRunning || autoExecutionActive) || selectedTokens.length === 0"
                 >
                   批量钓鱼
                 </n-button>
                 <n-button
                   size="small"
                   @click="openHelperModal('recruit')"
-                  :disabled="isRunning || selectedTokens.length === 0"
+                  :disabled="(isRunning || autoExecutionActive) || selectedTokens.length === 0"
                 >
                   批量招募
                 </n-button>
@@ -632,35 +640,35 @@
                 <n-button
                   size="small"
                   @click="batchHeroUpgrade"
-                  :disabled="isRunning || selectedTokens.length === 0"
+                  :disabled="(isRunning || autoExecutionActive) || selectedTokens.length === 0"
                 >
                   一键英雄升星
                 </n-button>
                 <n-button
                   size="small"
                   @click="batchBookUpgrade"
-                  :disabled="isRunning || selectedTokens.length === 0"
+                  :disabled="(isRunning || autoExecutionActive) || selectedTokens.length === 0"
                 >
                   一键图鉴升星
                 </n-button>
                 <n-button
                   size="small"
                   @click="batchClaimStarRewards"
-                  :disabled="isRunning || selectedTokens.length === 0"
+                  :disabled="(isRunning || autoExecutionActive) || selectedTokens.length === 0"
                 >
                   一键领取图鉴奖励
                 </n-button>
                 <n-button
                   size="small"
                   @click="legion_storebuygoods"
-                  :disabled="isRunning || selectedTokens.length === 0"
+                  :disabled="(isRunning || autoExecutionActive) || selectedTokens.length === 0"
                 >
                   一键购买四圣碎片
                 </n-button>
                 <n-button
                   size="small"
                   @click="legionStoreBuySkinCoins"
-                  :disabled="isRunning || selectedTokens.length === 0"
+                  :disabled="(isRunning || autoExecutionActive) || selectedTokens.length === 0"
                 >
                   一键购买俱乐部5皮肤币
                 </n-button>
@@ -671,14 +679,14 @@
                 <n-button
                   size="small"
                   @click="batchLegacyClaim"
-                  :disabled="isRunning || selectedTokens.length === 0"
+                  :disabled="(isRunning || autoExecutionActive) || selectedTokens.length === 0"
                 >
                   批量功法残卷领取
                 </n-button>
                 <n-button
                   size="small"
                   @click="showLegacyGiftModal = true"
-                  :disabled="isRunning || selectedTokens.length === 0"
+                  :disabled="(isRunning || autoExecutionActive) || selectedTokens.length === 0"
                 >
                   批量功法残卷赠送
                 </n-button>
@@ -689,7 +697,7 @@
                 <n-button
                   size="small"
                   @click="batchTopUpFish"
-                  :disabled="isRunning || selectedTokens.length === 0"
+                  :disabled="(isRunning || autoExecutionActive) || selectedTokens.length === 0"
                 >
                   一键钓鱼补齐
                 </n-button>
@@ -697,7 +705,7 @@
                   size="small"
                   @click="batchTopUpArena"
                   :disabled="
-                    isRunning ||
+                    (isRunning || autoExecutionActive) ||
                     selectedTokens.length === 0 ||
                     !isarenaActivityOpen
                   "
@@ -708,7 +716,7 @@
                   size="small"
                   @click="openWarGuessModal"
                   :disabled="
-                    isRunning ||
+                    (isRunning || autoExecutionActive) ||
                     selectedTokens.length === 0 ||
                     !isWarGuessActivityOpen
                   "
@@ -1581,7 +1589,7 @@
       <n-space justify="end" style="margin-top: 16px">
         <n-button @click="showRedeemCodeModal = false">取消</n-button>
         <n-button @click="saveRedeemCodeConfig">保存配置</n-button>
-        <n-button type="primary" :disabled="isRunning || !selectedTokens.length || !redeemDraft.codes.trim()" @click="executeRedeemCodes">保存并兑换</n-button>
+        <n-button type="primary" :disabled="(isRunning || autoExecutionActive) || !selectedTokens.length || !redeemDraft.codes.trim()" @click="executeRedeemCodes">保存并兑换</n-button>
       </n-space>
     </n-modal>
 
@@ -1600,15 +1608,15 @@
       <n-space justify="end" style="margin-top: 16px">
         <n-button @click="showBlackMarketPurchaseModal = false">取消</n-button>
         <n-button @click="saveBlackMarketPurchaseConfig">保存配置</n-button>
-        <n-button type="primary" :disabled="isRunning || !selectedTokens.length || !blackMarketDraft.length" @click="executeBlackMarketSync">保存并下发到所选账号</n-button>
+        <n-button type="primary" :disabled="(isRunning || autoExecutionActive) || !selectedTokens.length || !blackMarketDraft.length" @click="executeBlackMarketSync">保存并下发到所选账号</n-button>
       </n-space>
     </n-modal>
 
     <n-modal v-model:show="showApplyLegionModal" preset="card" title="批量申请俱乐部" style="width: 94%; max-width: 680px">
       <n-alert type="info" style="margin-bottom: 12px">已加入俱乐部的账号会跳过。手动点击提交会重新发送申请，旧的提交记录不会阻止本次操作；申请提交后仍需等待审核。</n-alert>
       <n-space align="center" style="margin-bottom: 12px">
-        <n-input v-model:value="applyLegionTargetId" placeholder="输入目标俱乐部 ID" :disabled="isRunning" style="width: 240px" />
-        <n-button :loading="applyLegionLoading" :disabled="isRunning || !selectedTokens.length || !normalizeLegionId(applyLegionTargetId)" @click="fetchApplyLegionTargetInfo">查询俱乐部</n-button>
+        <n-input v-model:value="applyLegionTargetId" placeholder="输入目标俱乐部 ID" :disabled="(isRunning || autoExecutionActive)" style="width: 240px" />
+        <n-button :loading="applyLegionLoading" :disabled="(isRunning || autoExecutionActive) || !selectedTokens.length || !normalizeLegionId(applyLegionTargetId)" @click="fetchApplyLegionTargetInfo">查询俱乐部</n-button>
       </n-space>
       <n-alert v-if="applyLegionError" type="error" style="margin-bottom: 12px">{{ applyLegionError }}</n-alert>
       <n-card v-if="applyLegionPreview" size="small" style="margin-bottom: 12px">
@@ -1616,10 +1624,10 @@
         <div>等级：{{ applyLegionPreview.level }} · 成员：{{ applyLegionPreview.memberCount }}</div>
         <div>本次选中 {{ selectedTokens.length }} 个账号</div>
       </n-card>
-      <n-checkbox v-model:checked="allowLegionResubmit" :disabled="isRunning">上次申请超时或结果不明时：我已在游戏内核对，允许本次重新提交</n-checkbox>
+      <n-checkbox v-model:checked="allowLegionResubmit" :disabled="(isRunning || autoExecutionActive)">上次申请超时或结果不明时：我已在游戏内核对，允许本次重新提交</n-checkbox>
       <n-space justify="end" style="margin-top: 16px">
         <n-button @click="showApplyLegionModal = false">关闭</n-button>
-        <n-button type="primary" :disabled="isRunning || !selectedTokens.length || !applyLegionPreview" @click="handleBatchApplyLegion">向已查询的俱乐部提交申请</n-button>
+        <n-button type="primary" :disabled="(isRunning || autoExecutionActive) || !selectedTokens.length || !applyLegionPreview" @click="handleBatchApplyLegion">向已查询的俱乐部提交申请</n-button>
       </n-space>
     </n-modal>
 
@@ -2691,7 +2699,7 @@
             <n-button
               type="primary"
               @click="handleWarGuessCheer"
-              :disabled="!selectedWarGuessLegionId || isRunning"
+              :disabled="!selectedWarGuessLegionId || (isRunning || autoExecutionActive)"
             >
               助威
             </n-button>
@@ -3028,6 +3036,10 @@ import {
   onBeforeUnmount,
   h,
 } from "vue";
+import AutoWeeklyPanel from "@/components/Batch/AutoWeeklyPanel.vue";
+import { getActivityCycle, getGameNow, isAutoTaskOpen } from "@/utils/autoSchedule/activityCycle.js";
+import { summarizeEntries } from "@/utils/autoSchedule/scheduleGuard.js";
+import { useAutoSchedule } from "@/utils/autoSchedule/useAutoSchedule.js";
 import { useTokenStore, gameTokens, tokenGroups } from "@/stores/tokenStore";
 import { $emit } from "@/stores/events/index.ts";
 import { DailyTaskRunner } from "@/utils/dailyTaskRunner";
@@ -3215,7 +3227,7 @@ const isCarActivityOpen = computed(() => {
   return day >= 1 && day <= 3 && hour >= 6;
 });
 const ismengjingActivityOpen = computed(() => {
-  const day = new Date().getDay();
+  const day = getGameNow(autoNow.value).weekday;
   return day === 0 || day === 1 || day === 3 || day === 4;
 });
 const isbaokuActivityOpen = computed(() => {
@@ -3226,37 +3238,11 @@ const isarenaActivityOpen = computed(() => {
   const hour = new Date().getHours();
   return hour >= 6 && hour < 22;
 });
-const getCurrentActivityWeek = computed(() => {
-  const now = new Date();
-  const start = new Date("2025-12-12T12:00:00"); // 起始时间：黑市周开始
-  const weekDuration = 7 * 24 * 60 * 60 * 1000; // 一周毫秒数
-  const cycleDuration = 3 * weekDuration; // 三周期毫秒数
-
-  const elapsed = now - start;
-  if (elapsed < 0) return null; // 活动开始前
-
-  const cyclePosition = elapsed % cycleDuration;
-
-  if (cyclePosition < weekDuration) {
-    return "黑市周";
-  } else if (cyclePosition < 2 * weekDuration) {
-    return "招募周";
-  } else {
-    return "宝箱周";
-  }
-});
-
+// Shared Beijing cycle also refreshes across midnight/noon without reloading the page.
+const getCurrentActivityWeek = computed(() => getActivityCycle(autoNow.value).label);
 const isWeirdTowerActivityOpen = computed(() => {
-  if (getCurrentActivityWeek.value !== "黑市周") return false;
-
-  const now = new Date();
-  const day = now.getDay();
-  const hour = now.getHours();
-  // 如果是周五，必须在12点之后
-  if (day === 5) {
-    return hour >= 12;
-  }
-  return true;
+  const { weekday, hour } = getGameNow(autoNow.value);
+  return getCurrentActivityWeek.value === "黑市周" && (weekday !== 5 || hour >= 12);
 });
 
 // 获取本月第四个周日的日期
@@ -3321,6 +3307,7 @@ const selectedTokens = ref([]);
 const tokenStatus = ref({}); // { tokenId: 'waiting' | 'running' | 'completed' | 'failed' }
 const saltOnceRows = ref([]);
 const isRunning = ref(false);
+const autoExecutionActive = ref(false);
 const shouldStop = ref(false);
 
 // =====================
@@ -3878,6 +3865,10 @@ const executingTaskIds = ref([]);
 // Manual execute task
 const manualExecuteTask = async (task) => {
   if (executingTaskIds.value.includes(task.id)) return;
+  if (autoRuntime.hasPending) {
+    message.warning("自动计划正在排队或执行，请结束后再手工执行定时任务");
+    return;
+  }
 
   // Reset stop flag if not running, to allow manual execution
   if (!isRunning.value && shouldStop.value) {
@@ -4207,6 +4198,8 @@ const exportConfig = () => {
         updatedAt: t.updatedAt,
       })),
       scheduledTasks: filteredScheduledTasks,
+      autoWeeklySchedule: autoConfig.value,
+      tokenGroups: tokenGroups.value.map((group) => ({ ...group, tokenIds: [...group.tokenIds] })),
       batchSettings: {
         dreamPurchaseList: [...batchSettings.dreamPurchaseList],
         dreamPurchaseManualEnabled: batchSettings.dreamPurchaseManualEnabled === true,
@@ -4324,6 +4317,21 @@ const importConfig = async ({ file }) => {
             }
           });
           saveScheduledTasks();
+        }
+
+        // Merge missing groups only; preserve existing memberships and old import behavior.
+        if (Array.isArray(importData.tokenGroups)) {
+          const validIds = new Set(gameTokens.value.map((token) => token.id));
+          importData.tokenGroups.forEach((group) => {
+            if (typeof group?.id === "string" && typeof group.name === "string" && Array.isArray(group.tokenIds)
+              && !tokenGroups.value.some((item) => item.id === group.id)) {
+              tokenGroups.value.push({ id: group.id, name: group.name, color: group.color || "#1677ff",
+                tokenIds: [...new Set(group.tokenIds)].filter((id) => validIds.has(id)) });
+            }
+          });
+        }
+        if (importData.autoWeeklySchedule && typeof importData.autoWeeklySchedule === "object") {
+          saveAutoConfig(importData.autoWeeklySchedule);
         }
 
         // Import batch settings if provided
@@ -4496,10 +4504,10 @@ const releasePreemptionLease = async (entry, reason = "task-finished") => {
   }
 };
 
-const enqueueScheduledTask = (task, executionKey) => {
+const enqueueScheduledTask = (task, executionKey, runAuto) => {
   scheduledQueueDepth += 1;
   scheduledExecutionChain = scheduledExecutionChain
-    .then(() => executeScheduledTask(task, { scheduled: true, executionKey }))
+    .then(() => runAuto ? runAuto() : executeScheduledTask(task, { scheduled: true, executionKey }))
     .catch((error) => {
       addLog({
         time: new Date().toLocaleTimeString(),
@@ -4522,6 +4530,7 @@ const enqueueScheduledTask = (task, executionKey) => {
         }
       }
     });
+  return scheduledExecutionChain;
 };
 
 // Task countdowns ref
@@ -4669,7 +4678,7 @@ const healthCheck = () => {
   if (isRunning.value) {
     const now = Date.now();
     const tenMinutesAgo = now - 10 * 60 * 1000; // 10 minutes ago
-    if (!isSaltOnceRunning() && lastTaskExecution && lastTaskExecution < tenMinutesAgo) {
+    if (!autoRuntime.hasPending && !autoExecutionActive.value && !isSaltOnceRunning() && lastTaskExecution && lastTaskExecution < tenMinutesAgo) {
       console.error(
         `[${new Date().toISOString()}] isRunning has been true for more than 10 minutes, resetting to false`,
       );
@@ -4686,7 +4695,7 @@ const healthCheck = () => {
   if (batchSettings.enableRefresh && batchSettings.refreshInterval > 0) {
     const elapsedMinutes = (Date.now() - pageLoadTime) / 1000 / 60;
     if (elapsedMinutes >= batchSettings.refreshInterval) {
-      if (!isRunning.value) {
+      if (!isRunning.value && !autoRuntime.hasPending && !autoExecutionActive.value) {
         console.log(
           `[${new Date().toISOString()}] Refreshing page as scheduled (Interval: ${batchSettings.refreshInterval}m, Elapsed: ${elapsedMinutes.toFixed(1)}m)`,
         );
@@ -5136,7 +5145,15 @@ const createScheduledReportCollector = (task, startedAt) => {
     });
   };
 
+  const snapshot = () => {
+    markPending("failed", "定时任务提前结束");
+    return summarizeEntries([...accounts.values()].flatMap((account) =>
+      [...account.tasks.entries()].map(([taskName, entry]) => ({ tokenId: account.tokenId, taskName, ...entry })),
+    ));
+  };
+
   return {
+    snapshot,
     applyTaskResult,
     createStatusRef,
     finalizeTask,
@@ -5295,6 +5312,8 @@ const executeScheduledTask = async (task, options = {}) => {
     // Always use the latest selectedTokens from the task that exist in current tokens.value
     selectedTokens.value = [...availableTokens];
 
+    if (options.autoWeekly) shouldStop.value = false;
+
     // 含营地、怪异塔综合或盐场时串行执行，避免并行任务抢占运行状态及连接。
     const executeSelectedTask = async (taskName) => {
       const taskLabel =
@@ -5324,6 +5343,13 @@ const executeScheduledTask = async (task, options = {}) => {
       }
 
       try {
+        if (options.autoWeekly) {
+          if (!isAutoTaskOpen(taskName, Date.now(), task.manualCycleOverride)) {
+            skipTask("当前北京时间不在活动开放范围");
+            return;
+          }
+          selectedTokens.value = [...availableTokens];
+        }
         if (
           ["batchbaoku45", "batchbaoku13"].includes(taskName) &&
           !isbaokuActivityOpen.value
@@ -5334,7 +5360,7 @@ const executeScheduledTask = async (task, options = {}) => {
 
         if (
           ["batchmengjing", "batchBuyDreamItems"].includes(taskName) &&
-          !ismengjingActivityOpen.value
+          !options.autoWeekly && !ismengjingActivityOpen.value
         ) {
           skipTask("不在梦境开放时间");
           return;
@@ -5364,7 +5390,7 @@ const executeScheduledTask = async (task, options = {}) => {
             "batchMergeItems",
             "batchClaimFreeEnergy",
           ].includes(taskName) &&
-          !isWeirdTowerActivityOpen.value
+          !options.autoWeekly && !isWeirdTowerActivityOpen.value
         ) {
           skipTask("不在怪异塔开放时间");
           return;
@@ -5426,7 +5452,7 @@ const executeScheduledTask = async (task, options = {}) => {
     };
 
     const hasCampTask = task.selectedTasks.some(name => ["batchCampChallenge", "batchCampChallengePet", "batchCampClaimTasks"].includes(name));
-    if (hasCampTask || task.selectedTasks.includes("batchWeirdTowerIntegrated") || task.selectedTasks.includes("batchSaltOnce")) {
+    if (options.autoWeekly || hasCampTask || task.selectedTasks.includes("batchWeirdTowerIntegrated") || task.selectedTasks.includes("batchSaltOnce")) {
       for (const name of task.selectedTasks) await executeSelectedTask(name);
     } else {
       await Promise.all(task.selectedTasks.map(executeSelectedTask));
@@ -5478,11 +5504,12 @@ const executeScheduledTask = async (task, options = {}) => {
     }
 
     if (reportCollector) {
+      options.onResult?.(reportCollector.snapshot());
       try {
         const report = reportCollector.finish();
         enqueuePushPlusNotification({
           ...report,
-          dedupeKey: `daily:${options.executionKey || `${task.id || task.name}:${reportStartedAt}`}`,
+          dedupeKey: options.autoWeekly ? options.executionKey : `daily:${options.executionKey || `${task.id || task.name}:${reportStartedAt}`}`,
         })
           .then((result) => {
             if (result.status === "accepted") {
@@ -6987,6 +7014,35 @@ const stopBatch = () => {
     message: "正在停止...",
     type: "warning",
   });
+};
+// Auto plans share the existing queue, executor, result collector and PushPlus path.
+const {
+  config: autoConfig, now: autoNow, records: autoRecords, today: autoToday, week: autoWeek,
+  batches: autoBatches, activity: autoActivity, runtimeState: autoRuntimeState,
+  storageError: autoStorageError, save: saveAutoConfig, runtime: autoRuntime,
+} = useAutoSchedule({
+  groups: tokenGroups,
+  tokens,
+  enqueue: (plan, key, run) => enqueueScheduledTask({ name: `[自动计划] ${plan.label}` }, key, run),
+  waitForIdle: async () => {
+    while (isRunning.value) await new Promise((resolve) => setTimeout(resolve, 500));
+  },
+  execute: async (task, key) => {
+    autoExecutionActive.value = true;
+    let result;
+    try {
+      await executeScheduledTask(task, { scheduled: true, autoWeekly: true, executionKey: key,
+        onResult: (value) => { result = value; } });
+      return result;
+    } finally {
+      autoExecutionActive.value = false;
+    }
+  },
+  log: (text, type) => addLog({ time: new Date().toLocaleTimeString(), message: text, type }),
+});
+const retryAutoPlan = (plan) => {
+  try { autoRuntime.retry(plan); }
+  catch (error) { message.warning(error.message); }
 };
 </script>
 

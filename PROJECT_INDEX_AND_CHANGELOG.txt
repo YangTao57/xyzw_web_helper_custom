@@ -711,3 +711,43 @@ T07 每次新增功能后同步本TXT；它是人工维护的项目入口，不�
 T08 盐场导航v2：活动期验证选点→服务器接受行军→至少120秒且真实抵达→结算；未知结果不删记录重攻。
 T09 本次梦境正式日志：应用后构建并观察一个账号；R20模板业务已由用户确认成功，不再列为未实现。
 T10 提交R20/R21后回填可核对的提交信息；不要把39d9b2a当作模板或本次正式日志的提交。
+
+
+================================================================
+[R22] 2026-10-12（北京时间） | 自动周计划 / A-B-C动态批次 / 三周活动识别
+基线：main ce4ca76dd5fba32250aaff6fe9e97bcd5686e847（2026-10-11 梦境购买模板改进）
+状态：代码完成；离线测试通过；build通过；真实连续一周运行待验证。未commit、未push。
+新增：src/utils/autoSchedule/activityCycle.js、weeklyPlan.js、batchResolver.js、planGenerator.js、
+      scheduleGuard.js、scheduleStorage.js、scheduler.js、useAutoSchedule.js；
+      src/components/Batch/AutoWeeklyPanel.vue；
+      test/autoSchedule.test.js、test/autoScheduleRuntime.test.js。
+修改：src/views/BatchDailyTasks.vue、本项目管理文件。旧历史保持原文。
+定位：规则表→weeklyPlan；日期/周期→activityCycle；今日/本周→planGenerator；
+      分组→batchResolver；锁与入队→scheduler；配置/记录→scheduleStorage；
+      状态/重试→scheduleGuard；Vue接线→useAutoSchedule；设置/预览→AutoWeeklyPanel。
+关键实现：
+1. 所有自动规则采用UTC+8。黑市周基准2025-12-12T12:00:00+08:00，依次黑市/招募/宝箱，每21天循环。
+   周五每个计划项按自身计划时刻识别活动，正确处理12:00切换；手动覆盖默认auto。
+2. A/B/C仅保存分组ID，执行前动态读取当前有效账号；跨批次重复则跳过并提示；空批次warning。
+   周六20:00盐场只生成一个ALL项，去重并集执行；盐场自身锁和未知结果保护保留。
+3. 非周五凌晨轻量→塔；周五凌晨日常、早间轻量；梦境周日/一/三/四；营地周二/三/四；
+   黑市周周五怪异塔15:30/16:00/16:30；每日中午/晚间日常。备用窗口仅展示，不入队。
+4. 自动项复用enqueueScheduledTask→scheduledExecutionChain→executeScheduledTask及原PushPlus。
+   仅自动Bundle强制顺序；人工daily/cron及原并行分支保留。执行期间不按预留分钟强制终止。
+   自动任务期间避开旧10分钟isRunning重置和自动刷新；手工按钮在Bundle间隙也保持忙碌。
+5. 入队前持久化独立executionKey；刷新残留queued/running转失败待核验，不自动重跑。
+   Web Locks同源选主，锁覆盖排队/运行全程。不支持Web Locks时停止自动调度，不用不可靠租约降级。
+   默认10分钟grace，超窗missed；排队延迟不算missed；手动重试新key并保留原记录。
+6. 默认关闭。今日计划/本周预览同源；展示状态、实际开始结束和步骤结果；配置导入导出含分组。
+   旧配置无autoWeeklySchedule仍可导入；只合并缺失分组，不覆盖既有分组成员或删除旧定时任务。
+7. 历史日期的逐账号明细压缩为数量摘要，保留executionKey、状态、重试关系与时间；当日明细保留。
+验证：43项自动计划/执行器/配置测试通过；加既有梦境、开放条件、任务执行、盐场、爬塔测试共108项通过。
+      pnpm run build通过（仍有原工程大chunk警告）。原pnpm run lint因eslint非直接依赖不可用；
+      直接调用锁文件内eslint又发现原import/order规则与import插件不兼容。
+      新增模块在仅临时关闭该无效规则的独立检查中通过；未更改项目eslint配置或格式化旧页面。
+界面验证：离线浏览器中北京时间显示、本周七天预览、双标签页单一调度、关闭同步通过；页面运行错误0。
+实机限制：浏览器关闭或设备休眠不能执行；锁只保护同源同浏览器的自动周计划，不跨设备选主；
+          日常Bundle沿用原账号资源设置，活动识别本身不新增批量招募/开箱策略。
+          不在运行中清除站点存储；中断记录须先核对游戏再手动重试。
+边界：未改xyzwWebSocket.js、bonProtocol.js、DailyTaskRunner和梦境/营地/怪异塔/盐场业务模块。
+================================================================
