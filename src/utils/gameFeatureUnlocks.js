@@ -1,5 +1,8 @@
 export const DREAM_UNLOCK_LEVEL = 1000;
 export const GENIE_UNLOCK_LEVEL = 3000;
+// 功法挂机残卷：仅主线 levelId 严格大于 8001 时自动领取。
+// 用“AFTER”明确表达这是 > 8001，而不是 >= 8001。
+export const LEGACY_HANGUP_UNLOCK_AFTER_LEVEL = 8001;
 
 /**
  * Read the main-stage level from either a role object or a role-info response.

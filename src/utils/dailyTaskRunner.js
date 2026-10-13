@@ -3,6 +3,7 @@ import { extractDreamBattleTeam } from "@/utils/dreamTeam";
 import {
   DREAM_UNLOCK_LEVEL,
   GENIE_UNLOCK_LEVEL,
+  LEGACY_HANGUP_UNLOCK_AFTER_LEVEL,
   getMainStageLevel,
   meetsMainStageRequirement,
 } from "@/utils/gameFeatureUnlocks";
@@ -381,6 +382,25 @@ export class DailyTaskRunner {
             ),
         });
       }
+    }
+
+    // LEGACY_HANGUP_CLAIM_RELEASE_V1
+    // 定时“日常任务”使用 run() 开始时已读取的主线关卡。
+    // 严格要求 levelId > 8001；关卡未知或 <= 8001 时不生成领取任务。
+    if (
+      mainStageLevel !== null &&
+      mainStageLevel > LEGACY_HANGUP_UNLOCK_AFTER_LEVEL
+    ) {
+      taskList.push({
+        name: "领取功法残卷",
+        execute: () =>
+          this.executeGameCommand(
+            tokenId,
+            "legacy_claimhangup",
+            {},
+            `领取功法残卷（主线 ${mainStageLevel}）`,
+          ),
+      });
     }
 
     if (!isTaskCompleted(7) && settings.openBox) {

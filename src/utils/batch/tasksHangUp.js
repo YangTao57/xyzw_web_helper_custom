@@ -1,3 +1,8 @@
+import {
+  LEGACY_HANGUP_UNLOCK_AFTER_LEVEL,
+  getMainStageLevel,
+} from "@/utils/gameFeatureUnlocks";
+
 /**
  * 挂机、答题、签到类任务
  * 包含: claimHangUpRewards, batchAddHangUpTime, batchStudy, batchclubsign
@@ -83,6 +88,45 @@ export function createTasksHangUp(deps) {
             5000,
           );
           await new Promise((r) => setTimeout(r, 500));
+        }
+
+        // LEGACY_HANGUP_CLAIM_RELEASE_V1
+        // 功法残卷按主线关卡开放：严格要求 levelId > 8001。
+        // 读取不到主线关卡时采用安全策略跳过，不猜测主公等级。
+        let mainStageLevel = null;
+        try {
+          const roleInfoResp = await tokenStore.sendGetRoleInfo(tokenId);
+          mainStageLevel = getMainStageLevel(roleInfoResp);
+        } catch (error) {
+          addLog({
+            time: new Date().toLocaleTimeString(),
+            message: `${token.name} 无法读取主线关卡，跳过功法残卷领取: ${error?.message || error}`,
+            type: "warning",
+          });
+        }
+
+        if (
+          mainStageLevel !== null &&
+          mainStageLevel > LEGACY_HANGUP_UNLOCK_AFTER_LEVEL
+        ) {
+          await tokenStore.sendMessageWithPromise(
+            tokenId,
+            "legacy_claimhangup",
+            {},
+            5000,
+          );
+          await new Promise((r) => setTimeout(r, 500));
+          addLog({
+            time: new Date().toLocaleTimeString(),
+            message: `${token.name} 功法残卷领取完成（主线 ${mainStageLevel}）`,
+            type: "success",
+          });
+        } else if (mainStageLevel !== null) {
+          addLog({
+            time: new Date().toLocaleTimeString(),
+            message: `${token.name} 主线 ${mainStageLevel} 未超过 ${LEGACY_HANGUP_UNLOCK_AFTER_LEVEL}，跳过功法残卷领取`,
+            type: "info",
+          });
         }
 
         tokenStatus.value[tokenId] = "completed";

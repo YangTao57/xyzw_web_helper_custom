@@ -406,6 +406,14 @@
                 >
                   黑市清单配置
                 </n-button>
+                <!-- FORMATION_DISPATCH_V1 -->
+                <n-button
+                  size="small"
+                  @click="openFormationDispatchModal"
+                  :disabled="isRunning || autoExecutionActive"
+                >
+                  阵容下发配置
+                </n-button>
                 <n-button
                   size="small"
                   @click="store_purchase"
@@ -1590,6 +1598,65 @@
         <n-button @click="showRedeemCodeModal = false">取消</n-button>
         <n-button @click="saveRedeemCodeConfig">保存配置</n-button>
         <n-button type="primary" :disabled="(isRunning || autoExecutionActive) || !selectedTokens.length || !redeemDraft.codes.trim()" @click="executeRedeemCodes">保存并兑换</n-button>
+      </n-space>
+    </n-modal>
+
+    <!-- FORMATION_DISPATCH_V1: 手动阵容槽1下发，不接入定时任务 -->
+    <n-modal
+      v-model:show="showFormationDispatchModal"
+      preset="card"
+      title="阵容槽1下发配置"
+      style="width: 94%; max-width: 820px"
+    >
+      <n-alert type="warning" style="margin-bottom: 12px">
+        固定下发至阵容槽1。执行前会逐账号校验是否拥有5名目标武将，完成后恢复该账号原本正在使用的阵容槽。
+        “同步等级”默认关闭；开启后仅向上升级武将。若目标等级低于当前等级，会直接跳过，不执行重生，以避免精铁装备与鱼灵被本功能重置。
+      </n-alert>
+
+      <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px">
+        <span style="font-weight: 500">同步武将实际等级</span>
+        <n-switch v-model:value="formationDispatchDraft.syncLevel" />
+      </div>
+
+      <div
+        v-for="slot in formationDispatchDraft.slots"
+        :key="slot.position"
+        style="display: grid; grid-template-columns: 80px minmax(260px, 1fr) 180px; gap: 12px; align-items: center; margin-bottom: 12px"
+      >
+        <strong>位置 {{ slot.position + 1 }}</strong>
+        <n-select
+          v-model:value="slot.heroId"
+          :options="formationHeroOptions"
+          filterable
+          clearable
+          placeholder="选择英雄"
+        />
+        <n-input-number
+          v-model:value="slot.level"
+          :min="1"
+          :max="5500"
+          :precision="0"
+          clearable
+          placeholder="目标等级"
+          :disabled="!formationDispatchDraft.syncLevel"
+          style="width: 100%"
+        />
+      </div>
+
+      <div style="font-size: 12px; color: var(--text-secondary); margin-top: 4px">
+        等级留空表示该武将不调整等级；关闭“同步武将实际等级”时，所有等级设置均不会执行。
+      </div>
+
+      <n-space justify="end" style="margin-top: 16px">
+        <n-button @click="showFormationDispatchModal = false">取消</n-button>
+        <n-button @click="saveFormationDispatchConfig">保存配置</n-button>
+        <n-button
+          type="primary"
+          :disabled="(isRunning || autoExecutionActive) || !selectedTokens.length"
+          @click="executeFormationDispatch"
+        >
+          保存并下发到所选账号
+        </n-button>
       </n-space>
     </n-modal>
 
@@ -3120,6 +3187,9 @@ import {
 } from "@/utils/batch";
 
 import { blackMarketItemCatalog, createBlackMarketPurchaseEntry, defaultBlackMarketPurchaseList, normalizeBlackMarketPurchaseList } from "@/utils/batch/blackMarketConfig.js";
+import { createTasksFormationDispatch } from "@/utils/batch/tasksFormationDispatch.js";
+import { createDefaultFormationDispatchConfig, normalizeFormationDispatchConfig, validateFormationDispatchConfig } from "@/utils/batch/formationDispatchConfig.js";
+import { HERO_DICT } from "@/utils/HeroList.js";
 // DREAM_PURCHASE_TEMPLATES_V1
 import { merchantConfig, goldItemsConfig, dreamPurchaseTemplates, dreamPurchaseItemLabel, dreamPurchaseTemplateSummary } from "@/utils/dreamConstants";
 
@@ -3593,6 +3663,7 @@ const batchSettings = reactive({
   cdkCodes: "",
   cdkPlatformType: "h5",
   blackMarketPurchaseList: [],
+  formationDispatchConfig: createDefaultFormationDispatchConfig(),
   defaultBoxType: 2001,
   defaultFishType: 1,
   targetBoxPoints: 1000,
@@ -3680,6 +3751,7 @@ const normalizeExtrasSettings = () => {
   batchSettings.cdkCodes = typeof batchSettings.cdkCodes === "string" ? batchSettings.cdkCodes : "";
   batchSettings.cdkPlatformType = typeof batchSettings.cdkPlatformType === "string" ? batchSettings.cdkPlatformType.trim() || "h5" : "h5";
   batchSettings.blackMarketPurchaseList = normalizeBlackMarketPurchaseList(batchSettings.blackMarketPurchaseList);
+  batchSettings.formationDispatchConfig = normalizeFormationDispatchConfig(batchSettings.formationDispatchConfig);
 };
 
 // Load batch settings from localStorage
@@ -4210,6 +4282,7 @@ const exportConfig = () => {
         cdkCodes: batchSettings.cdkCodes,
         cdkPlatformType: batchSettings.cdkPlatformType,
         blackMarketPurchaseList: batchSettings.blackMarketPurchaseList,
+        formationDispatchConfig: batchSettings.formationDispatchConfig,
         defaultBoxType: batchSettings.defaultBoxType,
         defaultFishType: batchSettings.defaultFishType,
         carMinColor: batchSettings.carMinColor,
@@ -5800,9 +5873,17 @@ const executeHelper = () => {
 // 弹窗使用独立草稿；取消不会改变正在执行或已保存的配置。
 const showRedeemCodeModal = ref(false);
 const showBlackMarketPurchaseModal = ref(false);
+const showFormationDispatchModal = ref(false);
+const formationDispatchDraft = ref(createDefaultFormationDispatchConfig());
 const redeemDraft = reactive({ codes: "", platform: "h5" });
 const blackMarketDraft = ref([]);
 const blackMarketItemOptions = blackMarketItemCatalog.map(item => ({ label: item.label, value: item.itemId }));
+const formationHeroOptions = Object.entries(HERO_DICT)
+  .map(([heroId, meta]) => ({
+    label: `${meta?.name || `英雄${heroId}`} · ${meta?.type || "未知"} · ID ${heroId}`,
+    value: Number(heroId),
+  }))
+  .sort((left, right) => left.value - right.value);
 const persistExtras = (patch) => {
   try {
     localStorage.setItem("batchSettings", JSON.stringify({ ...batchSettings, ...patch }));
@@ -5841,6 +5922,40 @@ const executeBlackMarketSync = async () => {
   if (!saveBlackMarketPurchaseConfig()) return;
   showBlackMarketPurchaseModal.value = false;
   await store_syncpurchaseconfig();
+};
+
+// FORMATION_DISPATCH_V1
+const openFormationDispatchModal = () => {
+  formationDispatchDraft.value = normalizeFormationDispatchConfig(
+    batchSettings.formationDispatchConfig,
+  );
+  showFormationDispatchModal.value = true;
+};
+
+const saveFormationDispatchConfig = () => {
+  const validation = validateFormationDispatchConfig(
+    formationDispatchDraft.value,
+  );
+  if (!validation.valid) {
+    message.error(validation.errors.join("；"));
+    return false;
+  }
+  formationDispatchDraft.value = validation.config;
+  return persistExtras({ formationDispatchConfig: validation.config });
+};
+
+const executeFormationDispatch = async () => {
+  if (
+    isRunning.value ||
+    autoExecutionActive.value ||
+    !selectedTokens.value.length
+  )
+    return;
+
+  if (!saveFormationDispatchConfig()) return;
+  const config = normalizeFormationDispatchConfig(formationDispatchDraft.value);
+  showFormationDispatchModal.value = false;
+  await batchFormationDispatch(config);
 };
 
 // 俱乐部申请：目标/账号变化后撤销旧预览，异步旧查询不能重新启用申请按钮。
@@ -6734,6 +6849,7 @@ const { batchRedeemCodes, store_syncpurchaseconfig } = createTasksUpstreamExtras
 const { queryLegionById, batchApplyLegion } = createTasksLegionApply(createTaskDeps());
 const { batchCampChallenge, batchCampChallengePet, batchCampClaimTasks } = createTasksCampChallenge(createTaskDeps());
 const { batchSaltOnce, stopSaltOnce, isSaltOnceRunning } = createTasksSaltOnce({ ...createTaskDeps(), saltOnceRows });
+const { batchFormationDispatch } = createTasksFormationDispatch(createTaskDeps());
 
 
 // 初始化任务模块
