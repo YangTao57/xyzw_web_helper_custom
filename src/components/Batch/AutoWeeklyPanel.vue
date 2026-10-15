@@ -15,7 +15,7 @@
         <n-select clearable placeholder="选择 Token 分组" :options="groupOptions" :value="config.batches[id].groupId" @update:value="bind(id, $event)"></n-select>
         <n-checkbox :checked="config.batches[id].enabled" @update:checked="enableBatch(id, $event)">启用此批次</n-checkbox>
       </label>
-      <label>补执行窗口（分钟）<n-input-number :max="60" :min="0" :value="config.graceMinutes" @update:value="change({ graceMinutes: $event })"></n-input-number></label>
+      <label>补执行窗口（分钟，默认5）<n-input-number :max="60" :min="1" :value="config.graceMinutes" @update:value="change({ graceMinutes: $event })"></n-input-number></label>
       <label>活动识别<n-select :options="cycleOptions" :value="config.manualCycleOverride" @update:value="change({ manualCycleOverride: $event })"></n-select></label>
     </div>
     <n-alert v-if="!batches.valid" class="auto-alert" type="error">自动计划批次存在重复账号（{{ batches.duplicates.length }} 个），请调整分组；任务将跳过。</n-alert>
@@ -90,3 +90,4 @@ small { display: block; max-width: 240px; }
 .auto-week { margin-top: 12px; }
 summary { cursor: pointer; }
 </style>
+

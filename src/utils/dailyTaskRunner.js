@@ -84,6 +84,12 @@ export class DailyTaskRunner {
     }
   }
 
+  checkCancelled() {
+    if (!this.restoringAfterStop && this.callbacks?.shouldStop?.()) {
+      throw Object.assign(new Error("用户已停止，未发送后续日常请求"), { stopped: true });
+    }
+  }
+
   async executeGameCommand(
     tokenId,
     cmd,
@@ -92,6 +98,7 @@ export class DailyTaskRunner {
     timeout = 8000,
   ) {
     try {
+      this.checkCancelled();
       if (description) this.log(`执行: ${description}`);
       const result = await this.tokenStore.sendMessageWithPromise(
         tokenId,
@@ -103,6 +110,8 @@ export class DailyTaskRunner {
       if (description) this.log(`${description} - 成功`, "success");
       return result;
     } catch (error) {
+      // Keep command context even when the transport supplies only message/code.
+      if (error && typeof error === "object") error.requestCmd = cmd;
       // The batch task loop owns failure/warning logs and results.
       if (description && !this.errorClassifier) {
         const token = this.tokenStore.gameTokens.find((t) => t.id === tokenId);
@@ -199,6 +208,7 @@ export class DailyTaskRunner {
 
   async run(tokenId, callbacks = {}, customSettings = null) {
     this.callbacks = callbacks;
+    this.checkCancelled();
     const settings = customSettings || this.loadSettings(tokenId); // 优先使用传入的设置
 
     // 获取角色信息以确认 roleId 和 任务状态
@@ -215,6 +225,7 @@ export class DailyTaskRunner {
       throw error;
     }
 
+    this.checkCancelled();
     const roleData = roleInfoResp?.role;
     if (!roleData) {
       throw new Error("角色数据不存在");
@@ -345,6 +356,7 @@ export class DailyTaskRunner {
           // DAILY_HANGUP_FIVE_V1: 加钟不计入领取次数。
           // complete[5] 只按现有协议约定识别 -1；不猜测其它值的次数含义。
           for (let attempt = 1; attempt <= 5; attempt++) {
+            this.checkCancelled();
             if (attempt > 1) {
               this.log("等待 5.1 秒后继续领取挂机奖励...");
               // 从上一次响应之后等待，不受 commandDelay/taskDelay 调小影响。
@@ -841,8 +853,10 @@ export class DailyTaskRunner {
     const prerequisiteWarnings = new Map();
     this.log(`共有 ${taskList.length} 个任务待执行`);
 
+    let stopped = false;
     for (let i = 0; i < taskList.length; i++) {
       const task = taskList[i];
+      if (this.callbacks?.shouldStop?.()) { stopped = true; break; }
       try {
         const prerequisite = this.errorClassifier && prerequisiteWarnings.get(task.requires);
         if (prerequisite) {
@@ -860,7 +874,13 @@ export class DailyTaskRunner {
           await new Promise((resolve) => setTimeout(resolve, this.delaySettings.taskDelay));
         }
       } catch (error) {
+        if (error?.stopped) { stopped = true; break; }
         const classified = this.classifyTaskError(error);
+        if (classified.level === "ignore") {
+          taskResults.push({ name: task.name, status: "skipped", code: classified.code });
+          this.log(`${task.name} - 已跳过[${classified.code}]`, "info");
+          continue;
+        }
         if (classified.level === "warning") {
           if (task.provides) {
             prerequisiteWarnings.set(task.provides, {
@@ -899,7 +919,14 @@ export class DailyTaskRunner {
       }
     }
 
-    if (this.callbacks?.onProgress) this.callbacks.onProgress(100);
+    // Stopping cancels business requests; restoring the original team is cleanup.
+    if (stopped && originalFormation) {
+      this.restoringAfterStop = true;
+      try { await this.switchToFormationIfNeeded(tokenId, originalFormation, "停止后恢复原阵容"); }
+      catch (error) { taskResults.push({ name: "停止后恢复原阵容", status: "failed", error: error?.message || String(error) }); }
+      finally { this.restoringAfterStop = false; }
+    }
+    if (!stopped && this.callbacks?.onProgress) this.callbacks.onProgress(100);
     const completedResults = taskResults.filter((task) => task.status === "completed");
     const warningTasks = taskResults.filter((task) => task.status === "warning");
     const failedTasks = taskResults.filter((task) => task.status === "failed");
@@ -913,6 +940,8 @@ export class DailyTaskRunner {
     }
     return {
       totalTasks,
+      stopped,
+      skippedCount: taskResults.filter((task) => task.status === "skipped").length,
       completedCount: completedResults.length,
       warningCount: warningTasks.length,
       failedCount: failedTasks.length,
@@ -922,3 +951,4 @@ export class DailyTaskRunner {
     };
   }
 }
+

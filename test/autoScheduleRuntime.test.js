@@ -107,6 +107,7 @@ function actualExecutor(callbacks) {
     availableTasks: [], summarizeEntries, buildBatchDailyPushReport: (v) => v,
     acquireTaskPreemption: async () => null, verifyTaskDependencies: async () => true,
     selectedTokens: { value: [] }, shouldStop: { value: false },
+    isRunning: { value: false }, scheduledExecutionActive: { value: false },
     tokenStore: { closeWebSocketConnectionAsync: async () => {} },
     releasePreemptionLease: async () => {}, addLog: () => {},
     isAutoTaskOpen: () => true,
@@ -121,11 +122,11 @@ function actualExecutor(callbacks) {
   return { run: (auto = true) => run({ id: "x", name: "offline", selectedTokens: ["1"], selectedTasks: Object.keys(callbacks) },
     { scheduled: true, autoWeekly: auto, executionKey: "autoWeekly:test", onResult: (r) => results.push(r) }), reports, results };
 }
-test("实际Vue执行器自动Bundle串行，人工原逻辑并行，复用报告及dedupeKey", async () => {
+test("实际Vue执行器自动和人工Bundle均串行，复用报告及dedupeKey", async () => {
   for (const auto of [true, false]) {
     let release; const events = []; const gate = new Promise((r) => { release = r; });
     const h = actualExecutor({ startBatch: async () => { events.push("daily"); await gate; events.push("dailyEnd"); }, claimHangUpRewards: async () => { events.push("hangup"); } });
-    const running = h.run(auto); await flush(); assert.deepEqual(events, auto ? ["daily"] : ["daily", "hangup"]);
+    const running = h.run(auto); await flush(); assert.deepEqual(events, ["daily"]);
     release(); await running;
     assert.equal(h.results[0].status, "completed"); assert.equal(h.reports.length, 1);
     assert.equal(h.reports[0].dedupeKey, auto ? "autoWeekly:test" : "daily:autoWeekly:test");
@@ -169,3 +170,4 @@ test("历史明细压缩保留executionKey/状态/重试，运行中不压缩", 
   storage.put("retry", { dateKey: "2026-10-11", parentExecutionKey: "old", status: "running", entries: [1] });
   storage.compactHistory("2026-10-12"); assert.equal(storage.get("old").status, "partial"); assert.equal(storage.get("old").detailCount, 1); assert.equal(storage.get("retry").entries.length, 1);
 });
+

@@ -63,6 +63,7 @@ test("持久化queued防重，刷新及延迟不missed", () => {
   assert.equal(getDueState(p, s.get(p.id), p.scheduledAt), "queued"); s.put(p.id, { status: "queued" });
   assert.equal(getDueState(p, createScheduleStorage(storage).get(p.id), p.scheduledAt + 3600000), null);
 });
-test("补执行窗口边界", () => { const p = tasks("2026-10-12")[0]; assert.equal(getDueState(p, null, p.scheduledAt + 600000), "queued"); assert.equal(getDueState(p, null, p.scheduledAt + 600001), "missed"); });
+test("补执行窗口边界", () => { const p = tasks("2026-10-12")[0]; assert.equal(getDueState(p, null, p.scheduledAt + 300000), "queued"); assert.equal(getDueState(p, null, p.scheduledAt + 300001), "missed"); });
 test("warning及已完成不转失败，partial保留", () => { assert.equal(summarizeEntries([{ status: "warning" }, { status: "skipped" }]).status, "completed"); assert.equal(summarizeEntries([{ status: "partial" }]).status, "partial"); });
 test("旧配置默认关闭，不保存token快照", () => { assert.equal(normalizeConfig().enabled, false); assert.equal(JSON.stringify(normalizeConfig({ selectedTokens: ["secret"] })).includes("secret"), false); });
+

@@ -716,7 +716,7 @@ export function createTasksDungeon(deps) {
         });
       } finally {
         tokenStore.closeWebSocketConnection(tokenId);
-        releaseConnectionSlot();
+        releaseConnectionSlot(tokenId);
         addLog({
           time: new Date().toLocaleTimeString(),
           message: `${token.name} 连接已关闭  (队列: ${connectionQueue.active}/${batchSettings.maxActive})`,
@@ -787,7 +787,7 @@ export function createTasksDungeon(deps) {
         });
       } finally {
         tokenStore.closeWebSocketConnection(tokenId);
-        releaseConnectionSlot();
+        releaseConnectionSlot(tokenId);
         addLog({
           time: new Date().toLocaleTimeString(),
           message: `${token.name} 连接已关闭  (队列: ${connectionQueue.active}/${batchSettings.maxActive})`,
@@ -866,7 +866,7 @@ export function createTasksDungeon(deps) {
           try {
             if (connectionReady) tokenStore.closeWebSocketConnection(tokenId);
           } finally {
-            if (slotHeld) releaseConnectionSlot();
+            if (slotHeld) releaseConnectionSlot(tokenId);
             dreamFinalActiveTokens.delete(tokenId);
             log("连接释放", { status: tokenStatus.value[tokenId], active: connectionQueue.active, selectionAttempted, battleAttempted });
           }
@@ -1024,7 +1024,7 @@ export function createTasksDungeon(deps) {
       } finally {
         try { if (connectionReady) tokenStore.closeWebSocketConnection(tokenId); }
         finally {
-          if (slotHeld) releaseConnectionSlot();
+          if (slotHeld) releaseConnectionSlot(tokenId);
           dreamFinalActiveTokens.delete(tokenId);
           if (dreamProductionDebug()) log(`连接已关闭（当前连接数：${connectionQueue.active}）`);
         }
@@ -1048,3 +1048,4 @@ export function createTasksDungeon(deps) {
     batchBuyDreamItems,
   };
 }
+

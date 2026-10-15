@@ -297,7 +297,7 @@ export function createWeirdTowerIntegrated(deps, overrides = {}) {
       }
       if (tokenStore.getWebSocketStatus(id) !== 'connected') {
         while (connectionQueue.active >= Math.max(1, Number(batchSettings.maxActive) || 1)) await wait(200);
-        check(); connectionQueue.active++; acquired = true; ownedConnection = true;
+        check(); if (connectionQueue.reserve) { if (!connectionQueue.reserve(id)) throw stopError("账号连接名额已被占用"); } else connectionQueue.active++; acquired = true; ownedConnection = true;
         const token = tokens.value.find(t => t.id === id);
         if (!token) throw stopError('账号已不存在');
         debug('正在连接');
@@ -454,7 +454,7 @@ export function createWeirdTowerIntegrated(deps, overrides = {}) {
         try { await tokenStore.closeWebSocketConnection(id); }
         catch (e) { result.warnings.push('关闭连接异常'); log(id, '关闭连接异常', 'warning'); }
       }
-      if (acquired) releaseConnectionSlot();
+      if (acquired) releaseConnectionSlot(id);
     }
   }
 
@@ -491,3 +491,4 @@ export function createWeirdTowerIntegrated(deps, overrides = {}) {
   }
   return { batchWeirdTowerIntegrated };
 }
+

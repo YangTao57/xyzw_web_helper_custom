@@ -62,7 +62,7 @@ export function createTasksUpstreamExtras(deps) {
             if (ownsConnection) {
               try { await tokenStore.closeWebSocketConnection(id); }
               catch (error) { result.warnings.push(`关闭连接失败：${errorText(error)}`); }
-              finally { releaseConnectionSlot(); }
+              finally { releaseConnectionSlot(id); }
             }
           }
           tokenStatus.value[id] = result.status;
@@ -144,3 +144,4 @@ export function createTasksUpstreamExtras(deps) {
   }
   return { batchRedeemCodes, store_syncpurchaseconfig };
 }
+

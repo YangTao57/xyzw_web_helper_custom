@@ -206,7 +206,7 @@ export function createTasksCampChallenge(deps) {
               const close = tokenStore.closeWebSocketConnectionAsync || tokenStore.closeWebSocketConnection;
               await close.call(tokenStore, tokenId);
             } catch (error) { log(tokenId, '连接关闭异常', { reason: safeError(error) }, 'warning'); }
-            finally { releaseConnectionSlot(); }
+            finally { releaseConnectionSlot(tokenId); }
           }
           tokenStatus.value[tokenId] = result.status;
           results.push(result);
@@ -232,3 +232,4 @@ export function createTasksCampChallenge(deps) {
     batchCampClaimTasks: () => retired('营地领奖'),
   };
 }
+

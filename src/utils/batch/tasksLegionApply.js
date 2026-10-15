@@ -168,7 +168,7 @@ export function createTasksLegionApply(deps) {
       if (acquired) {
         try { await tokenStore.closeWebSocketConnection(tokenId); }
         catch (error) { log(tokenId, `关闭连接异常：${reason(error)}`, 'warning'); }
-        finally { releaseConnectionSlot(); }
+        finally { releaseConnectionSlot(tokenId); }
       }
     }
   }
@@ -279,3 +279,4 @@ export function createTasksLegionApply(deps) {
   }
   return { queryLegionById, batchApplyLegion };
 }
+

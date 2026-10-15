@@ -763,7 +763,7 @@ export function createTasksFormationDispatch(deps) {
           tokenStore.closeWebSocketConnection(tokenId);
         } catch (_) {}
         try {
-          releaseConnectionSlot();
+          releaseConnectionSlot(tokenId);
         } catch (_) {}
         addLog({
           time: new Date().toLocaleTimeString(),
@@ -781,3 +781,4 @@ export function createTasksFormationDispatch(deps) {
 
   return { batchFormationDispatch };
 }
+

@@ -1,11 +1,11 @@
 ﻿xyzw_web_helper_custom 项目管理与代码索引
-版本：1.1 | 初次整理：2026-10-05 | 最近维护：2026-10-11（北京时间）
+版本：1.2 | 初次整理：2026-10-05 | 最近维护：2026-10-15（北京时间）
 [PROJECT_DREAM_RELEASE_20261011]
 建议位置：项目根目录/PROJECT_INDEX_AND_CHANGELOG.txt
 仓库：https://github.com/yt3238642935-afk/xyzw_web_helper_custom
-核对基线：main / 39d9b2a02f7377d15985d254bf7108e6751d4a7d
-本地增量：已安装并由用户确认成功的梦境购买模板v1.1，以及本次正式日志补丁。
-说明：上述HEAD不是本地增量的提交哈希；记录时Git远端尚未包含模板改动。
+核对基线：main / 2d80392a2f7d0e295b69ff767c618baff96ba0d7
+本地增量：BATCH_RUNTIME_FIX_20261015；基础调度、连接和停止修复，待部署后实测。
+说明：上述HEAD为补丁基线，不是补丁提交哈希；历史章节保留各次修改当时的状态。
 
 【使用说明】
 本文件负责三件事：按功能找到代码；记住关键修改；按文件反查修改来源。
@@ -764,3 +764,77 @@ T10 提交R20/R21后回填可核对的提交信息；不要把39d9b2a当作模�
 - 状态：阵容下发核心行为已实测通过；功法残卷自动领取需本次补丁后实机验证。
 
 [FORMATION_RELEASE_LEGACY_CLAIM_V1]
+
+
+
+============================================================
+[变更] BATCH_RUNTIME_FIX_20261015 | 批量日常运行机制修复
+============================================================
+基线：2d80392a2f7d0e295b69ff767c618baff96ba0d7（2026-10-13）
+交付：patch_batch_runtime_20261015.py；离线应用，先全量校验，再备份再写入。
+状态：71项离线回归与JavaScript语法检查通过；Windows换行、备份及还原已验证。
+完整前端构建、Cloudflare部署及游戏实测待用户执行。
+
+关键变化：
+1. 自动周计划补执行窗口默认5分钟；旧值0/非法值按5分钟，界面最小1分钟。
+   保留已有正数配置（例如10分钟），不删除历史missed/failed记录，不自动重放历史任务。
+2. 定时任务内各任务串行执行；账号之间仍按maxActive限制并发。
+   手动执行定时任务与自动执行共用执行占用状态，等待正在运行的手动批量结束。
+3. 新增connectionSlots.js，以账号ID维护连接名额；重复释放、未申请名额的释放无效。
+   连接失败/取消会清理自己的连接名额；排队期间响应停止；同账号建连进行中复用Promise。
+   各tasks文件大多数仅把releaseConnectionSlot()改为传入账号ID；不是重写业务算法。
+   盐场和怪异塔的独立建连路径同步登记名额。
+4. 停止仅作用于当前任务链；新任务链开始重置一次，链内任务不能把停止标记清掉。
+   DailyTaskRunner在下一条业务指令前检查停止；已发出的请求等待返回，不强行重发。
+   停止后允许只读阵容核验和必要的原阵容恢复，不继续业务任务。
+5. 删除“超过十分钟强制把isRunning置false”的健康检查；执行或排队时禁止自动刷新。
+6. 批量日常仅忽略collection_claimfreereward的12000116和dungeon_selecthero的2600040。
+   这两类返回记skipped，仅输出简短信息日志，不作为失败/警告进入PushPlus；继续后续日常。
+   不对其他命令屏蔽这两个错误码，也不改变独立梦境连续战斗、购买的错误核验策略。
+
+范围边界：
+- 本次未修复共享答题状态、竞技场共享缓存、阵容下发异常恢复、发车结果统计等第二批问题。
+- tasksFormationDispatch等文件仅适配连接名额释放，不代表阵容恢复缺陷已修复。
+- 未修改BON协议、通用xyzwWebSocket.js、游戏任务配置、账号Token及浏览器历史执行记录。
+- connectionManager.js旧工具保留；批量日常实际运行入口在BatchDailyTasks.vue。
+
+[功能] 新增入口
+src/utils/batch/connectionSlots.js：按账号维护连接名额，reserve/release幂等。
+test/batchRuntimeFix.test.js：零窗口、重复释放、取消、串行、指定错误忽略的离线回归。
+
+修改/新增文件（完整清单）：
+- PROJECT_INDEX_AND_CHANGELOG.txt
+- src/components/Batch/AutoWeeklyPanel.vue
+- src/utils/autoSchedule/scheduleGuard.js
+- src/utils/autoSchedule/scheduleStorage.js
+- src/utils/batch/connectionSlots.js
+- src/utils/batch/dailyErrorPolicy.js
+- src/utils/batch/tasksApex.js
+- src/utils/batch/tasksArena.js
+- src/utils/batch/tasksBottle.js
+- src/utils/batch/tasksCampChallenge.js
+- src/utils/batch/tasksCar.js
+- src/utils/batch/tasksDungeon.js
+- src/utils/batch/tasksFootball.js
+- src/utils/batch/tasksFormationDispatch.js
+- src/utils/batch/tasksHangUp.js
+- src/utils/batch/tasksItem.js
+- src/utils/batch/tasksLegacy.js
+- src/utils/batch/tasksLegionApply.js
+- src/utils/batch/tasksSaltOnce.js
+- src/utils/batch/tasksStore.js
+- src/utils/batch/tasksTower.js
+- src/utils/batch/tasksUpstreamExtras.js
+- src/utils/batch/tasksWeirdTowerIntegrated.js
+- src/utils/dailyTaskRunner.js
+- src/views/BatchDailyTasks.vue
+- test/autoSchedule.test.js
+- test/autoScheduleRuntime.test.js
+- test/batchRuntimeFix.test.js
+
+调试：先运行补丁--check，再应用，运行node --test test/autoSchedule.test.js
+test/autoScheduleRuntime.test.js test/batchRuntimeFix.test.js test/saltOnce.test.js（同一行）。
+随后pnpm run build；用小批次验证定时串行、停止后下一轮启动、失败后名额回到0。
+自动周计划保留missed记录；历史任务需核对后手动重试，新的计划时间点自然触发。
+回退：同一脚本--restore latest；只还原本补丁文件；检测到后续编辑会拒绝覆盖。
+备份默认位于项目父目录xyzw_patch_backups中，运行时打印确切路径。

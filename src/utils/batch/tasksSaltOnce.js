@@ -16,12 +16,12 @@ export function createTasksSaltOnce(deps) {
     const cleanup = () => {
       session?.close();
       if (ownedMain) { tokenStore.closeWebSocketConnection(tokenId); ownedMain = false; }
-      if (slot) { releaseConnectionSlot(); slot = false; }
+      if (slot) { releaseConnectionSlot(tokenId); slot = false; }
     };
     try {
       while (connectionQueue.active >= Math.max(1, Number(batchSettings.maxActive) || 1)) await wait(250, signal);
       if (signal.aborted) throw new Error('任务已停止');
-      connectionQueue.active++; slot = true;
+      if (connectionQueue.reserve) { if (!connectionQueue.reserve(tokenId)) throw new Error("账号连接名额已被占用"); } else connectionQueue.active++; slot = true;
       let account = tokens.value.find(t => t.id === tokenId);
       if (!account) throw new Error('账号已删除');
       if (tokenStore.getWebSocketStatus(tokenId) !== 'connected') {
@@ -134,3 +134,4 @@ export function createTasksSaltOnce(deps) {
   }
   return { batchSaltOnce, stopSaltOnce, isSaltOnceRunning };
 }
+

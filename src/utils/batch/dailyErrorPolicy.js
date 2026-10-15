@@ -18,7 +18,10 @@ export function classifyBatchDailyError(error) {
     const match = originalMessage.match(/^服务器错误\s*[:：]\s*(\d+)\s*[-－—]/);
     if (match && Number.isSafeInteger(Number(match[1]))) code = Number(match[1]);
   }
-  const level = WARNING_CODES.has(code) ? "warning" : "error";
+  const cmd = String(error?.requestCmd || "").toLowerCase();
+  const ignored = (code === 12000116 && cmd === "collection_claimfreereward")
+    || (code === 2600040 && cmd === "dungeon_selecthero");
+  const level = ignored ? "ignore" : WARNING_CODES.has(code) ? "warning" : "error";
   const description = originalMessage.replace(/^服务器错误\s*[:：]\s*\d+\s*[-－—]\s*/, "");
   return {
     code,
@@ -29,3 +32,4 @@ export function classifyBatchDailyError(error) {
       : description,
   };
 }
+
