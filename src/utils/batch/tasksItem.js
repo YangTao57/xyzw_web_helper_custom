@@ -1,3 +1,4 @@
+import { runBoxPoints, normalizeBoxRules, createPacedBoxRequest } from "./boxPointsRuntime.js";
 import { HERO_DICT } from "@/utils/HeroList";
 import { PEACH_TASKS } from "@/utils/PeachTaskIds";
 import {
@@ -1210,267 +1211,67 @@ export function createTasksItem(deps) {
   };
 
   const batchOpenBoxByPoints = async (isScheduledTask = false) => {
-    if (selectedTokens.value.length === 0) return;
-
-    isRunning.value = true;
-    shouldStop.value = false;
-
-    const targetPoints = isScheduledTask
-      ? batchSettings.targetBoxPoints
-      : helperSettings.targetPoints;
-
-    const boxPriority = [
-      { id: 2001, name: "木质宝箱", points: 1, reserve: 200 },
-      { id: 2002, name: "青铜宝箱", points: 10, reserve: 0 },
-      { id: 2003, name: "黄金宝箱", points: 20, reserve: 0 },
-      { id: 2004, name: "铂金宝箱", points: 50, reserve: 0 },
-    ];
-
-    selectedTokens.value.forEach((id) => {
-      tokenStatus.value[id] = "waiting";
-    });
-
-    const taskPromises = selectedTokens.value.map(async (tokenId) => {
-      if (shouldStop.value) return;
-
-      tokenStatus.value[tokenId] = "running";
-      const token = tokens.value.find((t) => t.id === tokenId);
-
-      try {
-        addLog({
-          time: new Date().toLocaleTimeString(),
-          message: `=== 开始按积分开箱: ${token.name} ===`,
-          type: "info",
-        });
-        addLog({
-          time: new Date().toLocaleTimeString(),
-          message: `${token.name} 目标积分: ${targetPoints}`,
-          type: "info",
-        });
-
-        await ensureConnection(tokenId);
-
-        const roleInfoRes = await tokenStore.sendMessageWithPromise(
-          tokenId,
-          "role_getroleinfo",
-          {},
-          5000,
-        );
-        const role = roleInfoRes?.role || roleInfoRes?.data?.role || {};
-        const items = role.items || {};
-
-        const boxInventory = {};
-        let totalAvailablePoints = 0;
-
-        for (const box of boxPriority) {
-          const count = items[box.id]?.quantity || 0;
-          boxInventory[box.id] = count;
-          totalAvailablePoints += count * box.points;
-        }
-
-        addLog({
-          time: new Date().toLocaleTimeString(),
-          message: `${token.name} 箱子库存: 木质=${boxInventory[2001]}, 青铜=${boxInventory[2002]}, 黄金=${boxInventory[2003]}, 铂金=${boxInventory[2004]}`,
-          type: "info",
-        });
-        addLog({
-          time: new Date().toLocaleTimeString(),
-          message: `${token.name} 可获得总积分: ${totalAvailablePoints}`,
-          type: "info",
-        });
-
-        if (totalAvailablePoints < targetPoints) {
-          addLog({
-            time: new Date().toLocaleTimeString(),
-            message: `${token.name} 积分不足! 需要 ${targetPoints}, 可获得 ${totalAvailablePoints}`,
-            type: "error",
+    if (!selectedTokens.value.length) return;
+    const target = Number(isScheduledTask ? batchSettings.targetBoxPoints : helperSettings.targetPoints);
+    const rules = normalizeBoxRules(batchSettings.boxPointRules);
+    if (!Number.isSafeInteger(target) || target < 1 || target > 1000000 || !rules.some(r => r.enabled)) {
+      message.warning("请设置有效目标积分，并至少开启一种宝箱"); return;
+    }
+    const ids = [...selectedTokens.value];
+    isRunning.value = true; shouldStop.value = false;
+    const results = [];
+    ids.forEach(id => { tokenStatus.value[id] = "waiting"; });
+    try {
+      // Process accounts serially; keep per-account inventory and request pacing isolated.
+      for (const tokenId of ids) {
+        if (shouldStop.value) { tokenStatus.value[tokenId] = "stopped"; continue; }
+        const token = tokens.value.find(t => t.id === tokenId);
+        const name = token?.name || String(tokenId);
+        const startedAt = Date.now();
+        const writeLog = (text, type = "info") => addLog({ time: new Date().toLocaleTimeString(),
+          message: `[积分开箱][${name}] ${text}`, type });
+        const log = (event, detail) => {
+          if (event === "查询限流退避") {
+            writeLog(`查询限流，等待 ${detail.cooldownMs / 1000} 秒后重试（${detail.retry}/${detail.maxRetries}）`, "warning");
+          } else if (event === "开箱请求" && detail.round > 1 && (detail.round - 1) % 10 === 0) {
+            writeLog(`已执行 ${detail.round - 1} 轮，本次积分 ${detail.points}/${target}`);
+          } else if (event === "命令异常" && Number(detail.code) !== 200400) {
+            writeLog(`${detail.cmd}：${detail.message || "请求异常"}${detail.code ? `（${detail.code}）` : ""}`, "warning");
+          } else if (event === "账号异常") {
+            writeLog(`失败：${detail.message}`, "error");
+          }
+        };
+        writeLog(`开始：目标 ${target} 分；顺序 ${rules.filter(r => r.enabled).map(r => r.name).join(" → ")}；每批10个，木质保留200个`);
+        tokenStatus.value[tokenId] = "running";
+        try {
+          await ensureConnection(tokenId);
+          log("节流配置", { intervalMs: 1500, readRateLimitBackoffMs: [5000, 10000, 20000], mutationRetries: 0 });
+          const pacedRequest = createPacedBoxRequest({ stopped: () => shouldStop.value, log,
+            send: async (cmd, params) => {
+              try { return await tokenStore.sendMessageWithPromise(tokenId, cmd, params, 8000); }
+              catch (error) { log("命令异常", { cmd, code: error?.code, message: error?.message }); throw error; }
+            },
           });
-          tokenStatus.value[tokenId] = "failed";
-          return;
-        }
-
-        const boxToOpen = {};
-        let remainingPoints = targetPoints;
-
-        const woodenAvailable = boxInventory[2001] - 200;
-        if (woodenAvailable >= 10) {
-          const woodenPoints = woodenAvailable * 1;
-          const pointsNeeded = Math.min(woodenPoints, remainingPoints);
-          let woodenToOpen = Math.min(pointsNeeded, woodenAvailable);
-          woodenToOpen = Math.floor(woodenToOpen / 10) * 10;
-          if (woodenToOpen === 0 && woodenAvailable >= 10 && pointsNeeded > 0) {
-            woodenToOpen = 10;
-          }
-          
-          if (woodenToOpen >= 10) {
-            boxToOpen[2001] = woodenToOpen;
-            remainingPoints -= woodenToOpen * 1;
-            addLog({
-              time: new Date().toLocaleTimeString(),
-              message: `${token.name} 计划开 木质宝箱: ${woodenToOpen} 个 (积分: ${woodenToOpen})`,
-              type: "info",
-            });
-          }
-        }
-
-        if (remainingPoints > 0) {
-          const bronzeAvailable = Math.floor(boxInventory[2002] / 10) * 10;
-          const goldAvailable = Math.floor(boxInventory[2003] / 10) * 10;
-          const platinumAvailable = Math.floor(boxInventory[2004] / 10) * 10;
-          const woodenTotal = Math.floor(boxInventory[2001] / 10) * 10;
-
-          let bestResult = null;
-          let minWaste = Infinity;
-
-          for (let bronze = 0; bronze <= bronzeAvailable; bronze += 10) {
-            const bronzePoints = bronze * 10;
-            if (bronzePoints > remainingPoints) break;
-            
-            for (let gold = 0; gold <= goldAvailable; gold += 10) {
-              const goldPoints = gold * 20;
-              if (bronzePoints + goldPoints > remainingPoints) break;
-              
-              const afterBronzeGold = remainingPoints - bronzePoints - goldPoints;
-              
-              for (let platinum = 0; platinum <= platinumAvailable; platinum += 10) {
-                const platinumPoints = platinum * 50;
-                if (platinumPoints > afterBronzeGold) break;
-                
-                const afterPlatinum = afterBronzeGold - platinumPoints;
-                
-                let wooden = 0;
-                if (afterPlatinum > 0) {
-                  wooden = Math.ceil(afterPlatinum / 10) * 10;
-                  if (wooden > woodenTotal || wooden > 100) continue;
-                }
-                
-                const totalPoints = bronzePoints + goldPoints + platinumPoints + wooden;
-                const waste = totalPoints - targetPoints;
-                
-                if (waste >= 0 && waste < minWaste) {
-                  minWaste = waste;
-                  bestResult = { bronze, gold, platinum, wooden, totalPoints };
-                  if (waste === 0) break;
-                }
-              }
-              if (minWaste === 0) break;
-            }
-            if (minWaste === 0) break;
-          }
-
-          if (bestResult) {
-            if (bestResult.bronze > 0) {
-              boxToOpen[2002] = bestResult.bronze;
-              addLog({
-                time: new Date().toLocaleTimeString(),
-                message: `${token.name} 计划开 青铜宝箱: ${bestResult.bronze} 个 (积分: ${bestResult.bronze * 10})`,
-                type: "info",
-              });
-            }
-            if (bestResult.gold > 0) {
-              boxToOpen[2003] = bestResult.gold;
-              addLog({
-                time: new Date().toLocaleTimeString(),
-                message: `${token.name} 计划开 黄金宝箱: ${bestResult.gold} 个 (积分: ${bestResult.gold * 20})`,
-                type: "info",
-              });
-            }
-            if (bestResult.platinum > 0) {
-              boxToOpen[2004] = bestResult.platinum;
-              addLog({
-                time: new Date().toLocaleTimeString(),
-                message: `${token.name} 计划开 铂金宝箱: ${bestResult.platinum} 个 (积分: ${bestResult.platinum * 50})`,
-                type: "info",
-              });
-            }
-            if (bestResult.wooden > 0) {
-              boxToOpen[2001] = (boxToOpen[2001] || 0) + bestResult.wooden;
-              addLog({
-                time: new Date().toLocaleTimeString(),
-                message: `${token.name} 计划开 木质宝箱: ${bestResult.wooden} 个 (积分: ${bestResult.wooden})`,
-                type: "info",
-              });
-            }
-            remainingPoints = 0;
-          }
-        }
-
-        for (const box of boxPriority) {
-          if (shouldStop.value) break;
-
-          const count = boxToOpen[box.id] || 0;
-          if (count <= 0) continue;
-
-          const batches = Math.floor(count / 10);
-          const remainder = count % 10;
-
-          addLog({
-            time: new Date().toLocaleTimeString(),
-            message: `${token.name} 开始开 ${box.name}: ${count} 个`,
-            type: "info",
+          const result = await runBoxPoints({ target, rules, request: pacedRequest,
+            stopped: () => shouldStop.value, log,
+            pause: () => new Promise(resolve => setTimeout(resolve, Math.max(300, Number(delayConfig.action) || 300))),
           });
-
-          for (let i = 0; i < batches && !shouldStop.value; i++) {
-            await tokenStore.sendMessageWithPromise(
-              tokenId,
-              "item_openbox",
-              { itemId: box.id, number: 10 },
-              5000,
-            );
-            addLog({
-              time: new Date().toLocaleTimeString(),
-              message: `${token.name} ${box.name} 开箱进度: ${(i + 1) * 10}/${count}`,
-              type: "info",
-            });
-            await new Promise((r) => setTimeout(r, delayConfig.action));
-          }
-
-          if (remainder > 0 && !shouldStop.value) {
-            await tokenStore.sendMessageWithPromise(
-              tokenId,
-              "item_openbox",
-              { itemId: box.id, number: remainder },
-              5000,
-            );
-            addLog({
-              time: new Date().toLocaleTimeString(),
-              message: `${token.name} ${box.name} 开箱进度: ${count}/${count}`,
-              type: "info",
-            });
-          }
+          results.push(result);
+          tokenStatus.value[tokenId] = result.status === "completed" ? "completed" : result.status === "stopped" ? "stopped" : "failed";
+          const label = result.status === "completed" ? "完成" : result.status === "stopped" ? "已停止" : "未完成";
+          const opened = rules.filter(r => result.opened[r.id] > 0).map(r => `${r.name}${result.opened[r.id]}个`).join("、") || "无";
+          writeLog(`${label}：本次积分 ${result.points}/${target}（超出 ${Math.max(0, result.points - target)}）；开启 ${opened}；领奖请求成功 ${result.claims} 次；耗时 ${Math.round((Date.now() - startedAt) / 1000)} 秒；${result.reason}`,
+            result.status === "completed" ? "success" : result.status === "failed" || result.status === "uncertain" ? "error" : "warning");
+        } catch (error) {
+          results.push({ status: "failed" }); tokenStatus.value[tokenId] = "failed";
+          log("账号异常", { message: error.message });
+        } finally {
+          tokenStore.closeWebSocketConnection(tokenId); releaseConnectionSlot(tokenId);
         }
-
-        await tokenStore.sendMessage(tokenId, "role_getroleinfo");
-        tokenStatus.value[tokenId] = "completed";
-        addLog({
-          time: new Date().toLocaleTimeString(),
-          message: `=== ${token.name} 按积分开箱完成 ===`,
-          type: "success",
-        });
-      } catch (error) {
-        console.error(error);
-        tokenStatus.value[tokenId] = "failed";
-        addLog({
-          time: new Date().toLocaleTimeString(),
-          message: `按积分开箱失败: ${error.message}`,
-          type: "error",
-        });
-      } finally {
-        tokenStore.closeWebSocketConnection(tokenId);
-        releaseConnectionSlot(tokenId);
-        addLog({
-          time: new Date().toLocaleTimeString(),
-          message: `${token.name} 连接已关闭  (队列: ${connectionQueue.active}/${batchSettings.maxActive})`,
-          type: "info",
-        });
       }
-    });
-
-    await Promise.all(taskPromises);
-
-    isRunning.value = false;
-    currentRunningTokenId.value = null;
-    message.success("按积分开箱结束");
+    } finally { isRunning.value = false; currentRunningTokenId.value = null; }
+    const completed = results.filter(r => r.status === "completed").length;
+    message.info(`积分开箱结束：达标 ${completed}/${ids.length}；详情见日志`);
   };
 
   return {

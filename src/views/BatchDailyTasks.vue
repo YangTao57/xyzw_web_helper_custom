@@ -1567,9 +1567,17 @@
             type="info"
             style="margin-bottom: 12px"
           >
-            开箱优先级: 木质宝箱(保留200个) → 青铜宝箱 → 黄金宝箱 → 铂金宝箱<br />
-            积分: 木质=1分, 青铜=10分, 黄金=20分, 铂金=50分
+            目标为本次新增积分；每次开10个，可能少量超出目标。木质保留200个。<br />
+            每轮开箱后领取积分奖励并刷新库存；1为最高优先级。保存的顺序、开关和目标也用于定时任务。
           </n-alert>
+          <div v-if="helperType === 'pointsBox'" style="grid-column: 1 / -1">
+            <div v-for="row in boxPointDraft" :key="row.id" style="display:flex;align-items:center;gap:12px;margin-bottom:10px">
+              <span style="width:70px">{{ row.name }}宝箱</span>
+              <n-switch v-model:value="row.enabled" />
+              <n-select :value="row.priority" :options="boxPriorityOptions" style="width:120px" @update:value="value => changeBoxPriority(row.id, value)" />
+            </div>
+            <n-button size="small" @click="saveBoxPointConfig">保存开箱配置</n-button>
+          </div>
           <div class="setting-item" v-if="helperType !== 'pointsBox'">
             <label class="setting-label">消耗数量（10的倍数）</label>
             <n-input-number
@@ -3091,6 +3099,7 @@
 </template>
 
 <script setup>
+import { normalizeBoxRules } from "@/utils/batch/boxPointsRuntime.js";
 // Import required dependencies
 import {
   ref,
@@ -3669,6 +3678,7 @@ const batchSettings = reactive({
   defaultBoxType: 2001,
   defaultFishType: 1,
   targetBoxPoints: 1000,
+  boxPointRules: normalizeBoxRules(),
   receiverId: "",
   password: "",
   tokenListColumns: 2,
@@ -5843,7 +5853,29 @@ const confirmLegacyGift = async () => {
   securityPassword.value = "";
 };
 
+const boxPointDraft = ref(normalizeBoxRules());
+const boxPriorityOptions = [1, 2, 3, 4].map(value => ({ label: `优先级 ${value}`, value }));
+watch(showHelperModal, visible => {
+  if (visible && helperType.value === "pointsBox") {
+    boxPointDraft.value = normalizeBoxRules(batchSettings.boxPointRules);
+    helperSettings.targetPoints = batchSettings.targetBoxPoints;
+  }
+});
+const changeBoxPriority = (id, priority) => {
+  const row = boxPointDraft.value.find(r => r.id === id);
+  const other = boxPointDraft.value.find(r => r.priority === priority);
+  if (other) other.priority = row.priority;
+  row.priority = priority;
+};
+const saveBoxPointConfig = () => {
+  const target = Number(helperSettings.targetPoints);
+  if (!Number.isSafeInteger(target) || target < 1 || target > 1000000 || !boxPointDraft.value.some(r => r.enabled)) {
+    message.warning("目标必须为1至1000000的整数，至少开启一种宝箱"); return false;
+  }
+  return persistExtras({ targetBoxPoints: target, boxPointRules: normalizeBoxRules(boxPointDraft.value) });
+};
 const executeHelper = () => {
+  if (helperType.value === "pointsBox" && !saveBoxPointConfig()) return;
   if (helperType.value !== "pointsBox") {
     if (helperSettings.count % 10 !== 0 || helperSettings.count < 10) {
       message.warning("消耗数量必须是10的整数倍，最小为10");
