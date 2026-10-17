@@ -4,7 +4,6 @@ export const CHAINS = {
   daily: ["startBatch", "claimHangUpRewards", "resetBottles", "batchlingguanzi"],
   dream: ["batchmengjing", "batchBuyDreamItems"],
   camp: ["batchCampChallengePet"],
-  salt: ["batchSaltOnce"],
 };
 // Times are minutes after Beijing midnight; reserved duration is never a timeout.
 export const WEEKLY_RULES = [
@@ -18,5 +17,14 @@ export const WEEKLY_RULES = [
   { id: "noonDaily", times: [750, 810, 870], chain: "daily", label: "中午日常", duration: 60, priority: 80 },
   { id: "fridayWeirdTower", days: [5], times: [930, 960, 990], cycle: "blackMarket", chain: "weird", label: "怪异塔", duration: 30, priority: 70 },
   { id: "eveningDaily", times: [1110, 1140, 1170], chain: "daily", label: "晚间日常", duration: 30, priority: 80 },
-  { id: "salt", days: [6], times: [1200], batches: ["ALL"], chain: "salt", label: "盐场参与一次", duration: 60, priority: 100 },
 ];
+
+// Salt participation is managed by the user's own scheduled task.
+// Match old records too: missed records may only contain executionKey.
+export function isRetiredSaltPlan(plan) {
+  return plan?.scheduleId === "salt"
+    || plan?.taskChain?.includes("batchSaltOnce") === true
+    || /^autoWeekly:\d{8}:salt:/.test(plan?.executionKey || "");
+}
+
+export const RETIRED_SALT_REASON = "自动周计划已取消盐场任务，请使用自行设置的盐场定时任务";

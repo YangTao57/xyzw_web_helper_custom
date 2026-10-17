@@ -1,5 +1,8 @@
 import { MIN_MARCH_MS, MAX_ATTEMPTS, TEAM, arrived, counters, nearestTarget,
   settlementEvidence, targetLegal, navigationMap, NAVIGATION_VERSION, canRecoverLegacyTargetFailure } from './model.js';
+import { saltDebug } from './debug.js';
+
+// SALT_ONCE_DIAGNOSTICS_V3
 
 export const abortError = () => Object.assign(new Error('任务已停止'), { stopped: true });
 export function wait(ms, signal) {
@@ -61,6 +64,19 @@ export class SaltOnceRunner {
   }
   async prepare(session) {
     let role = await this.fresh(session);
+    saltDebug('runner.prepare.snapshot', {
+      battlefieldId: session.battlefieldId,
+      roleCodeId: session.roleCodeId,
+      role: role ? {
+        state: role.state, position: role.position, legionID: role.legionID,
+        aB: role.aB, d: role.d, killCnt: role.killCnt,
+      } : null,
+      teamSelected: Boolean(this.record.teamSelected),
+      teamApplied: Boolean(this.record.teamApplied),
+      teamReady: Boolean(this.record.teamReady),
+      excluded: this.record.excluded,
+      dynamicBuildingCount: Object.keys(session.snapshot?.buildingData || {}).length,
+    });
     if (this.record.state === 'completed' || this.record.attackIntentAt) return;
     if (this.record.marchIntentAt) {
       // Intent may have reached the server even if the response was lost.
@@ -78,12 +94,34 @@ export class SaltOnceRunner {
         this.save({ state: 'preparing', teamIntentAt: this.now() });
         this.check();
         try {
-          await session.send('war_teamsetbattleteam', { battleTeam: TEAM });
-          this.save({ teamSelected: true });
-          this.check();
-          await session.send('war_setbattleteam', { battleTeam: TEAM });
-          this.save({ teamApplied: true });
+          // If step one was explicitly confirmed before, retry only the unfinished step.
+          if (!this.record.teamSelected) {
+            await session.send('war_teamsetbattleteam', { battleTeam: TEAM });
+            this.save({ teamSelected: true });
+            this.check();
+            // Match the reference salt runner's settle delay between the two team commands.
+            await this.sleep(800, this.signal);
+          } else {
+            saltDebug('team.select.skipped', {
+              battlefieldId: session.battlefieldId, roleCodeId: session.roleCodeId,
+              reason: 'teamSelected was already confirmed; retrying only war_setbattleteam',
+            });
+          }
+          if (!this.record.teamApplied) {
+            await session.send('war_setbattleteam', { battleTeam: TEAM });
+            this.save({ teamApplied: true });
+          }
         } catch (error) {
+          saltDebug('team.command.failed', {
+            battlefieldId: session.battlefieldId,
+            roleCodeId: session.roleCodeId,
+            command: this.record.teamSelected && !this.record.teamApplied
+              ? 'war_setbattleteam' : 'war_teamsetbattleteam',
+            code: error?.code ?? null,
+            serverRejected: Boolean(error?.serverRejected),
+            message: error?.message || String(error),
+            serverResponse: error?.serverResponse ?? null,
+          });
           // Explicit rejection is retryable; ambiguity is read back before another mutation.
           if (error.serverRejected) this.save({ teamIntentAt: null });
           throw error;
@@ -91,15 +129,59 @@ export class SaltOnceRunner {
       }
       role = await this.until(session, r => r?.state === 'idle' && r.position, 15000);
       this.save({ teamReady: true });
+      saltDebug('team.ready', {
+        battlefieldId: session.battlefieldId, roleCodeId: session.roleCodeId,
+        role: { state: role.state, position: role.position, legionID: role.legionID },
+      });
     }
     if (role?.state !== 'idle') throw new Error('角色尚未空闲，未提交行军');
-    const target = nearestTarget(role, session.snapshot.buildingData, this.record.excluded);
+    const excludedBefore = [...this.record.excluded];
+    let target;
+    try {
+      target = nearestTarget(role, session.snapshot.buildingData, this.record.excluded);
+      const map = navigationMap(role, session.snapshot.buildingData);
+      const tile = map[target.buildingId];
+      saltDebug('navigation.target.selected', {
+        battlefieldId: session.battlefieldId, roleCodeId: session.roleCodeId,
+        role: { state: role.state, position: role.position, legionID: role.legionID },
+        target,
+        targetTile: tile ? {
+          id: tile.id, type: tile.type, belongsLegionId: tile.belongsLegionId, source: tile.source,
+        } : null,
+        excluded: excludedBefore,
+        dynamicBuildingCount: Object.keys(session.snapshot.buildingData || {}).length,
+        mergedMapCount: Object.keys(map).length,
+      });
+    } catch (error) {
+      saltDebug('navigation.target.failed', {
+        battlefieldId: session.battlefieldId, roleCodeId: session.roleCodeId,
+        role: role ? { state: role.state, position: role.position, legionID: role.legionID } : null,
+        excluded: excludedBefore,
+        dynamicBuildingCount: Object.keys(session.snapshot.buildingData || {}).length,
+        message: error?.message || String(error), code: error?.code ?? null,
+      });
+      throw error;
+    }
     this.save({ target, state: 'marching', marchIntentAt: this.now(), error: null, navigationVersion: NAVIGATION_VERSION });
+    saltDebug('march.intent.saved', {
+      battlefieldId: session.battlefieldId, roleCodeId: session.roleCodeId,
+      target, marchIntentAt: this.record.marchIntentAt,
+    });
     this.check();
     try {
       await session.send('war_startmarch', { target: { x: target.x, y: target.y } });
       this.save({ marchStartedAt: this.now(), marchAccepted: true });
+      saltDebug('march.accepted', {
+        battlefieldId: session.battlefieldId, roleCodeId: session.roleCodeId,
+        target, marchStartedAt: this.record.marchStartedAt,
+      });
     } catch (error) {
+      saltDebug('march.rejected-or-unknown', {
+        battlefieldId: session.battlefieldId, roleCodeId: session.roleCodeId,
+        target, code: error?.code ?? null, serverRejected: Boolean(error?.serverRejected),
+        message: error?.message || String(error), serverResponse: error?.serverResponse ?? null,
+        excludedBefore,
+      });
       if (error.serverRejected) this.save({ marchIntentAt: null, excluded: [...this.record.excluded, target.buildingId] });
       throw error;
     }
@@ -128,7 +210,19 @@ export class SaltOnceRunner {
     const remaining = this.record.marchStartedAt + MIN_MARCH_MS - this.now();
     if (remaining > 0) await this.sleep(remaining, this.signal);
     const role = await this.until(session, r => arrived(r, this.record.target), 60000);
-    if (!targetLegal(navigationMap(role, session.snapshot.buildingData)[this.record.target.buildingId], role.legionID)) {
+    const currentTile = navigationMap(role, session.snapshot.buildingData)[this.record.target.buildingId];
+    const isLegalTarget = targetLegal(currentTile, role.legionID);
+    saltDebug('attack.target.recheck', {
+      battlefieldId: session.battlefieldId, roleCodeId: session.roleCodeId,
+      role: { state: role.state, position: role.position, legionID: role.legionID },
+      target: this.record.target,
+      targetTile: currentTile ? {
+        id: currentTile.id, type: currentTile.type, belongsLegionId: currentTile.belongsLegionId, source: currentTile.source,
+      } : null,
+      legal: isLegalTarget,
+      dynamicBuildingCount: Object.keys(session.snapshot.buildingData || {}).length,
+    });
+    if (!isLegalTarget) {
       // Refresh first; safely start a new march on the next bounded attempt.
       this.save({ marchIntentAt: null, marchStartedAt: null, marchAccepted: false,
         excluded: [...this.record.excluded, this.record.target.buildingId] });
@@ -181,6 +275,18 @@ export class SaltOnceRunner {
           return;
         }
         const attempts = this.record?.attempts ?? ++this.entryFailures;
+        saltDebug('runner.error', {
+          phase: name,
+          battlefieldId: this.record?.battlefieldId ?? null,
+          roleCodeId: this.record?.roleCodeId ?? null,
+          attempts,
+          state: this.record?.state ?? null,
+          code: error?.code ?? null,
+          serverRejected: Boolean(error?.serverRejected),
+          uncertain: Boolean(error?.uncertain),
+          message: error?.message || String(error),
+          serverResponse: error?.serverResponse ?? null,
+        });
         if (this.record) this.save({ error: error.message });
         if (error.uncertain || attempts >= MAX_ATTEMPTS) {
           if (this.record) this.save({ state: this.record.attackIntentAt ? 'unknown' : 'failed' });

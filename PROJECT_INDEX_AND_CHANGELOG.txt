@@ -1,10 +1,12 @@
 ﻿xyzw_web_helper_custom 项目管理与代码索引
-版本：1.2 | 初次整理：2026-10-05 | 最近维护：2026-10-15（北京时间）
+版本：1.3 | 初次整理：2026-10-05 | 最近维护：2026-10-18（北京时间）
 [PROJECT_DREAM_RELEASE_20261011]
 建议位置：项目根目录/PROJECT_INDEX_AND_CHANGELOG.txt
 仓库：https://github.com/yt3238642935-afk/xyzw_web_helper_custom
-核对基线：main / 2d80392a2f7d0e295b69ff767c618baff96ba0d7
-本地增量：BATCH_RUNTIME_FIX_20261015；基础调度、连接和停止修复，待部署后实测。
+核对基线：main / 3279a5378596d55b908c28f7a84d8a01afa63671
+本地增量：SALT_ONCE_FINAL_20261018；取消自动周计划盐场，合并盐场诊断v3与布阵分步重试。
+交付：patch_salt_once_final_20261018.py；替代尚未运行的patch_salt_once_diagnostics_v3.py。
+后续盐场脚本维护以本次对话及本条记录为准；代码未自动提交，活动期实测待完成。
 说明：上述HEAD为补丁基线，不是补丁提交哈希；历史章节保留各次修改当时的状态。
 
 【使用说明】
@@ -168,21 +170,31 @@ Git 只能证明仓库中的状态，不能证明你本机还有没有未提交�
   src/utils/gameFeatureUnlocks.js
     levelId是主线关卡；1000关梦境开放门槛与主公4000级分档是两件事。
 
-[功能] 盐场参与一次（R17-R19）
+[功能] 盐场参与一次（R17-R19；2026-10-18补充）
   src/utils/batch/tasksSaltOnce.js
     批量入口、手动/定时共用控制器、停止与终态汇总。
   src/utils/saltField/model.js
     静态拓扑+动态归属、最近目标、记录、防重复、旧失败恢复资格。
   src/utils/saltField/session.js
-    盐场专用连接、响应匹配与快照；未改通用WebSocket源码。
+    盐场专用连接、响应匹配与快照；新增回包/错误码诊断。
+  src/utils/saltField/debug.js
+    结构化诊断开关、日志裁剪与敏感字段脱敏。
   src/utils/saltField/runner.js
     布阵→行军→至少120秒且确认抵达→攻击→结算核验；未知结果禁止重攻。
+    两条布阵指令间隔800ms；第一步确认成功后，只重试未完成的第二步。
   src/utils/batch/index.js / src/utils/batch/constants.js / src/views/BatchDailyTasks.vue
     模块导出、batchSaltOnce任务选项、页面按钮和定时白名单/串行调度。
   docs/salt-once.md / docs/salt-once-navigation-v2.md
     设计、修复边界及实测步骤。
   test/saltOnce.test.js / test/saltOnceTransport.test.js / test/saltNavigation.test.js
     离线回归；不等同游戏实战结果。
+
+[功能] 自动周计划取消盐场（SALT_ONCE_FINAL_20261018）
+  src/utils/autoSchedule/weeklyPlan.js：删除周六20:00盐场规则和任务链，识别旧盐场计划。
+  src/utils/autoSchedule/scheduler.js：禁止旧计划入队/重试/执行，保留历史记录与核验提示。
+  src/components/Batch/AutoWeeklyPanel.vue：说明盐场由自行定时任务执行。
+  test/autoSchedule.test.js、test/autoScheduleRuntime.test.js：无盐场周计划、旧记录及人工定时回归。
+  test/saltOnceDiagnostics.test.js：诊断脱敏、布阵间隔与分步重试回归。
 
 [功能] 营地空投保底（R16补记）
   src/utils/batch/tasksCampChallenge.js / src/utils/campReadOnly.js
@@ -729,7 +741,7 @@ T10 提交R20/R21后回填可核对的提交信息；不要把39d9b2a当作模�
 1. 所有自动规则采用UTC+8。黑市周基准2025-12-12T12:00:00+08:00，依次黑市/招募/宝箱，每21天循环。
    周五每个计划项按自身计划时刻识别活动，正确处理12:00切换；手动覆盖默认auto。
 2. A/B/C仅保存分组ID，执行前动态读取当前有效账号；跨批次重复则跳过并提示；空批次warning。
-   周六20:00盐场只生成一个ALL项，去重并集执行；盐场自身锁和未知结果保护保留。
+   历史实现：周六20:00盐场生成一个ALL项。2026-10-18已取消该规则，改由用户自行定时任务执行；盐场自身锁和未知结果保护保留。
 3. 非周五凌晨轻量→塔；周五凌晨日常、早间轻量；梦境周日/一/三/四；营地周二/三/四；
    黑市周周五怪异塔15:30/16:00/16:30；每日中午/晚间日常。备用窗口仅展示，不入队。
 4. 自动项复用enqueueScheduledTask→scheduledExecutionChain→executeScheduledTask及原PushPlus。
@@ -865,3 +877,44 @@ v2：统一所有命令，上个请求结束至下个开始至少1500ms；角色
 保护：最多2000轮/30分钟；库存不符或写请求异常不自动重发；停止可中断等待。
 验证：19项离线测试通过；实测仅覆盖上述单账号场景，不代表全部账号和长时间运行均已验证。
 目录索引：src/utils/batch/boxPointsRuntime.js（选箱/计分/库存核验/循环/节流）；test/boxPointsRuntime.test.js（回归）；src/utils/batch/tasksItem.js（批量入口/正式日志）；src/views/BatchDailyTasks.vue（配置与持久化）。
+
+
+============================================================
+[2026-10-18 SALT_ONCE_FINAL_20261018 — 盐场合并补丁]
+============================================================
+基线：main / 3279a5378596d55b908c28f7a84d8a01afa63671。
+背景：用户确认同时启用了自动周计划盐场与自行定时盐场，构成两个调度入口。
+此前patch_salt_once_diagnostics_v3.py尚未在本地运行；本脚本已合并其业务改进，无需先运行旧脚本。
+
+本次变更：
+1. 删除自动周计划固定周六20:00/ALL盐场项和salt任务链；今日/本周计划均不再显示。
+2. 调度器在入队、重试和执行前拒绝旧盐场计划；启动恢复时将旧queued/running盐场记录标为skipped，
+   保存原状态、历史明细及结果待核验说明。completed等已结束历史记录保持，不删除盐场防重记录。
+3. 自行设置的盐场定时任务、批量手动入口、账号分组及其他周任务沿用现有配置。
+4. 合并盐场v3：两条布阵命令间隔800ms；第一条明确成功后重试只补第二条，超时/未知结果仍不盲目重发。
+5. 默认关闭的控制台调试记录请求、响应、错误码、角色状态、目标来源和行军/攻击阶段；字段脱敏、体积限制。
+6. 更新本TXT的首页、目录索引及历史规则说明。未改变公共WebSocket/BON，也未修改开箱、梦境等模块。
+
+修改文件：
+M src/utils/autoSchedule/weeklyPlan.js
+M src/utils/autoSchedule/scheduler.js
+M src/components/Batch/AutoWeeklyPanel.vue
+M src/utils/saltField/session.js
+M src/utils/saltField/runner.js
+M src/utils/batch/tasksSaltOnce.js
+M test/autoSchedule.test.js
+M test/autoScheduleRuntime.test.js
+M PROJECT_INDEX_AND_CHANGELOG.txt
+A src/utils/saltField/debug.js
+A test/saltOnceDiagnostics.test.js
+
+验证：自动周计划、人工定时执行器、盐场导航/状态机/传输/诊断离线回归；补丁应用、重复运行、
+Windows BOM/CRLF、冲突零写入、备份还原均经过检查。完整pnpm构建及真实游戏活动验证由用户执行。
+边界：重复入口的取消不等于已证实3000560/200020的全部根因，不能承诺服务端报错均已解决。
+部署：pnpm run build后按现有方式更新；关闭所有旧版本页面再打开新版，避免旧脚本继续调度。
+核验：本周计划不含盐场；原自行定时盐场仍保留；先一个账号核验布阵→行军→抵达→战斗结算。
+调试开启：localStorage.setItem('xyzw_salt_once_debug_v1', '1')；关闭：localStorage.removeItem('xyzw_salt_once_debug_v1')。
+控制台前缀沿用[盐场调试][v3]。不要删除盐场历史记录以强制重试未知攻击。
+操作：python patch_salt_once_final_20261018.py --check；应用省略--check；回退加--restore latest。
+补丁全量预检、外部逐文件备份、写入失败自动回滚；后续编辑冲突时拒绝覆盖。
+不执行git add/commit/push，不修改浏览器账号/任务配置。部署确认后再由用户决定提交。

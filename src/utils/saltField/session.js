@@ -1,5 +1,8 @@
 import { XyzwLegionWarWebSocketClient } from '../xyzwLegionWarWebSocket.js';
 import { mergeBattlefield, pick } from './model.js';
+import { saltDebug, summarizeSaltResponse } from './debug.js';
+
+// SALT_ONCE_DIAGNOSTICS_V3
 
 const COMMANDS = ['war_enterbattlefield', 'war_getbattlefieldinfo', 'war_teamsetbattleteam',
   'war_setbattleteam', 'war_startmarch', 'war_startattackbuilding'];
@@ -38,24 +41,47 @@ export class SaltOnceClient extends XyzwLegionWarWebSocketClient {
     const resp = packet.resp ?? raw.resp;
     let id = resp;
     if (resp != null && Number(resp) !== 0) {
-      if (!this.promises[id]) return; // Never match a late response to a new request.
+      if (!this.promises[id]) {
+        saltDebug('response.unmatched', {
+          cmd, resp, code: packet.code ?? raw.code ?? null,
+          pending: Object.entries(this.promises).map(([seq, item]) => ({ seq, command: item.originalCmd })),
+        });
+        return; // Never match a late response to a new request.
+      }
     } else {
       const matches = Object.entries(this.promises).filter(([, p]) => cmd === `${p.originalCmd}resp`);
-      if (matches.length !== 1) return;
+      if (matches.length !== 1) {
+        saltDebug('response.without-unique-command-match', {
+          cmd, resp, code: packet.code ?? raw.code ?? null,
+          pending: Object.entries(this.promises).map(([seq, item]) => ({ seq, command: item.originalCmd })),
+        });
+        return;
+      }
       id = matches[0][0];
     }
     const pending = this.promises[id];
     if (!pending) return;
-    if (cmd && cmd !== pending.originalCmd && cmd !== `${pending.originalCmd}resp` && !Number(raw.code)) return;
+    if (cmd && cmd !== pending.originalCmd && cmd !== `${pending.originalCmd}resp` && !Number(raw.code)) {
+      saltDebug('response.command-mismatch', {
+        requested: pending.originalCmd, received: cmd, resp, code: packet.code ?? raw.code ?? null,
+      });
+      return;
+    }
     delete this.promises[id];
     clearTimeout(pending.timer);
     const code = Number(packet.code ?? raw.code ?? 0);
+    const responseDetails = summarizeSaltResponse(packet, raw);
     if (!Number.isFinite(code) || code !== 0) {
       const error = new Error(`盐场服务器错误 ${code}（${pending.originalCmd}）`);
       error.serverRejected = Number.isFinite(code) && code !== 0;
       error.code = code;
+      error.serverResponse = responseDetails;
+      saltDebug('response.rejected', { command: pending.originalCmd, response: responseDetails });
       pending.reject(error);
-    } else pending.resolve(packet.rawData ?? packet.decodedBody ?? raw.decodedBody ?? packet.body ?? raw.body ?? {});
+    } else {
+      saltDebug('response.accepted', { command: pending.originalCmd, response: responseDetails });
+      pending.resolve(packet.rawData ?? packet.decodedBody ?? raw.decodedBody ?? packet.body ?? raw.body ?? {});
+    }
   }
   _setupHeartbeat() {
     this.heartbeatTimer = setInterval(() => {
@@ -103,20 +129,69 @@ export async function openSaltSession({ token, info, signal, Client = SaltOnceCl
         error ? reject(error) : resolve();
       }
       signal.addEventListener('abort', onAbort, { once: true });
-      ws.onConnect = () => finish();
-      ws.onError = () => finish(new Error('盐场连接失败'));
-      ws.onDisconnect = () => finish(new Error('盐场连接关闭'));
+      ws.onConnect = () => {
+        saltDebug('websocket.connected', { battlefieldId: info.battlefieldId });
+        finish();
+      };
+      ws.onError = error => {
+        saltDebug('websocket.error', {
+          battlefieldId: info.battlefieldId,
+          message: error?.message || 'WebSocket error',
+        });
+        finish(new Error('盐场连接失败'));
+      };
+      ws.onDisconnect = event => {
+        saltDebug('websocket.closed', {
+          battlefieldId: info.battlefieldId,
+          code: event?.code ?? null,
+          reason: event?.reason ?? '',
+        });
+        finish(new Error('盐场连接关闭'));
+      };
       ws.init();
     });
     const send = async (cmd, body = {}) => {
       if (signal.aborted) throw new Error('任务已停止');
-      const result = await ws.sendWithPromise(cmd, { battlefieldId: info.battlefieldId, ...body }, 10000);
-      merge(result);
-      return result;
+      const requestBody = { battlefieldId: info.battlefieldId, ...body };
+      saltDebug('command.request', { cmd, body: requestBody, roleCodeId: roleCodeId ?? null });
+      try {
+        const result = await ws.sendWithPromise(cmd, requestBody, 10000);
+        merge(result);
+        saltDebug('command.resolved', {
+          cmd,
+          roleCodeId: roleCodeId ?? pick(result, 'roleCodeId') ?? null,
+          response: summarizeSaltResponse({ cmd: `${cmd}resp`, rawData: result }),
+          dynamicBuildingCount: Object.keys(snapshot.buildingData).length,
+          roleCount: Object.keys(snapshot.roles).length,
+        });
+        return result;
+      } catch (error) {
+        saltDebug('command.failed', {
+          cmd,
+          message: error?.message || String(error),
+          code: error?.code ?? null,
+          serverRejected: Boolean(error?.serverRejected),
+          serverResponse: error?.serverResponse ?? null,
+        });
+        throw error;
+      }
     };
     const entered = await send('war_enterbattlefield', { useGzip: true });
     roleCodeId = pick(entered, 'roleCodeId');
     if (roleCodeId == null || !String(roleCodeId)) throw new Error('进场响应缺少 roleCodeId');
+    saltDebug('session.entered', {
+      battlefieldId: info.battlefieldId,
+      roleCodeId: String(roleCodeId),
+      role: snapshot.roles[String(roleCodeId)] ? {
+        state: snapshot.roles[String(roleCodeId)].state,
+        position: snapshot.roles[String(roleCodeId)].position,
+        legionID: snapshot.roles[String(roleCodeId)].legionID,
+        aB: snapshot.roles[String(roleCodeId)].aB,
+        d: snapshot.roles[String(roleCodeId)].d,
+      } : null,
+      dynamicBuildingCount: Object.keys(snapshot.buildingData).length,
+      roleCount: Object.keys(snapshot.roles).length,
+    });
     const refresh = async () => {
       const result = await send('war_getbattlefieldinfo');
       const bf = pick(result, 'battlefield');
@@ -131,11 +206,33 @@ export async function openSaltSession({ token, info, signal, Client = SaltOnceCl
       // with a fresh snapshot and explicit null tile updates remain tombstones.
       snapshot.roles[String(roleCodeId)] = bf.roles[String(roleCodeId)] == null
         ? null : { ...bf.roles[String(roleCodeId)] };
-      return snapshot.roles[String(roleCodeId)];
+      const current = snapshot.roles[String(roleCodeId)];
+      saltDebug('battlefield.refresh', {
+        battlefieldId: info.battlefieldId,
+        roleCodeId: String(roleCodeId),
+        role: current ? {
+          state: current.state, position: current.position, legionID: current.legionID,
+          aB: current.aB, d: current.d, killCnt: current.killCnt,
+        } : null,
+        dynamicBuildingCount: Object.keys(snapshot.buildingData).length,
+        roleCount: Object.keys(snapshot.roles).length,
+        revision,
+      });
+      return current;
     };
     await refresh();
     return { send, refresh, close, roleCodeId: String(roleCodeId), battlefieldId: info.battlefieldId,
       get role() { return snapshot.roles[String(roleCodeId)]; },
       get snapshot() { return snapshot; }, get revision() { return revision; } };
-  } catch (error) { close(); throw error; }
+  } catch (error) {
+    saltDebug('session.open.failed', {
+      battlefieldId: info.battlefieldId,
+      message: error?.message || String(error),
+      code: error?.code ?? null,
+      serverRejected: Boolean(error?.serverRejected),
+      serverResponse: error?.serverResponse ?? null,
+    });
+    close();
+    throw error;
+  }
 }

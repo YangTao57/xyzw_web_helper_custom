@@ -2,6 +2,7 @@ import { formatGameTime, getGameDateKey } from "./activityCycle.js";
 import { resolvePlanTokens } from "./batchResolver.js";
 import { generateDayPlan } from "./planGenerator.js";
 import { canRetry, getDueState } from "./scheduleGuard.js";
+import { isRetiredSaltPlan, RETIRED_SALT_REASON } from "./weeklyPlan.js";
 
 export const SCHEDULER_LOCK = "xyzw-auto-weekly-scheduler-v1";
 
@@ -39,6 +40,10 @@ export function createAutoScheduler({ storage, locks, enqueue, execute, getGroup
   const recover = () => {
     for (const record of storage.list()) {
       if (["queued", "running"].includes(record.status)) {
+        if (isRetiredSaltPlan(record)) {
+          write(record.executionKey, { status: "skipped", retiredPreviousStatus: record.status, endedAt: now(), reason: `${RETIRED_SALT_REASON}；旧记录保留，历史执行结果仍需核验` });
+          continue;
+        }
         write(record.executionKey, { status: "failed", recoveredAt: now(), reason: "页面中断，执行结果待核验；不会自动重跑" });
       }
     }
@@ -46,6 +51,10 @@ export function createAutoScheduler({ storage, locks, enqueue, execute, getGroup
   async function run(plan, key) {
     try {
       await waitForIdle();
+      if (isRetiredSaltPlan(plan)) {
+        write(key, { status: "skipped", endedAt: now(), reason: RETIRED_SALT_REASON });
+        return;
+      }
       const config = storage.loadConfig();
       if (disposed || draining || error || !config.enabled) {
         write(key, { status: "skipped", endedAt: now(), reason: "自动周计划已关闭" });
@@ -76,6 +85,8 @@ export function createAutoScheduler({ storage, locks, enqueue, execute, getGroup
     }
   }
   function queue(plan, key = plan.executionKey, parentExecutionKey) {
+    if (isRetiredSaltPlan(plan))
+      return false;
     if (storage.get(key))
       return false;
     write(key, { status: "queued", queuedAt: now(), scheduledAt: plan.scheduledAt, dateKey: plan.dateKey, scheduleId: plan.scheduleId, batchId: plan.batchId, label: plan.label, parentExecutionKey, taskChain: [...plan.taskChain] });
@@ -167,6 +178,8 @@ export function createAutoScheduler({ storage, locks, enqueue, execute, getGroup
     }
   }
   function retry(plan) {
+    if (isRetiredSaltPlan(plan))
+      throw new Error(RETIRED_SALT_REASON);
     if (!leader || draining || disposed || error || !storage.loadConfig().enabled)
       throw new Error("请在持有调度权且已开启自动计划的标签页重试");
     if (plan.type !== "task" || plan.dateKey !== getGameDateKey(now()))

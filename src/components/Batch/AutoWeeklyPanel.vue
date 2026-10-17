@@ -20,7 +20,7 @@
     </div>
     <n-alert v-if="!batches.valid" class="auto-alert" type="error">自动计划批次存在重复账号（{{ batches.duplicates.length }} 个），请调整分组；任务将跳过。</n-alert>
     <n-alert v-if="error" class="auto-alert" type="error">{{ error }}</n-alert>
-    <p class="auto-note">需保持此页面所在网站打开、设备唤醒。关闭后停止新增执行，正在运行的 Bundle 自然结束。超出补执行窗口的任务不会自动补跑。日常和梦境购买沿用账号现有设置。</p>
+    <p class="auto-note">需保持此页面所在网站打开、设备唤醒。关闭后停止新增执行，正在运行的 Bundle 自然结束。超出补执行窗口的任务不会自动补跑。日常和梦境购买沿用账号现有设置。盐场由自行设置的定时任务执行，自动周计划不再安排。</p>
     <details open>
       <summary>今日计划</summary>
       <div class="auto-table-wrap">

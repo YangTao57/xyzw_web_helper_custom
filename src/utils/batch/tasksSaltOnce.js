@@ -1,6 +1,9 @@
 import { createRecordStore, LABELS, pick } from '../saltField/model.js';
 import { openSaltSession } from '../saltField/session.js';
 import { SaltOnceRunner, runSaltBatch, wait } from '../saltField/runner.js';
+import { saltDebug } from '../saltField/debug.js';
+
+// SALT_ONCE_DIAGNOSTICS_V3
 
 export function createTasksSaltOnce(deps) {
   const { selectedTokens, tokens, tokenStore, tokenStatus, isRunning, shouldStop,
@@ -36,6 +39,10 @@ export function createTasksSaltOnce(deps) {
       if (signal.aborted) throw new Error('任务已停止');
       const response = await tokenStore.sendMessageWithPromise(tokenId, 'legion_getbattlefield', {}, 10000);
       const info = pick(response, 'info');
+      saltDebug('main.entry.response', {
+        hasResponse: Boolean(response), hasInfo: Boolean(info),
+        battlefieldId: info?.battlefieldId ?? null, hasSid: info?.sid != null,
+      });
       if (info?.sid == null || !info?.battlefieldId) throw new Error('未取得盐场入口（请核对活动时间和报名状态）');
       account = tokens.value.find(t => t.id === tokenId);
       if (!account?.token) throw new Error('账号凭据不可用');
@@ -47,11 +54,24 @@ export function createTasksSaltOnce(deps) {
         battlefieldId: active.battlefieldId,
         get role() { return active.role; }, get snapshot() { return active.snapshot; },
         close: cleanup };
-    } catch (error) { cleanup(); throw error; }
+    } catch (error) {
+      saltDebug('account.connect.failed', {
+        message: error?.message || String(error),
+        code: error?.code ?? null,
+        serverRejected: Boolean(error?.serverRejected),
+        serverResponse: error?.serverResponse ?? null,
+      });
+      cleanup();
+      throw error;
+    }
   }
   // SALT_SCHEDULE_V1: one controller for manual and scheduled runs.
   async function batchSaltOnce(options = {}) {
     const ids = [...new Set(selectedTokens.value)];
+    saltDebug('batch.start', {
+      selectedCount: ids.length,
+      maxActive: Math.max(1, Number(batchSettings.maxActive) || 1),
+    });
     const statusRef = options?.tokenStatusRef || tokenStatus;
     const failedToStart = reason => {
       log('批次', reason, 'warning');
@@ -112,6 +132,13 @@ export function createTasksSaltOnce(deps) {
               statusRef.value[row.tokenId] = row.state === 'unknown' ? 'failed' : row.state;
             }
             const done = saltOnceRows.value.filter(row => row.state === 'completed').length;
+            saltDebug('batch.finished', {
+              selectedCount: ids.length,
+              completed: done,
+              failedOrUnknown: saltOnceRows.value.filter(row => ['failed', 'unknown'].includes(row.state)).length,
+              stopped: saltOnceRows.value.filter(row => row.state === 'stopped').length,
+              aborted: signal.aborted,
+            });
             log('批次', `结束：已确认完成 ${done}/${ids.length}；其余账号请查看状态和日志`);
           } finally {
             activeController.abort(); controller = null; isRunning.value = false;

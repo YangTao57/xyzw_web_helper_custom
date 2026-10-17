@@ -42,7 +42,13 @@ test("每日中午晚间与Bundle顺序", () => {
     for (const p of day.items.filter((p) => p.label.includes("日常"))) assert.deepEqual(p.taskChain, ["startBatch", "claimHangUpRewards", "resetBottles", "batchlingguanzi"]);
   }
 });
-test("周六盐场单计划", () => { const salt = tasks("2026-10-17").filter((p) => p.scheduleId === "salt"); assert.equal(salt.length, 1); assert.equal(salt[0].batchId, "ALL"); assert.deepEqual(slots("2026-10-17", "salt"), [1200]); });
+test("所有活动周均不再生成盐场计划", () => {
+  for (const manualCycleOverride of ["auto", "blackMarket", "recruit", "box"]) {
+    for (const day of generateWeekPlan(gameTimestamp("2026-10-17"), { manualCycleOverride })) {
+      assert.equal(day.items.some((p) => p.scheduleId === "salt" || p.taskChain.includes("batchSaltOnce")), false);
+    }
+  }
+});
 const config = normalizeConfig({ batches: { A: { groupId: "a" }, B: { groupId: "b" }, C: { groupId: "c" } } });
 const tokens = [1, 2, 3].map((id) => ({ id: String(id) }));
 test("分组动态解析、去重并集、无效账号过滤", () => {
@@ -51,7 +57,7 @@ test("分组动态解析、去重并集、无效账号过滤", () => {
   groups[0].tokenIds = []; groups[1].tokenIds.push("1");
   assert.deepEqual(resolvePlanTokens({ batchId: "B" }, config, groups, tokens).tokenIds, ["2", "1"]);
 });
-test("批次重叠无效，盐场并集仍去重但禁止执行", () => {
+test("批次重叠无效，ALL并集仍去重但禁止执行", () => {
   const groups = [{ id: "a", tokenIds: ["1"] }, { id: "b", tokenIds: ["1", "2"] }];
   const result = resolveBatches(config, groups, tokens); assert.equal(result.valid, false); assert.deepEqual(result.allTokenIds, ["1", "2"]);
   assert.equal(resolvePlanTokens({ batchId: "ALL" }, config, groups, tokens).status, "skipped");

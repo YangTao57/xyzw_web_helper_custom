@@ -32,6 +32,57 @@ function harness(options = {}) {
     waitForIdle: options.waitForIdle, uuid: () => String(queued.length) });
   return { runtime, storage, groups, queued, executed, setTime: (time) => { clock = time; }, drain: () => chain };
 }
+
+test("周六20点不入队盐场，旧盐场任务也不能重试", async () => {
+  const h = harness();
+  h.setTime(gameTimestamp("2026-10-17", 1200));
+  h.runtime.poll(); await h.drain();
+  assert.equal(h.queued.length, 0);
+  const legacy = { type: "task", dateKey: "2026-10-17", batchId: "ALL",
+    scheduleId: "salt", executionKey: "autoWeekly:20261017:salt:ALL",
+    taskChain: ["batchSaltOnce"], scheduledAt: gameTimestamp("2026-10-17", 1200) };
+  for (const plan of [legacy, { ...legacy, scheduleId: "old", executionKey: "legacy" },
+    { ...legacy, scheduleId: undefined, taskChain: [] }]) {
+    assert.throws(() => h.runtime.retry(plan), /已取消盐场任务/);
+  }
+  assert.equal(h.executed.length, 0);
+  h.runtime.dispose();
+});
+
+test("旧盐场排队与运行记录停用且保留证据，已完成历史不变", async () => {
+  const h = harness();
+  h.setTime(gameTimestamp("2026-10-17", 1200));
+  for (const [i, status] of ["queued", "running", "completed"].entries()) {
+    h.storage.put(`autoWeekly:20261017:salt:ALL:retry:${i}`, {
+      status, dateKey: "2026-10-17", entries: [{ status: "unknown", details: ["待核验"] }],
+    });
+  }
+  h.runtime.poll(); await h.drain();
+  const history = h.storage.list().filter(r => r.executionKey.includes(":salt:"));
+  assert.deepEqual(history.map(r => r.status), ["skipped", "skipped", "completed"]);
+  assert.deepEqual(history.slice(0, 2).map(r => r.retiredPreviousStatus), ["queued", "running"]);
+  assert.ok(history.every(r => r.entries[0].status === "unknown"));
+  assert.equal(h.executed.length, 0);
+  h.runtime.dispose();
+});
+
+test("执行前再次拦截盐场，正常日常任务不受影响", async () => {
+  const storage = createScheduleStorage(memoryStorage());
+  storage.saveConfig({ enabled: true, batches: { A: { groupId: "a" } } });
+  let queuedPlan, invoke, executed = 0;
+  const runtime = createAutoScheduler({ storage, locks: fakeLocks(),
+    now: () => gameTimestamp("2026-10-12", 30),
+    getGroups: () => [{ id: "a", tokenIds: ["1"] }], getTokens: () => [{ id: "1" }],
+    enqueue: (plan, key, run) => { queuedPlan = plan; invoke = run; },
+    execute: async () => { executed++; return { status: "completed" }; },
+  });
+  runtime.poll();
+  queuedPlan.taskChain.push("batchSaltOnce");
+  await invoke();
+  assert.equal(executed, 0);
+  assert.equal(storage.get(queuedPlan.executionKey).status, "skipped");
+  runtime.dispose();
+});
 test("同一key多次tick只入队一次，刷新不重跑已完成", async () => {
   const h = harness(); h.runtime.poll(); h.runtime.tick(); h.runtime.tick(); await h.drain();
   assert.equal(h.queued.length, 1); h.runtime.dispose(); await flush();
@@ -135,6 +186,15 @@ test("实际Vue执行器自动和人工Bundle均串行，复用报告及dedupeKe
 test("实际Vue执行器步骤失败仍按顺序继续并记录partial", async () => {
   const events = []; const h = actualExecutor({ batchmengjing: async () => { events.push("dream"); throw new Error("offline failure"); }, batchBuyDreamItems: async () => { events.push("buy"); } });
   await h.run(); assert.deepEqual(events, ["dream", "buy"]); assert.equal(h.results[0].status, "partial"); assert.match(h.results[0].entries[0].details[0], /offline failure/);
+});
+
+test("自行定时盐场仍调用原执行器且正常产出报告", async () => {
+  let called = 0;
+  const h = actualExecutor({ batchSaltOnce: async () => { called++; } });
+  await h.run(false);
+  assert.equal(called, 1);
+  assert.equal(h.results[0].status, "completed");
+  assert.equal(h.reports[0].dedupeKey, "daily:autoWeekly:test");
 });
 
 test("实际共享队列将人工定时与自动任务串行，前序失败不阻塞后续", async () => {
