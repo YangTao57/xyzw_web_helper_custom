@@ -111,10 +111,12 @@ export const transformToken = async (arrayBuffer: ArrayBuffer) => {
           referrerPolicy: "no-referrer",
         },
         responseType: "arraybuffer",
+        timeout: 30000,
       },
     );
     const msg = g_utils.parse(res.data);
     const data = msg.getData();
+    if (!data || typeof data !== "object" || !(data.roleToken || data.token)) throw new Error("认证响应缺少连接凭据");
     const currentTime = Date.now();
     const sessId = currentTime * 100 + Math.floor(Math.random() * 100);
     const connId = currentTime + Math.floor(Math.random() * 10);

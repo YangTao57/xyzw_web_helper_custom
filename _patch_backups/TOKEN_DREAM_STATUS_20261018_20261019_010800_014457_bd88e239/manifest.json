@@ -1,0 +1,142 @@
+{
+  "patch_id": "TOKEN_DREAM_STATUS_20261018",
+  "base": "4826bbc1376e8f670a96ec8d00c0c99c2b9f52c1",
+  "root": "E:\\yangtao\\xyzw_web_helper",
+  "files": {
+    "PROJECT_INDEX_AND_CHANGELOG.txt": {
+      "old_hash": "c60e0be7eaba1ab89be71d56910ea09ba61aa332738f0fcfcb04f8c2e0a5120d",
+      "new_hash": "72f3d33693b661d754415a1931bcfb3222c2b898ab453a6f4173312ccb0e3186",
+      "mode": 438
+    },
+    "src/components/Batch/AutoWeeklyPanel.vue": {
+      "old_hash": "ce983e62d4ad66ceee83d85f4eb49fba0bc176cb2e5b4ce0c7afe6d7bd2c4e99",
+      "new_hash": "b420e8c1c09b9fecba1fa1ba59eb5f3da66c3f3dadfdc56a686314b8703ac933",
+      "mode": 438
+    },
+    "src/stores/events/study.ts": {
+      "old_hash": "62f5413346dc8452a31b52e26139bdbc7b9d05f674fceca7a364e33ff984ede9",
+      "new_hash": "9afa580bf2ded5e3b7a68f983652be90a03ce029925c2f851d185ba93b5a58f8",
+      "mode": 438
+    },
+    "src/stores/tokenStore.ts": {
+      "old_hash": "40d719a94eb481965ecc9e451da9c17ae626e5b9bb4660fde08f4c953bb2494c",
+      "new_hash": "47ca0a0536a54a79db0604bf8c2dbd1f7697a5a9ff8e62806fca9fbe3614c2d2",
+      "mode": 438
+    },
+    "src/utils/autoSchedule/batchResolver.js": {
+      "old_hash": "6c63128088168e509eccf88ac428a30ff886f4a0525b6ac00640545d93c39c91",
+      "new_hash": "ecb07495d2c7a3d7d59a015889664651c444025901365945d36288e6afa87bc4",
+      "mode": 438
+    },
+    "src/utils/autoSchedule/scheduleGuard.js": {
+      "old_hash": "d8dea138629a04ce533001f0dbb5b4c9818591ba28b1798ecb65d2ac2c3fbf9a",
+      "new_hash": "01f8bd54a30557e36c8261601c9a8407e1c605173372eb086496718d74318bed",
+      "mode": 438
+    },
+    "src/utils/autoSchedule/scheduler.js": {
+      "old_hash": "a87e4412868f9d71811ba4221d0ebae125a004b10da3cefa977a44613eb9b73c",
+      "new_hash": "374748908ecb6a6fc63331fc87ce136484e6eb8d10205f4231edb08a91970640",
+      "mode": 438
+    },
+    "src/utils/autoSchedule/weeklyPlan.js": {
+      "old_hash": "e54e99c47eff93bf57a4be1c334969982504c577c549e4a94250383323a77ed3",
+      "new_hash": "6829694218633d03b1f6a55d9230e7e9f1754656f5a2fcc689b13324056d25ac",
+      "mode": 438
+    },
+    "src/utils/batch/constants.js": {
+      "old_hash": "b48e000f9cfc8353b1ab08237f5236378c020ec7c431558fa3f9f2b8cf8c336a",
+      "new_hash": "a1266b0926d6f2cda44af1e9b8cde02fce451869c71f5ae1077ff1326e7cb502",
+      "mode": 438
+    },
+    "src/utils/batch/index.js": {
+      "old_hash": "89ff7d5513039d401e51bc1d8ad4eec21da19acccc52eda27453acc4871b4ab6",
+      "new_hash": "1c509906e43775b030f10053799186ea71dad5dc71532d4b6e689dd8bed732cd",
+      "mode": 438
+    },
+    "src/utils/batch/taskResult.js": {
+      "old_hash": null,
+      "new_hash": "929fd120fece8891a510147f7163e42b3e81e18069514a2fc80e34a9e8af25fb",
+      "mode": 420
+    },
+    "src/utils/batch/tasksBottle.js": {
+      "old_hash": "b12a168362f7264862a2f5ed04771dbc90ea7943af13d0176759911cbbb21d02",
+      "new_hash": "060fa7b17c03a24dce84a2e0bfabf59e8d39987aa2bb0fa2c51ae6f1beeb2779",
+      "mode": 438
+    },
+    "src/utils/batch/tasksDungeon.js": {
+      "old_hash": "de798cea62dfa893d71bd86318bc3cfad1dc41bb737d415ad22d60859ed9f182",
+      "new_hash": "d8ce4085d3d44bca07466915134dc076f234b993f32e976caa7adbb8404c7d97",
+      "mode": 438
+    },
+    "src/utils/batch/tasksHangUp.js": {
+      "old_hash": "bb2db998ac309eb7e61e51749f4887fa8e83c64b34a7d45bdf0fbf20ea98b687",
+      "new_hash": "963607361ae136d19f00163e684b4f03406034d9e5ec87a23be87b0f2828268a",
+      "mode": 438
+    },
+    "src/utils/batch/tasksToken.js": {
+      "old_hash": null,
+      "new_hash": "4916381a6d2f6d59317876f4dbf489daf95fc66484c77c75ca7e30452d630114",
+      "mode": 420
+    },
+    "src/utils/batch/tasksTower.js": {
+      "old_hash": "38adf32e8c9a26ba06bab3360bf1d4fadf0887f023058ade8d45f5150fc6cc5e",
+      "new_hash": "90c01260765461fb39882da66425aa1b5861ae24a9b2febde55b825869da9d88",
+      "mode": 438
+    },
+    "src/utils/dailyTaskRunner.js": {
+      "old_hash": "f898db6b00fb0f7244542c73f41e9bc9121ab3275fe43801d2ed618e42f3e517",
+      "new_hash": "23b768115d1c17fbb786e8dd83946aa96fd62a3512213aff183ca82b550e4332",
+      "mode": 438
+    },
+    "src/utils/dreamStatePolicy.js": {
+      "old_hash": null,
+      "new_hash": "f15f232921246b958b2001d2014b8191066e9ba247e5411b173ccd761c01d429",
+      "mode": 420
+    },
+    "src/utils/pushPlusNotifier.js": {
+      "old_hash": "6a79b5cb4f93a097a412dd33cfa7832cf257f78fee20bf6d9bfe27e104eccfa7",
+      "new_hash": "bbd527aabfbe8fd5c558350ff11a2aaf1bf4cda95e2c16fc85718310968956ea",
+      "mode": 438
+    },
+    "src/utils/token.ts": {
+      "old_hash": "ca568efdb5535fcd72c2cbe220098870aa7d7cd05c4e5c276913e17af7fbc026",
+      "new_hash": "d9875411e8fc0666f393cd05bc54cc6a801328be433ad398c713f2b4b227bb38",
+      "mode": 438
+    },
+    "src/views/BatchDailyTasks.vue": {
+      "old_hash": "7a33b8ba9aee407e4e26a83df456df6e350ddb68c1d803dcc5bdb11c5ae892cb",
+      "new_hash": "beb780e426042016f53d488dbd3c007cdf391e73e19aaf9a9e2b91d9ae16b6a1",
+      "mode": 438
+    },
+    "test/autoSchedule.test.js": {
+      "old_hash": "33315664fad968f33a06446b46ada791e36bfc37b11cf9dd73d919d873680166",
+      "new_hash": "53fde5e750a04a31d7161b066b48cbdfa5cbe6a5eba795a27eea5cf7b4aafa1e",
+      "mode": 438
+    },
+    "test/autoScheduleRuntime.test.js": {
+      "old_hash": "65ea253739961b68f493e2d2abcd5fbdb1dad24be29c89c11feec8b2a58bc4c0",
+      "new_hash": "db3598d20e81153066c52362dabcae43292e0ff85def40350198a6ca02f9e3be",
+      "mode": 438
+    },
+    "test/batchRuntimeFix.test.js": {
+      "old_hash": "6b0df86c9ed60f08e7f2f61c6dcf3a7ab7c5b61ed937d1e90bf269f56bc3bc99",
+      "new_hash": "f06cc88f7b005671958ab49f61cfd38a649e0cd4937b1e86cd2118fb64233fd1",
+      "mode": 438
+    },
+    "test/batchTerminalRuntime.test.js": {
+      "old_hash": null,
+      "new_hash": "fd275770812fa4fd42aef64f222dc7aaae4f00a0b4186e9cc8536867091c840b",
+      "mode": 420
+    },
+    "test/dreamRetryRuntime.test.js": {
+      "old_hash": null,
+      "new_hash": "7335558ce4ed7b17799d381b4571167895827178767af2ddc65df259039d83d2",
+      "mode": 420
+    },
+    "test/tokenRefreshRuntime.test.js": {
+      "old_hash": null,
+      "new_hash": "99f19290ca0943b3938028d2419ef7a2fc304793fe5a617d5f6e04e296a333d7",
+      "mode": 420
+    }
+  }
+}

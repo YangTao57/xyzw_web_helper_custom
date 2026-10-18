@@ -1,3 +1,4 @@
+import { dailyDreamPreflight, getDreamRound } from "./dreamStatePolicy.js";
 import { useTokenStore } from "@/stores/tokenStore";
 import { extractDreamBattleTeam } from "@/utils/dreamTeam";
 import {
@@ -734,12 +735,15 @@ export class DailyTaskRunner {
     }
 
     // 咸王梦境
-    const mengyandayOfWeek = new Date().getDay();
+    const mengyandayOfWeek = getDreamRound().day;
     const isDreamOpenDay = [0, 1, 3, 4].includes(mengyandayOfWeek);
     if (isDreamOpenDay && dreamUnlocked) {
       taskList.push({
         name: "咸王梦境",
         execute: async () => {
+          const inspect = async () => dailyDreamPreflight(await this.executeGameCommand(tokenId, "role_getroleinfo", {}, ""));
+          const before = await inspect();
+          if (before.status !== "select") return { taskStatus: before.status, detail: before.reason };
           if (!dreamBattleTeam) {
             const presetTeamInfo = await this.executeGameCommand(
               tokenId,
@@ -753,12 +757,19 @@ export class DailyTaskRunner {
             throw new Error("未能读取当前预设阵容，已停止发送梦境请求");
           }
 
-          return this.executeGameCommand(
-            tokenId,
-            "dungeon_selecthero",
-            { battleTeam: dreamBattleTeam },
-            "咸王梦境",
-          );
+          try {
+            await this.executeGameCommand(tokenId, "dungeon_selecthero", { battleTeam: dreamBattleTeam }, "");
+            const after = await inspect();
+            return after.status === "skipped" && getDreamRound().open ? { taskStatus: "completed", detail: "已读回确认本轮上阵状态" }
+              : { taskStatus: "warning", detail: `结果待核验：选将后未确认本轮阵容；${after.reason}` };
+          } catch (error) {
+            const code = Number(error?.code) || Number(String(error?.message || "").match(/^服务器错误\s*[:：]\s*(\d+)/)?.[1]);
+            if (error?.requestCmd === "dungeon_selecthero" && code === 400080) {
+              let after; try { after = await inspect(); } catch (_) { /* preserve selection error */ }
+              if (after?.status === "skipped" && getDreamRound().open) return { taskStatus: "skipped", detail: `选将400080后读回确认：${after.reason}` };
+            }
+            throw error;
+          }
         },
       });
     } else if (isDreamOpenDay && !dreamUnlocked) {
@@ -866,8 +877,10 @@ export class DailyTaskRunner {
             notExecuted: true,
           });
         }
-        await task.execute();
-        taskResults.push({ name: task.name, status: "completed" });
+        const outcome = await task.execute();
+        const status = ["completed", "skipped", "warning"].includes(outcome?.taskStatus) ? outcome.taskStatus : "completed";
+        taskResults.push({ name: task.name, status, ...(status === "warning" ? { warning: outcome.detail } : {}), detail: outcome?.detail });
+        if (outcome?.detail) this.log(`${task.name} - ${outcome.detail}`, status === "warning" ? "warning" : "info");
         if (!this.errorClassifier) {
           const progress = Math.floor(((i + 1) / totalTasks) * 100);
           if (this.callbacks?.onProgress) this.callbacks.onProgress(progress);

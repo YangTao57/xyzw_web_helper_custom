@@ -1,3 +1,4 @@
+import { dailyDreamPreflight, getDreamRound } from "../src/utils/dreamStatePolicy.js";
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -93,12 +94,13 @@ function dailyHarness(stopOnCommand, rejectRewards = false) {
   const source = readFileSync(new URL('../src/utils/dailyTaskRunner.js', import.meta.url), 'utf8')
     .replace(/^import[\s\S]*?;\s*/gm, '').replace('export class DailyTaskRunner', 'class DailyTaskRunner');
   class Thursday extends Date { constructor(...args) { super(...(args.length ? args : ['2026-10-15T12:00:00+08:00'])); } getDay() { return 4; } }
-  const injected = { ...unlocks, useTokenStore: () => {}, extractDreamBattleTeam: () => ({ 0: 107 }), Date: Thursday };
+  const injected = { ...unlocks, dailyDreamPreflight: r => dailyDreamPreflight(r, new Thursday().getTime()), getDreamRound: () => getDreamRound(new Thursday().getTime()), useTokenStore: () => {}, extractDreamBattleTeam: () => ({ 0: 107 }), Date: Thursday };
   const Runner = new Function(...Object.keys(injected), source+';return DailyTaskRunner;')(...Object.values(injected));
   let stopped = false; const commands = [], logs = [];
   const tokenStore = { gameTokens: [{ id: 'A' }], sendGetRoleInfo: async () => ({ role: { levelId: 1000, dailyTask: { complete: Object.fromEntries(Array.from({length:20},(_,i)=>[i,-1])) } } }),
     sendMessageWithPromise: async (id, cmd) => {
       commands.push(cmd); if (cmd === stopOnCommand) stopped = true;
+      if (cmd === 'role_getroleinfo') return { role: { dungeon: { beginTime: 0, battleTeam: {} } } };
       if (cmd === 'presetteam_getinfo') return { presetTeamInfo: { useTeamId: 1 } };
       if (rejectRewards && ['collection_claimfreereward','dungeon_selecthero'].includes(cmd)) throw new Error(`服务器错误: ${cmd === 'dungeon_selecthero' ? 2600040 : 12000116} - 测试`);
       return {};

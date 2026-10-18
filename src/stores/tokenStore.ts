@@ -1,6 +1,6 @@
 import { useLocalStorage } from "@vueuse/core";
 import { defineStore } from "pinia";
-import { computed, ref } from "vue";
+import { computed, nextTick, ref } from "vue";
 
 import { g_utils, ProtoMsg } from "@/utils/bonProtocol";
 import { gameLogger, tokenLogger, wsLogger } from "@/utils/logger";
@@ -327,41 +327,75 @@ export const useTokenStore = defineStore("tokens", () => {
   // Token刷新尝试记录
   const tokenRefreshAttempts = ref<Record<string, number>>({});
 
-  // 尝试自动刷新Token
-  const attemptTokenRefresh = async (
+  const tokenRefreshInFlight = new Set<string>();
+  type RefreshResult = { status: string; reason: string };
+  type RefreshOptions = { reconnect?: boolean; report?: (r: RefreshResult) => void };
+  // Preserve the existing boolean contract and share the same authentication implementation.
+  const attemptTokenRefresh = async (tokenId: string, forceReconnect = false, options: RefreshOptions = {}) => {
+    const busy = () => { options.report?.({ status: "warning", reason: "该账号正在刷新，本次未重复认证" }); return false; };
+    if (tokenRefreshInFlight.has(tokenId)) return busy();
+    tokenRefreshInFlight.add(tokenId);
+    try {
+      const run = () => performTokenRefresh(tokenId, forceReconnect, options);
+      if (globalThis.navigator?.locks) return await navigator.locks.request(`xyzw-token-refresh:${tokenId}`, { ifAvailable: true }, lock => lock ? run() : busy());
+      return await run();
+    } finally { tokenRefreshInFlight.delete(tokenId); }
+  };
+  const refreshTokenForSchedule = async (tokenId: string): Promise<RefreshResult> => {
+    let result: RefreshResult = { status: "failed", reason: "刷新未返回结果" };
+    await attemptTokenRefresh(tokenId, false, { reconnect: false, report: value => { result = value; } });
+    if (result.status === "completed") {
+      await nextTick();
+      try {
+        const current = gameTokens.value.find(t => t.id === tokenId);
+        const saved = JSON.parse(localStorage.getItem("gameTokens") || "[]").find((t: TokenData) => t.id === tokenId);
+        if (!current || saved?.token !== current.token) result = { status: "warning", reason: "结果待核验：凭据已更新但未确认本地持久化" };
+      } catch (_) { result = { status: "warning", reason: "结果待核验：本地持久化验证失败" }; }
+    }
+    return result;
+  };
+
+  // 尝试自动刷新Token（原布尔返回语义保留）
+  const performTokenRefresh = async (
     tokenId: string,
     forceReconnect = false,
+    options: RefreshOptions = {},
   ) => {
+    const report = (status: string, reason: string) => options.report?.({ status, reason });
     // 检查冷却时间 (10秒)
     const lastAttempt = tokenRefreshAttempts.value[tokenId] || 0;
     const now = Date.now();
     if (now - lastAttempt < 10000) {
       wsLogger.warn(`Token刷新过于频繁，跳过 [${tokenId}]`);
+      report("warning", "距上次刷新不足10秒，本次未发起认证");
       return false;
     }
     tokenRefreshAttempts.value[tokenId] = now;
 
     const gameToken = gameTokens.value.find((t) => t.id === tokenId);
-    if (!gameToken) return false;
+    if (!gameToken) { report("unavailable", "账号不存在"); return false; }
 
     wsLogger.info(`尝试自动刷新Token [${tokenId}]`);
     let refreshSuccess = false;
+    let failureStatus = "failed", failureReason = "认证请求失败";
 
     try {
       if (gameToken.importMethod === "url" && gameToken.sourceUrl) {
         // URL形式token刷新
         const token = await scheduleAuthUserRequest(async () => {
-          const response = await fetch(gameToken.sourceUrl!);
+          const response = await fetch(gameToken.sourceUrl!, { signal: AbortSignal.timeout(30000) });
+          failureReason = `来源 URL 请求失败（HTTP ${response.status}）`;
           if (response.ok) {
             const data = await response.json();
-            if (data.token) {
+            if (typeof data.token === "string" && data.token.trim()) {
               return data.token;
             }
+            failureReason = "来源 URL 未返回有效 Token";
           }
           return null;
         });
         if (token) {
-          updateToken(tokenId, { ...gameToken, token });
+          if (!updateToken(tokenId, { token })) { report("unavailable", "刷新期间账号已被移除"); return false; }
           wsLogger.info(`从URL获取token成功: ${gameToken.name}`);
           refreshSuccess = true;
         }
@@ -383,7 +417,7 @@ export const useTokenStore = defineStore("tokens", () => {
 
         if (userToken) {
           const token = await transformToken(userToken);
-          updateToken(tokenId, { ...gameToken, token });
+          if (!updateToken(tokenId, { token })) { report("unavailable", "刷新期间账号已被移除"); return false; }
           if (usedOldKey) {
             const saved = await storeArrayBuffer(tokenId, userToken);
             if (saved) {
@@ -392,11 +426,17 @@ export const useTokenStore = defineStore("tokens", () => {
           }
           refreshSuccess = true;
         } else {
-          wsLogger.error(`Token刷新失败: 未找到BIN数据 [${tokenId}]`);
+          failureStatus = "skipped"; failureReason = "缺少原始 BIN，请重新导入";
         }
+      } else {
+        failureStatus = "skipped";
+        failureReason = gameToken.importMethod === "url" ? "缺少来源 URL" : "此导入方式不支持自动刷新";
       }
-    } catch (error) {
-      wsLogger.error(`Token刷新过程出错 [${tokenId}]:`, error);
+    } catch (error: any) {
+      const code = Number(error?.response?.status ?? error?.code);
+      failureReason = `${gameToken.importMethod === "url" ? "来源 URL 请求或解析失败" : "BIN 读取或认证请求失败"}${Number.isFinite(code) ? `（代码 ${code}）` : ""}`;
+      // Axios error objects may contain original BIN data; never log them.
+      wsLogger.error(`Token刷新失败 [${tokenId}]：${failureReason}`);
     }
 
     if (refreshSuccess) {
@@ -408,7 +448,7 @@ export const useTokenStore = defineStore("tokens", () => {
         currentPath === "/tokens" ||
         currentPath === "/admin/game-features";
 
-      if (shouldReconnect) {
+      if (options.reconnect !== false && shouldReconnect) {
         wsLogger.info(`触发自动重连 [${tokenId}]`);
         // 重置重连状态以允许立即重连
         if (wsConnections.value[tokenId]) {
@@ -416,9 +456,11 @@ export const useTokenStore = defineStore("tokens", () => {
         }
         selectToken(tokenId, true);
       }
+      report("completed", "凭据已刷新；后续建连使用新凭据，未强制重连");
       return true;
     } else {
-      wsLogger.error(`Token刷新失败，请手动重新导入 [${tokenId}]`);
+      report(failureStatus, failureReason);
+      wsLogger.warn(`Token刷新未完成 [${tokenId}]：${failureReason}`);
       return false;
     }
   };
@@ -1612,6 +1654,8 @@ export const useTokenStore = defineStore("tokens", () => {
     hasTokens,
     selectedToken,
     selectedTokenRoleInfo,
+
+    refreshTokenForSchedule,
 
     // Token管理方法
     addToken,

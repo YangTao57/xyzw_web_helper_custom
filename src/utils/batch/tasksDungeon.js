@@ -1,3 +1,5 @@
+import { getDreamRound, decideDreamAfterBattle, DREAM_STAGE_MAX_RETRIES } from "../dreamStatePolicy.js";
+import { recordTaskResult } from "./taskResult.js";
 // [PROJECT_DREAM_RELEASE_20261011]
 // DREAM_PURCHASE_TEMPLATES_V1
 import { isDungeonOpen, merchantConfig, goldItemsConfig, resolveDreamPurchasePlan, dreamPurchaseItemLabel } from "@/utils/dreamConstants";
@@ -179,6 +181,8 @@ const dreamProductionLog = (addLog, accountName, runId) => {
         return; // 阵容核验失败仍输出异常摘要。
       } else if (label === "保留锁定阵容") {
         return; // 后续开始日志已包含实际使用武将。
+      } else if (label === "单关卡重试") {
+        text = `关卡${value.id}未推进，血量${value.hp}，准备重试${value.retry}/${value.max}（首次请求之外）`;
       } else if (label === "限频冷却") {
         text = `收到400340（按项目限频处理），冷却${value.seconds}秒后核对状态（${value.attempt}/${value.max}）`;
       } else if (label === "限频后恢复") {
@@ -201,7 +205,7 @@ const dreamProductionLog = (addLog, accountName, runId) => {
 
 // DREAM_ROUND_FIX_V4
 // DREAM_FINAL_V3
-const DREAM_FINAL_LIMITS = Object.freeze({ maxBattles: 200, intervalMs: 3000 });
+const DREAM_FINAL_LIMITS = Object.freeze({ maxBattles: 200, intervalMs: 3000, maxStageRetries: DREAM_STAGE_MAX_RETRIES });
 const dreamFinalActiveTokens = new Set();
 const dreamFinalBody = (response) => response?._rawData ?? response?.data ?? response;
 const dreamFinalRole = (response) => {
@@ -221,17 +225,7 @@ const dreamV4Clock = (response) => {
     source: serverNow === null ? "客户端时间；未收到有效服务端时间" : "role_getroleinfo响应时间" };
 };
 // 依据项目既有开放日：北京时间周三/四、周日/一。不是错误码释义。
-const dreamV4Round = (nowMs) => {
-  const offset = 8 * 60 * 60 * 1000;
-  const dayMs = 24 * 60 * 60 * 1000;
-  const china = new Date(nowMs + offset);
-  const day = china.getUTCDay();
-  const open = [0, 1, 3, 4].includes(day);
-  const midnight = Date.UTC(china.getUTCFullYear(), china.getUTCMonth(), china.getUTCDate()) - offset;
-  const startMs = open ? midnight - ([1, 4].includes(day) ? dayMs : 0) : null;
-  return { open, day, startMs, endMs: open ? startMs + 2 * dayMs : null,
-    rule: "项目既有开放日规则（Asia/Shanghai）" };
-};
+const dreamV4Round = getDreamRound;
 const dreamV4RoundStatus = (response, round, nowMs) => {
   const beginMs = dreamV4TimeMs(dreamFinalRole(response)?.dungeon?.beginTime);
   if (beginMs === null) return "unknown";
@@ -385,23 +379,24 @@ const dreamFinalFlow = async ({ tokenStore, tokenId, stopped, log, stage, attemp
   };
   const paused = async (ms) => { await dreamFinalPause(ms, stopped); return stopped(); };
   try {
-    if (stopped()) return finish("skipped", "手动停止");
+    if (stopped()) return finish("stopped", "手动停止");
     let roleInfo = await readRole("role_getroleinfo");
-    if (stopped()) return finish("skipped", "手动停止");
+    if (stopped()) return finish("stopped", "手动停止");
     const clock = dreamV4Clock(roleInfo);
     const round = dreamV4Round(clock.nowMs);
-    log("开始", { version: "dream-safe-v7", maxBattles: DREAM_FINAL_LIMITS.maxBattles,
+    log("开始", { version: "dream-state-v9", maxBattles: DREAM_FINAL_LIMITS.maxBattles,
       intervalMs: DREAM_FINAL_LIMITS.intervalMs });
     log("梦境状态", dreamFinalState(roleInfo));
     if (!round.open) return finish("skipped", "按北京时间开放日规则，当前不在梦境开放日");
     const level = getMainStageLevel(dreamFinalRole(roleInfo));
-    if (level === null || level < DREAM_UNLOCK_LEVEL) return finish("skipped", `主线关卡未确认达到${DREAM_UNLOCK_LEVEL}关`);
+    if (level === null) return finish("warning", "结果待核验：主线关卡缺失，未执行梦境");
+    if (level < DREAM_UNLOCK_LEVEL) return finish("skipped", `主线关卡未确认达到${DREAM_UNLOCK_LEVEL}关`);
     stage("dream_state_plan");
     const role = dreamFinalRole(roleInfo);
     const existingTeam = dreamStateTeam(role?.dungeon?.battleTeam, "服务端梦境阵容");
     const roundStatus = dreamV4RoundStatus(roleInfo, round, clock.nowMs);
     if (existingTeam && ["unknown", "future"].includes(roundStatus)) {
-      throw new Error(`已有梦境队伍的beginTime无法确认本轮（${roundStatus}）；已停止`);
+      return finish("warning", `结果待核验：已有梦境队伍的beginTime无法确认本轮（${roundStatus}）；已停止`);
     }
     const needsSelection = !existingTeam || roundStatus === "previous";
     const plan = needsSelection ? dreamStatePlan({ role: { ...role, dungeon: { ...role.dungeon, battleTeam: {} } } }) : null;
@@ -411,7 +406,7 @@ const dreamFinalFlow = async ({ tokenStore, tokenId, stopped, log, stage, attemp
     dreamV4CheckCode(versionResponse, "读取战斗版本");
     const { version: battleVersion, path: versionPath } = dreamV4Version(versionResponse);
     log("本账号战斗版本", { battleVersion, source: versionPath, wire: versionResponse?.__dreamDiagnostic });
-    if (stopped()) return finish("skipped", "手动停止");
+    if (stopped()) return finish("stopped", "手动停止");
     let powers = dreamV6Powers(roleInfo, versionResponse);
     const ids = Object.values(candidates).filter((id) => id > 0);
     if (ids.length > 1 && ids.some((id) => !powers.has(id))) {
@@ -430,7 +425,7 @@ const dreamFinalFlow = async ({ tokenStore, tokenId, stopped, log, stage, attemp
     const actor = dreamV6Choose(roleInfo, candidates, powers);
     const heroId = actor.heroId;
     if (needsSelection) {
-      if (stopped()) return finish("skipped", "手动停止");
+      if (stopped()) return finish("stopped", "手动停止");
       const submittedTeam = { [String(actor.slot)]: heroId };
       // 只发送有效武将，保留原槽位；不提交空槽位heroId=0。
       log("本轮单将阵容", { heroId, power: actor.power, slot: actor.slot, source: actor.source });
@@ -444,7 +439,7 @@ const dreamFinalFlow = async ({ tokenStore, tokenId, stopped, log, stage, attemp
         dreamV4CheckCode(result, "选阵容");
         log("选阵容响应", dreamDiagnosticResult(result));
       } catch (error) { selectionError = error; selectionError.requestCmd = "dungeon_selecthero"; log("选阵容错误", dreamDiagnosticError(error), "warning"); }
-      if (stopped()) return finish("skipped", "手动停止");
+      if (stopped()) return finish("stopped", "手动停止");
       try {
         const verified = await readRole("确认单将阵容");
         const verifyClock = dreamV4Clock(verified);
@@ -467,17 +462,17 @@ const dreamFinalFlow = async ({ tokenStore, tokenId, stopped, log, stage, attemp
     } else if (ids.length > 1) {
       log("保留锁定阵容", { heroId, power: actor.power, count: ids.length });
     }
-    if (stopped()) return finish("skipped", "手动停止", { heroId });
+    if (stopped()) return finish("stopped", "手动停止", { heroId });
     if (dreamV6ActorHp(roleInfo, heroId, roleInfo) === 0) {
       return finish("skipped", `${dreamProductionHeroName(heroId)}为本轮最高战力武将，但血量已耗尽`, { heroId });
     }
     let intervalMs = DREAM_FINAL_LIMITS.intervalMs;
-    let unknownContinued = 0;
+    const stageRequests = new Map();
     let stateFresh = true;
     log("连续战斗武将", { heroId, power: actor.power, intervalMs, strategy: "按服务端power择高；固定一名武将，阵亡停止" });
-    while (progress.battles < DREAM_FINAL_LIMITS.maxBattles) {
+    while (progress.attempts - progress.rateRecoveries < DREAM_FINAL_LIMITS.maxBattles) {
       // 每轮等待在上一次响应/状态核对结束之后执行，包含第一次战斗。
-      if (await paused(intervalMs)) return finish("skipped", "手动停止", { heroId });
+      if (await paused(intervalMs)) return finish("stopped", "手动停止", { heroId });
       const currentRound = dreamV4Round(Date.now() + clock.offsetMs);
       if (!currentRound.open || currentRound.startMs !== round.startMs) {
         return finish(progress.battles ? "completed" : "skipped", "本轮时间已结束，已停止", { heroId });
@@ -489,14 +484,14 @@ const dreamFinalFlow = async ({ tokenStore, tokenId, stopped, log, stage, attemp
         const freshRound = dreamV4Round(freshClock.nowMs);
         if (!freshRound.open || freshRound.startMs !== round.startMs
           || dreamV4RoundStatus(fresh, round, freshClock.nowMs) !== "current") {
-          return finish(progress.battles ? "completed" : "skipped", "刷新状态后轮次已变化或未确认，已停止", { heroId });
+          return finish("warning", "结果待核验：刷新状态后轮次已变化或未确认，已停止", { heroId });
         }
         if (dreamV6ActorHp(fresh, heroId, roleInfo) === 0) {
           return finish("completed", `${dreamProductionHeroName(heroId)}血量已耗尽，停止连续战斗`, { heroId });
         }
         roleInfo = dreamV6MergeRole(roleInfo, fresh);
         stateFresh = true;
-        if (await paused(intervalMs)) return finish("skipped", "手动停止", { heroId });
+        if (await paused(intervalMs)) return finish("stopped", "手动停止", { heroId });
         const resumedRound = dreamV4Round(Date.now() + clock.offsetMs);
         if (!resumedRound.open || resumedRound.startMs !== round.startMs) {
           return finish(progress.battles ? "completed" : "skipped", "本轮时间已结束，已停止", { heroId });
@@ -504,6 +499,12 @@ const dreamFinalFlow = async ({ tokenStore, tokenId, stopped, log, stage, attemp
       }
       const before = roleInfo;
       const beforeState = dreamV6State(before, heroId, before);
+      if (beforeState.hp === 0) return finish("completed", "上阵武将血量归零，正常结束", { heroId });
+      if ([beforeState.id, beforeState.maxId, beforeState.hp].some(v => v === null)) return finish("warning", "结果待核验：战前关卡或血量不完整，未发送战斗", { heroId });
+      const stageKey = `${beforeState.beginTime}:${beforeState.id}`;
+      const requestsAtStage = (stageRequests.get(stageKey) || 0) + 1;
+      if (requestsAtStage > 1 + DREAM_STAGE_MAX_RETRIES) return finish("warning", "同关卡重试已达5次，已停止；结果待核验", { heroId });
+      stageRequests.set(stageKey, requestsAtStage);
       stage("fight_startdungeon");
       attempted("battle");
       progress.attempts++;
@@ -519,12 +520,17 @@ const dreamFinalFlow = async ({ tokenStore, tokenId, stopped, log, stage, attemp
         if (code === 2600080 || code === 2600050) {
           return finish(progress.battles ? "completed" : "skipped", `服务端停止码${code}，未推断为通关`, { heroId, stopCode: code });
         }
-        if (code !== 400340 || progress.rateRecoveries >= DREAM_V6_RECOVERY.maxRateRecoveries) throw error;
+        if (code !== 400340) {
+          if (!/超时|timeout/i.test(error?.message || "")) throw error;
+          response = null; // only read-back evidence can authorize a retry
+        } else {
+        if (progress.rateRecoveries >= DREAM_V6_RECOVERY.maxRateRecoveries) throw error;
+        stageRequests.set(stageKey, requestsAtStage - 1); // independent rate-recovery budget
         progress.rateRecoveries++;
         intervalMs = DREAM_V6_RECOVERY.limitedIntervalMs;
         log("限频冷却", { code, seconds: DREAM_V6_RECOVERY.cooldownMs / 1000,
           attempt: progress.rateRecoveries, max: DREAM_V6_RECOVERY.maxRateRecoveries }, "warning");
-        if (await paused(DREAM_V6_RECOVERY.cooldownMs)) return finish("skipped", "手动停止", { heroId });
+        if (await paused(DREAM_V6_RECOVERY.cooldownMs)) return finish("stopped", "手动停止", { heroId });
         const after = await readRole("400340冷却后核对状态");
         const afterClock = dreamV4Clock(after);
         const afterStatus = dreamV4RoundStatus(after, round, afterClock.nowMs);
@@ -541,66 +547,36 @@ const dreamFinalFlow = async ({ tokenStore, tokenId, stopped, log, stage, attemp
         roleInfo = dreamV6MergeRole(before, after);
         log("限频后恢复", { intervalMs, heroId });
         continue;
+        }
       }
       const result = dreamFinalBody(response);
-      if (![true, false, 1, 0].includes(result?.isWin)) {
-        log("未识别的战斗响应", dreamDiagnosticResult(response), "warning");
-        let after;
-        let afterState = { id: null, maxId: null, hp: null };
-        let afterStatus = "unknown";
-        let advanced = false;
-        for (const waitMs of DREAM_V6_RECOVERY.confirmDelaysMs) {
-          if (await paused(waitMs)) return finish("skipped", "手动停止", { heroId });
-          after = await readRole("延迟确认战斗状态");
-          const afterClock = dreamV4Clock(after);
-          afterStatus = dreamV4RoundStatus(after, round, afterClock.nowMs);
-          afterState = dreamV6State(after, heroId, before);
-          advanced = dreamV6Advanced(beforeState, afterState);
-          log("确认战斗状态", { heroId, before: beforeState, after: afterState, roundStatus: afterStatus });
-          if (afterStatus !== "current" || afterState.hp === 0 || advanced && afterState.hp > 0) break;
-        }
-        stage("fight_startdungeon（结果核对）");
-        const deltaHp = dreamProductionDeltaHp(before, result, heroId);
-        if (afterStatus === "current" && afterState.hp === 0) {
-          if (deltaHp === 0 || advanced || result?.battleData && typeof result.battleData === "object") {
-            progress.battles++;
-            progress.unconfirmed++;
-          }
-          return finish("completed", `${dreamProductionHeroName(heroId)}血量归零，已停止；末次胜负未返回`,
-            { heroId, resultBasis: "confirmed-hero-hp-zero" });
-        }
-        if (afterStatus === "current" && advanced && afterState.hp > 0) {
-          progress.battles++;
-          progress.unconfirmed++;
-          roleInfo = dreamV6MergeRole(before, after);
-          if (unknownContinued >= DREAM_V6_RECOVERY.maxUnknownContinuations) {
-            return finish("skipped", "多次战斗仅确认关卡推进但未返回胜负，已停止；未重发已完成的战斗", { heroId });
-          }
-          unknownContinued++;
-          intervalMs = DREAM_V6_RECOVERY.limitedIntervalMs;
-          log("胜负未返回但已推进", { attempt: progress.attempts, from: beforeState.id, to: afterState.id,
-            unconfirmed: progress.unconfirmed, intervalMs }, "warning");
-          continue;
-        }
-        const error = new Error("战斗未返回有效isWin，读回仍未确认阵亡或关卡推进；已停止，未重发战斗");
-        error.dreamStateSummary = dreamV6Summary(beforeState, afterState, heroId, response, afterStatus);
-        throw error;
+      const knownResult = [true, false, 1, 0].includes(result?.isWin);
+      if (knownResult) {
+        const won = result.isWin === true || result.isWin === 1;
+        progress.battles++; if (won) progress.wins++; else progress.losses++;
+        log("战斗结果", { heroId, ...progress, isWin: won }, won ? "success" : "warning");
+      } else progress.unconfirmed++;
+      let after, afterState, afterStatus;
+      for (const waitMs of knownResult ? [0] : DREAM_V6_RECOVERY.confirmDelaysMs) {
+        if (await paused(waitMs)) return finish("stopped", "手动停止", { heroId });
+        try { after = await readRole("战后核对关卡与血量"); }
+        catch (error) { return finish("warning", `结果待核验：战后状态读取失败（${formatTaskError(error)}），未重发战斗`, { heroId }); }
+        const afterClock = dreamV4Clock(after), afterRound = dreamV4Round(afterClock.nowMs);
+        if (!afterRound.open || afterRound.startMs !== round.startMs) return finish("completed", "本轮时间已结束，停止战斗", { heroId });
+        afterStatus = dreamV4RoundStatus(after, round, afterClock.nowMs);
+        afterState = dreamV6State(after, heroId, after); // never fill missing HP from stale data
+        if (afterStatus !== "current" || afterState.hp === 0 || dreamV6Advanced(beforeState, afterState)) break;
       }
-      const won = result.isWin === true || result.isWin === 1;
-      progress.battles++;
-      if (won) progress.wins++; else progress.losses++;
-      log("战斗结果", { heroId, ...progress, isWin: won, wire: response?.__dreamDiagnostic }, won ? "success" : "warning");
-      roleInfo = dreamV6MergeRole(before, response);
-      stateFresh = dreamV6Number((result?.role?.dungeon ?? result?.dungeon)?.id) !== null;
-      if (!won) return finish("completed", "战败，已停止连续战斗", { heroId });
-      if (dreamProductionDeltaHp(before, result, heroId) === 0) {
-        return finish("completed", `${dreamProductionHeroName(heroId)}血量已耗尽，停止连续战斗`, { heroId });
-      }
-      if (dreamV4RoundStatus(roleInfo, round, Date.now() + clock.offsetMs) !== "current") {
-        return finish("completed", "战斗后轮次变化，已停止", { heroId });
-      }
+      const decision = decideDreamAfterBattle(beforeState, afterState, afterStatus, requestsAtStage);
+      if (["warning", "completed"].includes(decision.action)) return finish(decision.action, decision.reason, { heroId });
+      roleInfo = after; stateFresh = true;
+      if (decision.action === "advance") {
+        stageRequests.clear();
+        if (!knownResult) log("胜负未返回但已推进", { attempt: progress.attempts, from: beforeState.id, to: afterState.id }, "warning");
+      } else log("单关卡重试", { id: afterState.id, retry: decision.retry, max: DREAM_STAGE_MAX_RETRIES, hp: afterState.hp }, "warning");
+
     }
-    return finish("completed", `达到本次${DREAM_FINAL_LIMITS.maxBattles}次战斗上限，未判断通关`, { heroId });
+    return finish("warning", `达到本次${DREAM_FINAL_LIMITS.maxBattles}次战斗上限，未判断通关；结果待核验`, { heroId });
   } catch (error) {
     if (error && typeof error === "object") error.dreamProgress = { ...progress };
     throw error;
@@ -811,9 +787,11 @@ export function createTasksDungeon(deps) {
   const batchmengjing = async () => {
     if (selectedTokens.value.length === 0) return;
     const tokenIds = [...new Set(selectedTokens.value)];
+    const outcomes = new Map();
+    const report = (id, status, reason) => outcomes.set(id, recordTaskResult(tokenStatus, id, status, [reason], status === "warning" ? [reason] : []));
     if (tokenIds.some((id) => dreamFinalActiveTokens.has(id))) {
       addLog({ time: new Date().toLocaleTimeString(), message: "[梦境] 所选账号已有梦境任务执行中，本次不重复启动", type: "warning" });
-      return;
+      return tokenIds.map(id => recordTaskResult(tokenStatus, id, "skipped", ["所选账号已有梦境任务执行中，本次不重复启动"]));
     }
     isRunning.value = true;
     shouldStop.value = false;
@@ -826,7 +804,8 @@ export function createTasksDungeon(deps) {
         addLog({ time: new Date().toLocaleTimeString(), message: `${token?.name ?? tokenId} 已有梦境任务执行中，本次不重复启动`, type: "warning" });
         return;
       }
-      if (shouldStop.value) { tokenStatus.value[tokenId] = "skipped"; return; }
+      if (shouldStop.value) { report(tokenId, "stopped", "用户主动停止"); return; }
+      if (!token) { report(tokenId, "unavailable", "账号不存在"); return; }
       dreamFinalActiveTokens.add(tokenId);
       const runId = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
       const accountName = token?.name ?? String(tokenId);
@@ -848,10 +827,10 @@ export function createTasksDungeon(deps) {
           stage: (value) => { currentStage = value; },
           attempted: (kind) => { if (kind === "selection") selectionAttempted = true; else battleAttempted = true; },
         });
-        tokenStatus.value[tokenId] = outcome.status;
+        report(tokenId, outcome.status, outcome.reason);
         log("结束统计", outcome, outcome.status === "completed" ? "success" : "warning");
       } catch (error) {
-        tokenStatus.value[tokenId] = "failed";
+        report(tokenId, shouldStop.value ? "stopped" : "failed", `${currentStage}：${formatTaskError(error)}`);
         log("异常停止", { stage: currentStage, ...dreamDiagnosticError(error), progress: error?.dreamProgress, stateSummary: error?.dreamStateSummary }, "error");
 
       } finally {
@@ -883,9 +862,10 @@ export function createTasksDungeon(deps) {
       result[status] = (result[status] ?? 0) + 1;
       return result;
     }, {});
-    addLog({ time: new Date().toLocaleTimeString(), message: `[梦境] 批量结束：执行结束${summary.completed ?? 0}个，跳过或停止${summary.skipped ?? 0}个，异常${summary.failed ?? 0}个`, type: summary.failed ? "warning" : "info" });
-    if (summary.failed || summary.skipped) message.warning?.("批量梦境结束，部分账号失败或停止，请查看结束统计");
+    addLog({ time: new Date().toLocaleTimeString(), message: `[梦境] 批量结束：执行结束${summary.completed ?? 0}个，跳过${summary.skipped ?? 0}个，停止${summary.stopped ?? 0}个，待核验${summary.warning ?? 0}个，异常${summary.failed ?? 0}个`, type: summary.failed ? "warning" : "info" });
+    if (summary.failed || summary.skipped || summary.warning || summary.stopped) message.warning?.("批量梦境结束，部分账号失败或停止，请查看结束统计");
     else message.success("批量梦境执行结束，请查看每个账号的停止原因");
+    return tokenIds.map(id => outcomes.get(id) || recordTaskResult(tokenStatus, id, "skipped", ["已有梦境任务执行中"]));
   };
 
   /**

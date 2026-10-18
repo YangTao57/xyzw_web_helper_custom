@@ -44,7 +44,7 @@ export function createAutoScheduler({ storage, locks, enqueue, execute, getGroup
           write(record.executionKey, { status: "skipped", retiredPreviousStatus: record.status, endedAt: now(), reason: `${RETIRED_SALT_REASON}；旧记录保留，历史执行结果仍需核验` });
           continue;
         }
-        write(record.executionKey, { status: "failed", recoveredAt: now(), reason: "页面中断，执行结果待核验；不会自动重跑" });
+        write(record.executionKey, { status: "warning", recoveredAt: now(), reason: "页面中断，执行结果待核验；不会自动重跑" });
       }
     }
   };
@@ -72,9 +72,9 @@ export function createAutoScheduler({ storage, locks, enqueue, execute, getGroup
       const delay = Math.floor((startedAt - plan.scheduledAt) / 60000);
       log(`[自动计划][${plan.batchId}] ${plan.label}开始${delay > 0 ? `，原计划${formatGameTime(plan.scheduledAt).slice(11, 16)}，延迟${delay}分` : ""}`, "info");
       const result = await execute({ id: key, name: `[自动计划][${plan.batchId}] ${plan.label}`, source: "autoWeekly", selectedTokens: resolved.tokenIds, selectedTasks: [...plan.taskChain], manualCycleOverride: config.manualCycleOverride }, key);
-      const status = ["completed", "partial", "failed", "skipped"].includes(result?.status) ? result.status : "failed";
+      const status = ["completed", "partial", "failed", "skipped", "warning", "stopped", "unavailable"].includes(result?.status) ? result.status : "warning";
       write(key, { status, endedAt: now(), entries: result?.entries || [], reason: result ? "" : "执行器未返回结果，待核验" });
-      log(`[自动计划][${plan.batchId}] ${plan.label}${({ completed: "完成", partial: "部分完成", failed: "失败", skipped: "跳过" })[status]}，耗时${Math.ceil((now() - startedAt) / 60000)}分`, status === "failed" ? "error" : status === "partial" ? "warning" : "info");
+      log(`[自动计划][${plan.batchId}] ${plan.label}${({ completed: "完成", partial: "部分完成", failed: "失败", skipped: "跳过", warning: "待核验/警告", stopped: "已停止", unavailable: "不可用" })[status]}，耗时${Math.ceil((now() - startedAt) / 60000)}分`, status === "failed" ? "error" : status === "partial" ? "warning" : "info");
     } catch (cause) {
       try {
         write(key, { status: "failed", endedAt: now(), reason: cause?.message || String(cause) });

@@ -170,7 +170,7 @@ export const buildBatchDailyPushReport = ({
     .replace(/\r\n?|\n/g, "<br>");
   const renderRow = (account, details, continuation = false) => {
     // A warning ends the workflow but does not prove business success.
-    const result = account.status === "warning" ? "已结束" : statusText(account.status);
+    const result = account.status === "warning" ? (account.verificationDetails?.length ? "待核验" : "有警告") : statusText(account.status);
     const detailHtml = details.length
       ? details.map((detail) => `<div data-failure-detail="true" style="padding:3px 0;white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word">${displayDetail(detail)}</div>`).join("")
       : "无";
@@ -192,7 +192,7 @@ export const buildBatchDailyPushReport = ({
   };
 
   for (const account of accounts) {
-    const details = (Array.isArray(account.exceptions) ? account.exceptions : [])
+    const details = [...(Array.isArray(account.exceptions) ? account.exceptions : []), ...(account.verificationDetails || [])]
       .map((value) => String(value ?? ""))
       .filter((value) => value.trim().length > 0);
     // account.warnings is intentionally omitted from all push content.

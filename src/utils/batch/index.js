@@ -14,6 +14,7 @@ export * from './logUtils.js';
 export * from './carUtils.js';
 
 // Task factories
+export { createTasksToken } from "./tasksToken.js";
 export { createTasksHangUp } from './tasksHangUp.js';
 export { createTasksBottle } from './tasksBottle.js';
 export { createTasksTower } from './tasksTower.js';

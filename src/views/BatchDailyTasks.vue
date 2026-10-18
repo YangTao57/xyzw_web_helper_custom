@@ -3177,6 +3177,7 @@ import {
   shouldSendCar,
   canClaim,
   // Task factories
+  createTasksToken,
   createTasksHangUp,
   createTasksBottle,
   createTasksTower,
@@ -5091,6 +5092,7 @@ const createScheduledReportCollector = (task, startedAt) => {
       account.tasks.forEach((entry, taskName) => {
         if (!SCHEDULED_TERMINAL_STATUSES.has(entry.status)) {
           update(taskName, account.tokenId, status, details);
+          tokenStatus.value[account.tokenId] = status;
         }
       });
     });
@@ -5099,6 +5101,10 @@ const createScheduledReportCollector = (task, startedAt) => {
   const createStatusRef = (taskName) => {
     const state = {};
     return {
+      recordResult(tokenId, status, details = [], warnings = []) {
+        state[tokenId] = status; tokenStatus.value[tokenId] = status;
+        update(taskName, tokenId, status, details, warnings);
+      },
       value: new Proxy(state, {
         get(target, property) {
           return target[property];
@@ -5122,65 +5128,48 @@ const createScheduledReportCollector = (task, startedAt) => {
       ) {
         return;
       }
+      tokenStatus.value[accountResult.tokenId] = accountResult.status || "warning";
       update(
         taskName,
         accountResult.tokenId,
-        accountResult.status || "failed",
-        accountResult.exceptions || [],
+        accountResult.status || "warning",
+        accountResult.details || accountResult.exceptions || [],
         accountResult.warnings || [],
       );
     });
   };
 
-  const finalizeTask = (taskName, ids, details = "任务未返回终态") => {
-    (ids || tokenIds).forEach((tokenId) => {
+  const finalizeTask = (taskName, ids, errorReason = "") => {
+    (ids || tokenIds).forEach(tokenId => {
       const entry = accounts.get(String(tokenId))?.tasks.get(taskName);
-      if (entry && !SCHEDULED_TERMINAL_STATUSES.has(entry.status)) {
-        update(taskName, tokenId, "failed", details);
-      } else if (
-        entry?.status === "failed" &&
-        entry.details.length === 0 &&
-        details
-      ) {
-        update(taskName, tokenId, "failed", details);
+      if (!entry) return;
+      if (!SCHEDULED_TERMINAL_STATUSES.has(entry.status)) {
+        const detail = errorReason || `结果待核验：${taskName} 已返回，但账号状态仍为 ${entry.status}；不会自动重试`;
+        update(taskName, tokenId, errorReason ? "failed" : "warning", detail, errorReason ? [] : [detail]);
+        tokenStatus.value[tokenId] = errorReason ? "failed" : "warning";
+      } else if (entry.status === "failed" && entry.details.length === 0) {
+        update(taskName, tokenId, "failed", errorReason || "任务已报告失败，但执行器未提供详细原因", entry.warnings);
       }
     });
   };
 
   const finish = () => {
-    markPending("failed", "定时任务提前结束");
+    markPending("warning", "结果待核验：定时任务提前结束，未收到最终结果；不会自动重试");
     const reportAccounts = [...accounts.values()].map((account) => {
       const entries = [...account.tasks.entries()];
       const completedCount = entries.filter(([, entry]) =>
-        ["completed", "skipped", "warning"].includes(entry.status),
+        ["completed", "skipped"].includes(entry.status),
       ).length;
       const abnormalEntries = entries.filter(([, entry]) =>
         ["partial", "failed", "stopped", "unavailable"].includes(
           entry.status,
         ),
       );
-      let status = "completed";
-      if (
-        entries.length > 0
-        && entries.every(([, entry]) => entry.status === "skipped")
-      ) {
-        status = "skipped";
-      } else if (abnormalEntries.length > 0 && completedCount > 0) {
-        status = "partial";
-      } else if (abnormalEntries.length > 0) {
-        const abnormalStatuses = abnormalEntries.map(([, entry]) => entry.status);
-        if (abnormalStatuses.every((item) => item === "stopped")) {
-          status = "stopped";
-        } else if (abnormalStatuses.every((item) => item === "unavailable")) {
-          status = "unavailable";
-        } else {
-          status = "failed";
-        }
-      }
+      let status = summarizeEntries(entries.map(([, entry]) => entry)).status;
 
       const warnings = entries.flatMap(([taskName, entry]) => {
         const label = taskLabels.get(taskName) || taskName;
-        return (entry.warnings || []).map((detail) => `${label}（${detail}）`);
+        return [...new Set([...(entry.warnings || []), ...(entry.status === "warning" ? entry.details : [])])].map(detail => `${label}（${detail}）`);
       });
       if (abnormalEntries.length === 0 &&
           (warnings.length > 0 || entries.some(([, entry]) => entry.status === "warning"))) {
@@ -5201,6 +5190,7 @@ const createScheduledReportCollector = (task, startedAt) => {
         exceptions,
         warnings,
         warningCount: warnings.length,
+        verificationDetails: warnings.filter(detail => /待核验/.test(detail)),
       };
     });
 
@@ -5214,7 +5204,7 @@ const createScheduledReportCollector = (task, startedAt) => {
   };
 
   const snapshot = () => {
-    markPending("failed", "定时任务提前结束");
+    markPending("warning", "结果待核验：定时任务提前结束，未收到最终结果；不会自动重试");
     return summarizeEntries([...accounts.values()].flatMap((account) =>
       [...account.tasks.entries()].map(([taskName, entry]) => ({ tokenId: account.tokenId, taskName, ...entry })),
     ));
@@ -5235,6 +5225,7 @@ const createScopedScheduledTaskFunctions = (scopedTokenStatus) => {
   const deps = createTaskDeps({ tokenStatus: scopedTokenStatus });
   return {
     startBatch: () => startBatch({ tokenStatusRef: scopedTokenStatus }),
+    ...createTasksToken(deps),
     ...createTasksHangUp(deps),
     ...createTasksBottle(deps),
     ...createTasksTower(deps),
@@ -5259,6 +5250,7 @@ const resolveScheduledTaskFunction = (taskName, options = {}) => {
     ? createScopedScheduledTaskFunctions(options.tokenStatusRef)
     : {
         startBatch,
+        batchRefreshTokens,
         claimHangUpRewards,
         batchAddHangUpTime,
         resetBottles,
@@ -5331,7 +5323,8 @@ const executeScheduledTask = async (task, options = {}) => {
   });
 
   try {
-    preemptionLease = await acquireTaskPreemption(task, isScheduledExecution);
+    if (!task.selectedTasks?.every(name => name === "batchRefreshTokens"))
+      preemptionLease = await acquireTaskPreemption(task, isScheduledExecution);
 
     // Verify dependencies before executing task
     const dependenciesValid = await verifyTaskDependencies(task);
@@ -5550,7 +5543,7 @@ const executeScheduledTask = async (task, options = {}) => {
     );
   } finally {
     // 确保日常任务连接完全释放后再允许重建推图 Session。
-    for (const tokenId of availableTokens) {
+    for (const tokenId of task.selectedTasks?.every(name => name === "batchRefreshTokens") ? [] : availableTokens) {
       try {
         if (typeof tokenStore.closeWebSocketConnectionAsync === "function") {
           await tokenStore.closeWebSocketConnectionAsync(tokenId);
@@ -6840,6 +6833,7 @@ const { batchFormationDispatch } = createTasksFormationDispatch(createTaskDeps()
 
 
 // 初始化任务模块
+const { batchRefreshTokens } = createTasksToken(createTaskDeps());
 const tasksHangUp = createTasksHangUp(createTaskDeps());
 const {
   claimHangUpRewards,

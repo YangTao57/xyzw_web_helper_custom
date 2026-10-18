@@ -22,7 +22,7 @@ function fakeLocks() {
 function harness(options = {}) {
   const storage = options.storage || createScheduleStorage(memoryStorage());
   if (!options.storage) storage.saveConfig({ enabled: true, batches: { A: { groupId: "a" }, B: { groupId: "b" }, C: { groupId: "c" } } });
-  let clock = gameTimestamp("2026-10-12", 30);
+  let clock = gameTimestamp("2026-10-13", 30);
   let chain = Promise.resolve();
   const queued = [], executed = [], groups = [{ id: "a", tokenIds: ["1"] }, { id: "b", tokenIds: ["2"] }, { id: "c", tokenIds: ["3"] }];
   const runtime = createAutoScheduler({ storage, locks: options.locks || fakeLocks(), now: () => clock,
@@ -71,7 +71,7 @@ test("执行前再次拦截盐场，正常日常任务不受影响", async () =>
   storage.saveConfig({ enabled: true, batches: { A: { groupId: "a" } } });
   let queuedPlan, invoke, executed = 0;
   const runtime = createAutoScheduler({ storage, locks: fakeLocks(),
-    now: () => gameTimestamp("2026-10-12", 30),
+    now: () => gameTimestamp("2026-10-13", 30),
     getGroups: () => [{ id: "a", tokenIds: ["1"] }], getTokens: () => [{ id: "1" }],
     enqueue: (plan, key, run) => { queuedPlan = plan; invoke = run; },
     execute: async () => { executed++; return { status: "completed" }; },
@@ -97,9 +97,9 @@ test("两个标签页只一个leader", async () => {
 test("到点持续入队，长任务不超时，排队超grace仍执行", async () => {
   let release; const gate = new Promise((r) => { release = r; });
   const h = harness({ execute: async () => { await gate; return { status: "completed" }; } });
-  h.runtime.poll(); await flush(); h.setTime(gameTimestamp("2026-10-12", 50)); h.runtime.tick();
+  h.runtime.poll(); await flush(); h.setTime(gameTimestamp("2026-10-13", 50)); h.runtime.tick();
   assert.equal(h.queued.length, 2); assert.equal(h.executed.length, 1);
-  h.setTime(gameTimestamp("2026-10-12", 80)); h.runtime.tick(); release(); await h.drain();
+  h.setTime(gameTimestamp("2026-10-13", 80)); h.runtime.tick(); release(); await h.drain();
   assert.equal(h.executed.length, 2); assert.ok(h.storage.list().every((r) => r.status === "completed")); h.runtime.dispose();
 });
 test("入队后移动分组，执行前使用新成员", async () => {
@@ -115,19 +115,19 @@ test("执行前重复账号阻止请求，空批次也跳过", async () => {
   }
 });
 test("下午恢复标记missed，不补凌晨", async () => {
-  const h = harness(); h.setTime(gameTimestamp("2026-10-12", 1000)); h.runtime.poll(); await h.drain();
+  const h = harness(); h.setTime(gameTimestamp("2026-10-13", 1000)); h.runtime.poll(); await h.drain();
   assert.equal(h.executed.length, 0); assert.ok(h.storage.list().every((r) => r.status === "missed")); h.runtime.dispose();
 });
 test("崩溃残留queued/running转待核验，不自动重跑", async () => {
   for (const status of ["queued", "running"]) {
-    const h = harness(); const plan = generateDayPlan("2026-10-12")[0]; h.storage.put(plan.id, { status, dateKey: plan.dateKey });
-    h.runtime.poll(); await h.drain(); assert.equal(h.executed.length, 0); assert.equal(h.storage.get(plan.id).status, "failed"); h.runtime.dispose();
+    const h = harness(); const plan = generateDayPlan("2026-10-13")[0]; h.storage.put(plan.id, { status, dateKey: plan.dateKey });
+    h.runtime.poll(); await h.drain(); assert.equal(h.executed.length, 0); assert.equal(h.storage.get(plan.id).status, "warning"); h.runtime.dispose();
   }
 });
 test("关闭不强停运行，取消后续排队，锁等待运行结束才释放", async () => {
   let release; const gate = new Promise((r) => { release = r; }); const locks = fakeLocks();
   const h = harness({ locks, execute: async () => { await gate; return { status: "completed" }; } });
-  h.runtime.poll(); await flush(); h.setTime(gameTimestamp("2026-10-12", 50)); h.runtime.tick();
+  h.runtime.poll(); await flush(); h.setTime(gameTimestamp("2026-10-13", 50)); h.runtime.tick();
   h.storage.saveConfig({ ...h.storage.loadConfig(), enabled: false }); h.runtime.poll(); await flush();
   assert.equal(h.runtime.state().leader, true); assert.equal(h.executed.length, 1);
   release(); await h.drain(); await flush(); assert.equal(h.runtime.state().leader, false);
@@ -135,7 +135,7 @@ test("关闭不强停运行，取消后续排队，锁等待运行结束才释�
 });
 test("手动重试新key，原记录保留，排队时重复点击无效", async () => {
   const h = harness({ execute: async () => ({ status: "partial", entries: [{ status: "failed" }] }) });
-  h.runtime.poll(); await h.drain(); const plan = generateDayPlan("2026-10-12")[0];
+  h.runtime.poll(); await h.drain(); const plan = generateDayPlan("2026-10-13")[0];
   const original = h.storage.get(plan.id); h.runtime.retry(plan); assert.throws(() => h.runtime.retry(plan)); await h.drain();
   assert.deepEqual(h.storage.get(plan.id), original); assert.equal(h.storage.list().length, 2); assert.equal(h.storage.list()[1].parentExecutionKey, plan.id); h.runtime.dispose();
 });
@@ -228,6 +228,6 @@ test("历史明细压缩保留executionKey/状态/重试，运行中不压缩", 
   const storage = createScheduleStorage(memoryStorage());
   storage.put("old", { dateKey: "2026-10-11", status: "partial", entries: [{ status: "failed" }] });
   storage.put("retry", { dateKey: "2026-10-11", parentExecutionKey: "old", status: "running", entries: [1] });
-  storage.compactHistory("2026-10-12"); assert.equal(storage.get("old").status, "partial"); assert.equal(storage.get("old").detailCount, 1); assert.equal(storage.get("retry").entries.length, 1);
+  storage.compactHistory("2026-10-13"); assert.equal(storage.get("old").status, "partial"); assert.equal(storage.get("old").detailCount, 1); assert.equal(storage.get("retry").entries.length, 1);
 });
 

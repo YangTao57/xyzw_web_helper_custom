@@ -1,3 +1,4 @@
+import { recordTaskResult, taskErrorResult, TERMINAL_STATUSES } from "./taskResult.js";
 import {
   LEGACY_HANGUP_UNLOCK_AFTER_LEVEL,
   getMainStageLevel,
@@ -30,135 +31,67 @@ export function createTasksHangUp(deps) {
     currentRunningTokenId,
   } = deps;
 
+  const report = (id, status, detail, warnings = []) => {
+    recordTaskResult(tokenStatus, id, status, [detail], warnings);
+    addLog({ time: new Date().toLocaleTimeString(), message: `[${id}] ${detail}`,
+      type: ["failed", "partial"].includes(status) ? "error" : ["warning", "stopped"].includes(status) ? "warning" : "info" });
+  };
+
   /**
    * 领取挂机奖励
    */
   const claimHangUpRewards = async () => {
-    if (selectedTokens.value.length === 0) return;
-
+    const ids = [...new Set(selectedTokens.value)];
+    if (!ids.length) return;
     isRunning.value = true;
     shouldStop.value = false;
-
-    selectedTokens.value.forEach((id) => {
-      tokenStatus.value[id] = "waiting";
-    });
-
-    const taskPromises = selectedTokens.value.map(async (tokenId) => {
-      if (shouldStop.value) return;
-
-      tokenStatus.value[tokenId] = "running";
-
-      const token = tokens.value.find((t) => t.id === tokenId);
-
-      try {
-        addLog({
-          time: new Date().toLocaleTimeString(),
-          message: `=== 开始领取挂机: ${token.name} ===`,
-          type: "info",
-        });
-
-        await ensureConnection(tokenId);
-
-        // 1. Claim reward
-        addLog({
-          time: new Date().toLocaleTimeString(),
-          message: `${token.name} 领取挂机奖励`,
-          type: "info",
-        });
-        await tokenStore.sendMessageWithPromise(
-          tokenId,
-          "system_claimhangupreward",
-          {},
-          5000,
-        );
-        await new Promise((r) => setTimeout(r, 500));
-
-        // 2. Add time 4 times
-        for (let i = 0; i < 4; i++) {
-          if (shouldStop.value) break;
-          addLog({
-            time: new Date().toLocaleTimeString(),
-            message: `${token.name} 挂机加钟 ${i + 1}/4`,
-            type: "info",
-          });
-          await tokenStore.sendMessageWithPromise(
-            tokenId,
-            "system_mysharecallback",
-            { isSkipShareCard: true, type: 2 },
-            5000,
-          );
-          await new Promise((r) => setTimeout(r, 500));
-        }
-
-        // LEGACY_HANGUP_CLAIM_RELEASE_V1
-        // 功法残卷按主线关卡开放：严格要求 levelId > 8001。
-        // 读取不到主线关卡时采用安全策略跳过，不猜测主公等级。
-        let mainStageLevel = null;
+    ids.forEach(id => { tokenStatus.value[id] = "waiting"; });
+    try {
+      await Promise.all(ids.map(async tokenId => {
+        if (shouldStop.value) return report(tokenId, "stopped", "手动停止");
+        if (!tokens.value.some(t => t.id === tokenId)) return report(tokenId, "unavailable", "账号已移除");
+        tokenStatus.value[tokenId] = "running";
+        let completed = 0;
+        const errors = [], warnings = [], notes = [];
+        const step = async (cmd, params, label) => {
+          if (shouldStop.value) return;
+          try {
+            await tokenStore.sendMessageWithPromise(tokenId, cmd, params, 5000);
+            completed++;
+          } catch (error) {
+            const result = taskErrorResult(error);
+            (result.status === "warning" ? warnings : errors).push(`${label}：${result.detail}`);
+          }
+          await new Promise(r => setTimeout(r, 500));
+        };
         try {
-          const roleInfoResp = await tokenStore.sendGetRoleInfo(tokenId);
-          mainStageLevel = getMainStageLevel(roleInfoResp);
+          await ensureConnection(tokenId);
+          await step("system_claimhangupreward", {}, "挂机领奖");
+          for (let i = 0; i < 4 && !shouldStop.value; i++) {
+            await step("system_mysharecallback", { isSkipShareCard: true, type: 2 }, `加钟 ${i + 1}/4`);
+          }
+          if (!shouldStop.value) {
+            try {
+              const level = getMainStageLevel(await tokenStore.sendGetRoleInfo(tokenId));
+              if (level === null) warnings.push("功法残卷待核验：缺少主线关卡，未发送领取请求");
+              else if (level > LEGACY_HANGUP_UNLOCK_AFTER_LEVEL) await step("legacy_claimhangup", {}, "功法残卷");
+              else notes.push(`主线 ${level} 未超过 ${LEGACY_HANGUP_UNLOCK_AFTER_LEVEL}，跳过功法残卷`);
+            } catch (error) { warnings.push(`功法残卷待核验：${error?.message || "读取主线失败"}`); }
+          }
+          const status = shouldStop.value ? "stopped" : errors.length ? (completed ? "partial" : "failed") : warnings.length ? "warning" : "completed";
+          report(tokenId, status, [`${shouldStop.value ? "手动停止；" : ""}已确认 ${completed} 次操作`, ...notes, ...errors, ...warnings].join("；"), warnings);
         } catch (error) {
-          addLog({
-            time: new Date().toLocaleTimeString(),
-            message: `${token.name} 无法读取主线关卡，跳过功法残卷领取: ${error?.message || error}`,
-            type: "warning",
-          });
+          const result = taskErrorResult(error, completed > 0);
+          report(tokenId, result.status, result.detail);
+        } finally {
+          tokenStore.closeWebSocketConnection(tokenId);
+          releaseConnectionSlot(tokenId);
         }
-
-        if (
-          mainStageLevel !== null &&
-          mainStageLevel > LEGACY_HANGUP_UNLOCK_AFTER_LEVEL
-        ) {
-          await tokenStore.sendMessageWithPromise(
-            tokenId,
-            "legacy_claimhangup",
-            {},
-            5000,
-          );
-          await new Promise((r) => setTimeout(r, 500));
-          addLog({
-            time: new Date().toLocaleTimeString(),
-            message: `${token.name} 功法残卷领取完成（主线 ${mainStageLevel}）`,
-            type: "success",
-          });
-        } else if (mainStageLevel !== null) {
-          addLog({
-            time: new Date().toLocaleTimeString(),
-            message: `${token.name} 主线 ${mainStageLevel} 未超过 ${LEGACY_HANGUP_UNLOCK_AFTER_LEVEL}，跳过功法残卷领取`,
-            type: "info",
-          });
-        }
-
-        tokenStatus.value[tokenId] = "completed";
-        addLog({
-          time: new Date().toLocaleTimeString(),
-          message: `${token.name} 领取挂机奖励完成 ===`,
-          type: "success",
-        });
-      } catch (error) {
-        console.error(error);
-        tokenStatus.value[tokenId] = "failed";
-        addLog({
-          time: new Date().toLocaleTimeString(),
-          message: `${token.name} 领取挂机奖励失败: ${error.message}`,
-          type: "error",
-        });
-      } finally {
-        tokenStore.closeWebSocketConnection(tokenId);
-        releaseConnectionSlot(tokenId);
-        addLog({
-          time: new Date().toLocaleTimeString(),
-          message: `${token.name} 连接已关闭  (队列: ${connectionQueue.active}/${batchSettings.maxActive})`,
-          type: "info",
-        });
-      }
-    });
-
-    await Promise.all(taskPromises);
-
-    isRunning.value = false;
-    currentRunningTokenId.value = null;
-    message.success("批量领取挂机结束");
+      }));
+    } finally {
+      isRunning.value = false;
+      currentRunningTokenId.value = null;
+    }
   };
 
   /**
@@ -234,138 +167,48 @@ export function createTasksHangUp(deps) {
    * 一键答题
    */
   const batchStudy = async () => {
-    if (selectedTokens.value.length === 0) return;
-
+    const ids = [...new Set(selectedTokens.value)];
+    if (!ids.length) return;
     isRunning.value = true;
     shouldStop.value = false;
-
-    selectedTokens.value.forEach((id) => {
-      tokenStatus.value[id] = "waiting";
-    });
-
-    // Preload questions
-    const { preloadQuestions } = await import("@/utils/studyQuestionsFromJSON.js");
-    addLog({
-      time: new Date().toLocaleTimeString(),
-      message: `正在加载题库...`,
-      type: "info",
-    });
-    await preloadQuestions();
-
-    const taskPromises = selectedTokens.value.map(async (tokenId) => {
-      if (shouldStop.value) return;
-
-      tokenStatus.value[tokenId] = "running";
-
-      const token = tokens.value.find((t) => t.id === tokenId);
-
-      try {
-        addLog({
-          time: new Date().toLocaleTimeString(),
-          message: `=== 开始答题: ${token.name} ===`,
-          type: "info",
-        });
-
-        await ensureConnection(tokenId);
-
-        // Reset local study status
-        tokenStore.gameData.studyStatus = {
-          isAnswering: false,
-          questionCount: 0,
-          answeredCount: 0,
-          status: "",
-          timestamp: null,
-        };
-
-        // Send start command
-        await tokenStore.sendMessageWithPromise(
-          tokenId,
-          "study_startgame",
-          {},
-          5000,
-        );
-
-        // Wait for completion
-        let maxWait = 90;
-        let completed = false;
-        let lastStatus = "";
-
-        while (maxWait > 0 && !shouldStop.value) {
-          const status = tokenStore.gameData.studyStatus;
-
-          if (status.status !== lastStatus) {
-            lastStatus = status.status;
-            if (status.status === "answering") {
-              addLog({
-                time: new Date().toLocaleTimeString(),
-                message: `${token.name} 开始答题...`,
-                type: "info",
-              });
-            } else if (status.status === "claiming_rewards") {
-              addLog({
-                time: new Date().toLocaleTimeString(),
-                message: `${token.name} 领取奖励...`,
-                type: "info",
-              });
+    ids.forEach(id => { tokenStatus.value[id] = "waiting"; });
+    const states = tokenStore.gameData.studyStatuses ||= {};
+    try {
+      const { preloadQuestions } = await import("@/utils/studyQuestionsFromJSON.js");
+      await preloadQuestions();
+      await Promise.all(ids.map(async tokenId => {
+        if (shouldStop.value) return report(tokenId, "stopped", "手动停止");
+        if (!tokens.value.some(t => t.id === tokenId)) return report(tokenId, "unavailable", "账号已移除");
+        tokenStatus.value[tokenId] = "running";
+        states[tokenId] = { status: "waiting", cancelled: false, errors: [], warnings: [] };
+        try {
+          await ensureConnection(tokenId);
+          if (shouldStop.value) return report(tokenId, "stopped", "手动停止");
+          await tokenStore.sendMessageWithPromise(tokenId, "study_startgame", {}, 5000);
+          for (let remaining = 90; remaining > 0 && !shouldStop.value; remaining--) {
+            const state = states[tokenId];
+            if (state && TERMINAL_STATUSES.has(state.status)) {
+              return report(tokenId, state.status, state.detail || "答题终态未附详细原因", state.warnings || []);
             }
+            await new Promise(r => setTimeout(r, 1000));
           }
-
-          if (status.status === "completed") {
-            completed = true;
-            break;
-          }
-
-          await new Promise((r) => setTimeout(r, 1000));
-          maxWait--;
+          report(tokenId, shouldStop.value ? "stopped" : "warning", shouldStop.value ? "手动停止" : "答题结果待核验：90 秒内未收到终态，未自动重试");
+        } catch (error) {
+          const result = taskErrorResult(error);
+          report(tokenId, result.status, result.detail);
+        } finally {
+          if (states[tokenId]) states[tokenId].cancelled = true;
+          delete states[tokenId];
+          tokenStore.closeWebSocketConnection(tokenId);
+          releaseConnectionSlot(tokenId);
         }
-
-        if (completed) {
-          tokenStatus.value[tokenId] = "completed";
-          addLog({
-            time: new Date().toLocaleTimeString(),
-            message: `=== ${token.name} 答题完成 ===`,
-            type: "success",
-          });
-        } else {
-          if (shouldStop.value) {
-            addLog({
-              time: new Date().toLocaleTimeString(),
-              message: `${token.name} 已停止`,
-              type: "warning",
-            });
-          } else {
-            tokenStatus.value[tokenId] = "failed";
-            addLog({
-              time: new Date().toLocaleTimeString(),
-              message: `${token.name} 答题超时或未开始`,
-              type: "error",
-            });
-          }
-        }
-      } catch (error) {
-        console.error(error);
-        tokenStatus.value[tokenId] = "failed";
-        addLog({
-          time: new Date().toLocaleTimeString(),
-          message: `答题失败: ${error.message}`,
-          type: "error",
-        });
-      } finally {
-        tokenStore.closeWebSocketConnection(tokenId);
-        releaseConnectionSlot(tokenId);
-        addLog({
-          time: new Date().toLocaleTimeString(),
-          message: `${token.name} 连接已关闭  (队列: ${connectionQueue.active}/${batchSettings.maxActive})`,
-          type: "info",
-        });
-      }
-    });
-
-    await Promise.all(taskPromises);
-
-    isRunning.value = false;
-    currentRunningTokenId.value = null;
-    message.success("批量答题结束");
+      }));
+    } catch (error) {
+      ids.filter(id => !TERMINAL_STATUSES.has(tokenStatus.value[id])).forEach(id => report(id, "failed", `题库加载失败：${error?.message || error}`));
+    } finally {
+      isRunning.value = false;
+      currentRunningTokenId.value = null;
+    }
   };
 
   /**

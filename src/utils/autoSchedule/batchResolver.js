@@ -19,6 +19,10 @@ export function resolveBatches(config, groups, tokens) {
   return { batches, valid: duplicates.size === 0, duplicates: [...duplicates], allTokenIds: [...new Set(BATCH_IDS.flatMap((id) => batches[id].tokenIds))] };
 }
 export function resolvePlanTokens(plan, config, groups, tokens) {
+  if (plan.scheduleId === "tokenRefresh" && plan.batchId === "TOKENS") {
+    const tokenIds = [...new Set(tokens.map(t => t.id).filter(id => id != null))];
+    return { status: tokenIds.length ? "ready" : "skipped", reason: tokenIds.length ? "" : "本地没有已导入账号", tokenIds };
+  }
   const result = resolveBatches(config, groups, tokens);
   if (!result.valid)
     return { status: "skipped", reason: "自动计划批次存在重复账号", tokenIds: [] };

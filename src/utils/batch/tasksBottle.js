@@ -1,3 +1,4 @@
+import { recordTaskResult, taskErrorResult, isNoClaimableBottle } from "./taskResult.js";
 /**
  * 罐子类任务
  * 包含: resetBottles, batchlingguanzi
@@ -24,6 +25,12 @@ export function createTasksBottle(deps) {
     message,
     currentRunningTokenId,
   } = deps;
+
+  const report = (id, status, detail, warnings = []) => {
+    recordTaskResult(tokenStatus, id, status, [detail], warnings);
+    addLog({ time: new Date().toLocaleTimeString(), message: `[${id}] ${detail}`,
+      type: ["failed", "partial"].includes(status) ? "error" : ["warning", "stopped"].includes(status) ? "warning" : "info" });
+  };
 
   /**
    * 重置罐子
@@ -117,62 +124,39 @@ export function createTasksBottle(deps) {
    * 一键领取盐罐
    */
   const batchlingguanzi = async () => {
-    if (selectedTokens.value.length === 0) return;
+    const ids = [...new Set(selectedTokens.value)];
+    if (!ids.length) return;
     isRunning.value = true;
     shouldStop.value = false;
-
-    selectedTokens.value.forEach((id) => {
-      tokenStatus.value[id] = "waiting";
-    });
-
-    const taskPromises = selectedTokens.value.map(async (tokenId) => {
-      if (shouldStop.value) return;
-      tokenStatus.value[tokenId] = "running";
-      const token = tokens.value.find((t) => t.id === tokenId);
-      try {
-        addLog({
-          time: new Date().toLocaleTimeString(),
-          message: `=== 开始一键领取盐罐: ${token.name} ===`,
-          type: "info",
-        });
-        await ensureConnection(tokenId);
-        if (shouldStop.value) return;
-        await tokenStore.sendMessageWithPromise(
-          tokenId,
-          "bottlehelper_claim",
-          {},
-          5000,
-        );
-        await new Promise((r) => setTimeout(r, 500));
-        tokenStatus.value[tokenId] = "completed";
-        addLog({
-          time: new Date().toLocaleTimeString(),
-          message: `=== ${token.name} 领取盐罐已完成 ===`,
-          type: "success",
-        });
-      } catch (error) {
-        console.error(error);
-        tokenStatus.value[tokenId] = "failed";
-        addLog({
-          time: new Date().toLocaleTimeString(),
-          message: `${token.name} 领取盐罐失败: ${error.message || "未知错误"}`,
-          type: "error",
-        });
-      } finally {
-        tokenStore.closeWebSocketConnection(tokenId);
-        releaseConnectionSlot(tokenId);
-        addLog({
-          time: new Date().toLocaleTimeString(),
-          message: `${token.name} 连接已关闭  (队列: ${connectionQueue.active}/${batchSettings.maxActive})`,
-          type: "info",
-        });
-      }
-    });
-
-    await Promise.all(taskPromises);
-    isRunning.value = false;
-    currentRunningTokenId.value = null;
-    message.success("批量领取盐罐结束");
+    ids.forEach(id => { tokenStatus.value[id] = "waiting"; });
+    try {
+      await Promise.all(ids.map(async tokenId => {
+        if (shouldStop.value) return report(tokenId, "stopped", "手动停止");
+        if (!tokens.value.some(t => t.id === tokenId)) return report(tokenId, "unavailable", "账号已移除");
+        tokenStatus.value[tokenId] = "running";
+        let claimRequested = false;
+        try {
+          await ensureConnection(tokenId);
+          if (shouldStop.value) return report(tokenId, "stopped", "手动停止");
+          claimRequested = true;
+          await tokenStore.sendMessageWithPromise(tokenId, "bottlehelper_claim", {}, 5000);
+          report(tokenId, "completed", "盐罐领取请求已确认成功");
+        } catch (error) {
+          if (claimRequested && isNoClaimableBottle(error, "bottlehelper_claim")) {
+            report(tokenId, "skipped", "无可领取盐罐");
+          } else {
+            const result = taskErrorResult(error);
+            report(tokenId, result.status, result.detail);
+          }
+        } finally {
+          tokenStore.closeWebSocketConnection(tokenId);
+          releaseConnectionSlot(tokenId);
+        }
+      }));
+    } finally {
+      isRunning.value = false;
+      currentRunningTokenId.value = null;
+    }
   };
 
   return {
