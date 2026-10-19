@@ -1,3 +1,5 @@
+import { createBottleTaskContext, runBottleAction } from "../src/utils/batch/bottleWorkflow.js";
+import { dailyConnectionFailure, markDailyConnectionError } from "../src/utils/batch/dailyConnectionPolicy.js";
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -29,7 +31,7 @@ test('collector stores thrown reason and structured result details',()=>{
  c.applyTaskResult('task',[{tokenId:'a',status:'partial',details:['specific']}]);assert.deepEqual(c.snapshot().entries[0].details,['specific']);
 });
 function taskFactory(name, file) {
- const injected={...results,...unlocks,createWeirdTowerIntegrated:()=>({}),getTowerActId:()=>1,normalizeWeirdTowerMaxClimb:v=>v,setTimeout:cb=>{cb();return 0;}};
+ const injected={createBottleTaskContext,runBottleAction,...results,...unlocks,createWeirdTowerIntegrated:()=>({}),getTowerActId:()=>1,normalizeWeirdTowerMaxClimb:v=>v,setTimeout:cb=>{cb();return 0;}};
  return new Function(...Object.keys(injected),strip(read('utils/batch/'+file))+';return '+name+';')(...Object.values(injected));
 }
 function deps(overrides={}) {
@@ -40,7 +42,7 @@ function deps(overrides={}) {
 const bottle=taskFactory('createTasksBottle','tasksBottle.js'),hangup=taskFactory('createTasksHangUp','tasksHangUp.js'),tower=taskFactory('createTasksTower','tasksTower.js');
 test('salt claim skips only exact no-claimable message, not generic codes',async()=>{
  for(const [message,status] of [['无可领取盐罐','skipped'],['服务器错误: 3500020 - other','failed'],['服务器错误: 400340 - other','failed'],['timeout','warning']]) {
-  const h=deps();h.d.tokenStore.sendMessageWithPromise=async()=>{throw new Error(message);};await bottle(h.d).batchlingguanzi();assert.equal(h.records.at(-1).status,status);assert.ok(h.records.at(-1).details[0]);
+  const h=deps();h.d.tokenStore.sendMessageWithPromise=async(id,cmd)=>{if(cmd==='role_getroleinfo')return{role:{bottleHelpers:{helperStopTime:100}}};throw new Error(message);};await bottle(h.d).batchlingguanzi();assert.equal(h.records.at(-1).status,status);assert.ok(h.records.at(-1).details[0]);
  }
  assert.equal(results.isNoClaimableBottle({message:'无可领取盐罐',requestCmd:'other'},'bottlehelper_claim'),false);
 });

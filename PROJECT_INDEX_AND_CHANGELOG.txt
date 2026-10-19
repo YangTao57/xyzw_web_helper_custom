@@ -1,5 +1,6 @@
 ﻿xyzw_web_helper_custom 项目管理与代码索引
-版本：1.4 | 初次整理：2026-10-05 | 最近维护：2026-10-18（北京时间）
+版本：1.5 | 初次整理：2026-10-05 | 最近维护：2026-10-19（北京时间）
+当前增量：BOTTLE_CONNECTION_20261019；基线 main / e05600cbc113bf9ff6d6b4eb807a304eb4842605；下面保留前次增量及历史。
 当前增量：TOKEN_DREAM_STATUS_20261018；基线 main / 4826bbc1376e8f670a96ec8d00c0c99c2b9f52c1；历史记录及下方旧基线说明保留。
 [PROJECT_DREAM_RELEASE_20261011]
 建议位置：项目根目录/PROJECT_INDEX_AND_CHANGELOG.txt
@@ -1007,3 +1008,83 @@ python patch_token_dream_status_20261018.py --restore latest
 - test/batchTerminalRuntime.test.js
 - test/dreamRetryRuntime.test.js
 - test/tokenRefreshRuntime.test.js
+
+
+【BOTTLE_CONNECTION_20261019｜2026-10-19｜版本 1.5】
+BOTTLE_CONNECTION_20261019｜盐罐去重、日常断线中止与报告改进
+基线：main / e05600cbc113bf9ff6d6b4eb807a304eb4842605
+运行版本标记：20261019.1；项目管理文件版本：1.5。
+
+适用条件与运行
+- 基于已应用 TOKEN_DREAM_STATUS_20261018、并提交至 e05600c 的源码。
+- Python 3.9+，Node.js 20+，项目已安装 pnpm 依赖。
+- 将本脚本放入项目根目录，运行：python patch_bottle_connection_20261019.py
+- 只做预检：python patch_bottle_connection_20261019.py --check
+- 恢复原始源码：python patch_bottle_connection_20261019.py --restore latest
+- 查看说明：python patch_bottle_connection_20261019.py --details
+- 非项目目录运行时加 --root 项目绝对路径。
+- 缺依赖时先执行 pnpm install --frozen-lockfile，再运行脚本。
+- 无 Git 元数据的完整基线源码包可显式使用 --source-snapshot；仍校验全部基线文件，不绕过内容冲突。
+
+已确认问题与本次处理
+1. 日常内部包含盐罐启停/领取，外层四任务链又包含独立重置/领取，存在重复。
+   引入任务链内、账号内共享执行记录：每个账号每轮最多一组 stop/start、一次 claim。
+   自动周计划、自建定时任务、手动执行定时任务均传递同一上下文；下一次执行重建，不跨账号、不永久跳过。
+   无论独立按钮排在日常前还是后，都共享记录；先前失败/超时也不会因后续入口重复而重发。
+   日常链领取前读回角色，确认 dailyTask.complete[14]=-1 时跳过；只代表日常目标完成，不声称已无奖励。
+   独立手动领取、只含领取的任务链仍保留收取额外奖励的用途，不仅因日常已完成而禁止领取。
+2. 缺少角色/助手状态时未发送领取并标记待核验。helperStopTime 仅用于精简诊断，不当作奖励成熟时间。
+   仓库及参考代码没有已验证的 reward-ready 字段，因此在助手状态存在且未确认日常目标完成时保留一次领取尝试。
+   对 bottlehelper_claim 的 2000150，最多读回一次状态；只有确认日常目标完成才跳过，其余记 warning 待核验。
+   保留错误码、领取前后日常14标记、助手截止时间和字段名；不输出原始 role、Token、BIN 或鉴权 URL。
+   不全局忽略 2000150，不把它推测为“无奖励”“时间不足”或成功；3500020/400340 等原策略未扩大。
+3. 日常子步骤曾捕获断线错误后继续，造成一个连接问题形成几十条失败。
+   现对 WebSocket 未连接/已关闭、请求超时或已确认连接异常，中止该账号本轮剩余日常，记录首个问题和未执行数量。
+   不重发超时战斗、不重跑整轮；阵容查询/切换超时不再触发强制切换。无法完成阵容恢复时提示游戏内核对。
+   初始读取/连接异常也不触发外层整轮重试；其他账号继续。普通业务拒绝仍按既有策略继续。
+   此处中止的是本轮日常内部；后续独立外层任务仍按原流程重新建连，并受盐罐共享记录约束。
+4. PushPlus 加入 20261019.1 标记以及完成/跳过/警告/异常四项数量。
+   普通警告正文仍隐藏；待核验详情和真实失败显示。避免日常连接中止原因重复列两遍。
+   保留“2/4”等原比例口径：completed+skipped 计入已处理；warning 不当作已完成。
+
+修改边界
+- 未改梦境轮次判断、选将或连续战斗策略；11:22 实测已能识别本轮阵亡并跳过。
+- 未改 Token 刷新认证、盐场任务、积分开箱、梦境商品购买、BON 或 WebSocket 底层协议。
+- 未更改默认周计划任务顺序，也不覆盖用户已有定时配置。
+- 不自动提交、推送或部署 Git；网页更新仍需用户按原部署流程操作。
+
+验证
+- node --test test/*.test.js：223 项通过（原有196项＋本次27项）。
+- pnpm build：通过，保留项目原有大 chunk 提示。
+- git diff --check：通过。
+- 针对同链前后两种顺序、并发去重、账号隔离、日常已完成、缺失状态、2000150读回成功/未知、其他错误码、停止边界、超时不重放、旧警告规则及实际Vue上下文传递均有回归覆盖。
+- 一键脚本会在本机应用后再次运行 Node 测试、生产构建与 Git 空白检查；失败自动回滚源码。
+- 本次未进行真实游戏请求；2000150 的服务器语义仍待实测，不能宣称全部盐罐业务错误已消失。
+
+部署后验收
+1. 部署本次提交后，结束旧页面任务并刷新执行页面；新 PushPlus 报告应显示 20261019.1。
+2. 用 Q587-1 或同类今日盐罐任务已完成的账号运行四任务链：独立领取应跳过，重置最多一组，不再盲目领取。
+3. 对未完成的账号若仍返回2000150，查看新增待核验摘要，核对游戏界面是否真有可领取奖励；不要提供Token/BIN。
+4. 断线测试应只显示首个问题与后续未执行数量，不再出现几十条“WebSocket未连接”；其他账号应继续。
+5. 独立盐罐按钮仍可使用；新一轮计划应重新检查，不被上一轮缓存永久跳过。
+
+备份与回滚
+- 默认要求 Git HEAD 等于 e05600c，并校验所读取的全部基线源码/测试/根目录文件；LF与CRLF兼容。
+- 冲突在写入前退出，不覆盖本机修改；已完整应用时重复运行不重复写入。
+- 自动备份目录：_patch_backups/BOTTLE_CONNECTION_20261019_时间_随机值。
+- 保存原始字节、权限与校验清单；验证失败自动恢复，手动恢复也会拒绝覆盖补丁后新编辑的文件。
+- 恢复只针对本次源码改动，不删除旧版备份或其他文件；dist 不属于源码回滚范围，恢复后执行 pnpm build 重建。
+- 备份目录应保留本地，通常无需上传 GitHub。
+
+修改文件
+- PROJECT_INDEX_AND_CHANGELOG.txt
+- src/utils/batch/bottleWorkflow.js
+- src/utils/batch/dailyConnectionPolicy.js
+- src/utils/batch/tasksBottle.js
+- src/utils/dailyTaskRunner.js
+- src/utils/pushPlusNotifier.js
+- src/views/BatchDailyTasks.vue
+- test/autoScheduleRuntime.test.js
+- test/batchRuntimeFix.test.js
+- test/batchTerminalRuntime.test.js
+- test/bottleConnectionFix.test.js

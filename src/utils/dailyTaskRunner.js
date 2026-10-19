@@ -1,3 +1,5 @@
+import { createBottleTaskContext, runBottleAction } from "./batch/bottleWorkflow.js";
+import { dailyConnectionFailure, markDailyConnectionError } from "./batch/dailyConnectionPolicy.js";
 import { dailyDreamPreflight, getDreamRound } from "./dreamStatePolicy.js";
 import { useTokenStore } from "@/stores/tokenStore";
 import { extractDreamBattleTeam } from "@/utils/dreamTeam";
@@ -55,6 +57,7 @@ const getTodayBossId = () => {
 export class DailyTaskRunner {
   constructor(tokenStore, delaySettings = null, options = {}) {
     this.tokenStore = tokenStore;
+    this.sharedBottleTaskContext = options.bottleTaskContext;
     this.delaySettings = delaySettings || {
       commandDelay: 500,
       taskDelay: 500
@@ -111,6 +114,7 @@ export class DailyTaskRunner {
       if (description) this.log(`${description} - 成功`, "success");
       return result;
     } catch (error) {
+      markDailyConnectionError(error, this.tokenStore, tokenId);
       // Keep command context even when the transport supplies only message/code.
       if (error && typeof error === "object") error.requestCmd = cmd;
       // The batch task loop owns failure/warning logs and results.
@@ -166,7 +170,7 @@ export class DailyTaskRunner {
       this.log(`成功切换到${formationName}${targetFormation}`, "success");
       return true;
     } catch (error) {
-      if (this.classifyTaskError(error).level === "warning") throw error;
+      if (error?.haltDaily || error?.stopped || this.classifyTaskError(error).level === "warning") throw error;
       this.log(`阵容检查失败，尝试强制切换: ${error.message}`, "warning");
       try {
         await this.executeGameCommand(
@@ -209,6 +213,7 @@ export class DailyTaskRunner {
 
   async run(tokenId, callbacks = {}, customSettings = null) {
     this.callbacks = callbacks;
+    this.bottleTaskContext = this.sharedBottleTaskContext || createBottleTaskContext({ dailyGoal: true });
     this.checkCancelled();
     const settings = customSettings || this.loadSettings(tokenId); // 优先使用传入的设置
 
@@ -219,6 +224,7 @@ export class DailyTaskRunner {
       roleInfoResp = await this.tokenStore.sendGetRoleInfo(tokenId);
       this.log("角色信息获取成功", "success");
     } catch (error) {
+      markDailyConnectionError(error, this.tokenStore, tokenId);
       if (!this.errorClassifier) {
         this.log(`获取角色信息失败: ${error.message}`, "error");
       }
@@ -255,6 +261,7 @@ export class DailyTaskRunner {
       dreamBattleTeam = extractDreamBattleTeam(teamInfo);
       this.log(`当前阵容: ${originalFormation}`);
     } catch (error) {
+      if (error?.haltDaily || error?.stopped) throw error;
       const classified = this.classifyTaskError(error);
       if (classified.level === "warning") {
         preparationWarnings.push({
@@ -429,38 +436,16 @@ export class DailyTaskRunner {
       });
     }
 
-    taskList.push({
-      name: "停止盐罐计时",
-      execute: () =>
-        this.executeGameCommand(
-          tokenId,
-          "bottlehelper_stop",
-          {},
-          "停止盐罐计时",
-        ),
-    });
-    taskList.push({
-      name: "开始盐罐计时",
-      execute: () =>
-        this.executeGameCommand(
-          tokenId,
-          "bottlehelper_start",
-          {},
-          "开始盐罐计时",
-        ),
-    });
-
-    if (!isTaskCompleted(14) && settings.claimBottle) {
-      taskList.push({
-        name: "领取盐罐奖励",
-        execute: () =>
-          this.executeGameCommand(
-            tokenId,
-            "bottlehelper_claim",
-            {},
-            "领取盐罐奖励",
-          ),
+    const bottleAction = async kind => {
+      const result = await runBottleAction({ context: this.bottleTaskContext, tokenId, kind,
+        stopped: () => Boolean(this.callbacks?.shouldStop?.()),
+        send: (cmd, params, timeout) => this.executeGameCommand(tokenId, cmd, params, "", timeout),
       });
+      return { taskStatus: result.status, detail: result.detail };
+    };
+    taskList.push({ name: "重置盐罐计时", execute: () => bottleAction("reset") });
+    if (!isTaskCompleted(14) && settings.claimBottle) {
+      taskList.push({ name: "领取盐罐奖励", execute: () => bottleAction("claim") });
     }
 
     // 2. 竞技场
@@ -865,6 +850,7 @@ export class DailyTaskRunner {
     this.log(`共有 ${taskList.length} 个任务待执行`);
 
     let stopped = false;
+    let abortReason = "", unexecutedCount = 0;
     for (let i = 0; i < taskList.length; i++) {
       const task = taskList[i];
       if (this.callbacks?.shouldStop?.()) { stopped = true; break; }
@@ -888,6 +874,13 @@ export class DailyTaskRunner {
         }
       } catch (error) {
         if (error?.stopped) { stopped = true; break; }
+        if (dailyConnectionFailure(error, this.tokenStore, tokenId)) {
+          unexecutedCount = taskList.length - i - 1;
+          abortReason = `结果待核验：${task.name}（${error?.requestCmd || "命令未返回"}）${error?.message || "连接异常"}；停止本轮日常，后续${unexecutedCount}项未执行，未重发超时命令或整轮日常；若已切换阵容，请在游戏内核对`;
+          taskResults.push({ name: task.name, status: "warning", warning: abortReason, requestCmd: error?.requestCmd });
+          this.log(abortReason, "warning");
+          break;
+        }
         const classified = this.classifyTaskError(error);
         if (classified.level === "ignore") {
           taskResults.push({ name: task.name, status: "skipped", code: classified.code });
@@ -953,6 +946,9 @@ export class DailyTaskRunner {
     }
     return {
       totalTasks,
+      aborted: Boolean(abortReason),
+      abortReason,
+      unexecutedCount,
       stopped,
       skippedCount: taskResults.filter((task) => task.status === "skipped").length,
       completedCount: completedResults.length,

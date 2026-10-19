@@ -3099,6 +3099,8 @@
 </template>
 
 <script setup>
+import { createBottleTaskContext } from "@/utils/batch/bottleWorkflow.js";
+import { dailyConnectionFailure } from "@/utils/batch/dailyConnectionPolicy.js";
 import { normalizeBoxRules } from "@/utils/batch/boxPointsRuntime.js";
 // Import required dependencies
 import {
@@ -5190,6 +5192,10 @@ const createScheduledReportCollector = (task, startedAt) => {
         exceptions,
         warnings,
         warningCount: warnings.length,
+        taskCounts: entries.reduce((counts, [, entry]) => {
+          counts[entry.status] = (counts[entry.status] || 0) + 1;
+          return counts;
+        }, {}),
         verificationDetails: warnings.filter(detail => /待核验/.test(detail)),
       };
     });
@@ -5221,10 +5227,10 @@ const createScheduledReportCollector = (task, startedAt) => {
   };
 };
 
-const createScopedScheduledTaskFunctions = (scopedTokenStatus) => {
-  const deps = createTaskDeps({ tokenStatus: scopedTokenStatus });
+const createScopedScheduledTaskFunctions = (scopedTokenStatus, bottleTaskContext) => {
+  const deps = createTaskDeps({ tokenStatus: scopedTokenStatus, bottleTaskContext });
   return {
-    startBatch: () => startBatch({ tokenStatusRef: scopedTokenStatus }),
+    startBatch: () => startBatch({ tokenStatusRef: scopedTokenStatus, bottleTaskContext }),
     ...createTasksToken(deps),
     ...createTasksHangUp(deps),
     ...createTasksBottle(deps),
@@ -5246,8 +5252,8 @@ const createScopedScheduledTaskFunctions = (scopedTokenStatus) => {
 // 定时任务函数白名单
 // 用显式映射替代 eval，避免任意代码执行风险和构建警告
 const resolveScheduledTaskFunction = (taskName, options = {}) => {
-  const taskFunctions = options.tokenStatusRef
-    ? createScopedScheduledTaskFunctions(options.tokenStatusRef)
+  const taskFunctions = options.tokenStatusRef || options.bottleTaskContext
+    ? createScopedScheduledTaskFunctions(options.tokenStatusRef || tokenStatus, options.bottleTaskContext)
     : {
         startBatch,
         batchRefreshTokens,
@@ -5315,6 +5321,7 @@ const executeScheduledTask = async (task, options = {}) => {
     : null;
   let preemptionLease = null;
   let availableTokens = [];
+  const bottleTaskContext = createBottleTaskContext({ dailyGoal: task.selectedTasks?.includes("startBatch") });
 
   addLog({
     time: new Date().toLocaleTimeString(),
@@ -5473,6 +5480,7 @@ const executeScheduledTask = async (task, options = {}) => {
         const scopedTokenStatus = reportCollector?.createStatusRef(taskName);
         const taskFunction = resolveScheduledTaskFunction(taskName, {
           tokenStatusRef: scopedTokenStatus,
+          bottleTaskContext,
         });
         if (typeof taskFunction !== "function") {
           reportCollector?.markTask(
@@ -6920,6 +6928,7 @@ const startBatch = async (options = {}) => {
   if (selectedTokens.value.length === 0) return [];
 
   const statusRef = options.tokenStatusRef || tokenStatus;
+  const bottleTaskContext = options.bottleTaskContext || createBottleTaskContext({ dailyGoal: true });
   const selectedTokenIds = [...selectedTokens.value];
 
   isRunning.value = true;
@@ -6981,7 +6990,7 @@ const startBatch = async (options = {}) => {
         const runner = new DailyTaskRunner(tokenStore, {
           commandDelay: batchSettings.commandDelay,
           taskDelay: batchSettings.taskDelay,
-        }, { classifyError: classifyBatchDailyError });
+        }, { classifyError: classifyBatchDailyError, bottleTaskContext });
 
         // Run tasks
         const runResult = await runner.run(tokenId, {
@@ -6999,7 +7008,7 @@ const startBatch = async (options = {}) => {
             : taskResult.name,
         );
         warnings = (runResult?.warningTasks || []).map((taskResult) =>
-          `${taskResult.name} [${taskResult.code}]：${taskResult.warning}`,
+          `${taskResult.name}${taskResult.code == null ? "" : ` [${taskResult.code}]`}：${taskResult.warning}`,
         );
         executionFinished = true;
         runCounts = {
@@ -7007,6 +7016,10 @@ const startBatch = async (options = {}) => {
           warningCount: runResult?.warningCount || 0,
           failedCount: runResult?.failedCount || 0,
         };
+        if (runResult?.aborted) {
+          exceptions.push(runResult.abortReason);
+          warnings = warnings.filter(detail => !detail.includes(runResult.abortReason));
+        }
         if (runResult?.stopped) exceptions.push("用户已停止，后续日常未执行");
         accountStatus = runResult?.stopped ? "stopped" : exceptions.length > 0 ? "partial"
           : warnings.length > 0 ? "warning" : "completed";
@@ -7021,6 +7034,15 @@ const startBatch = async (options = {}) => {
           accountStatus = "stopped";
           exceptions = ["用户已停止，后续日常未执行"];
           statusRef.value[tokenId] = "stopped";
+          break;
+        }
+        if (dailyConnectionFailure(error, tokenStore, tokenId)) {
+          accountStatus = "warning";
+          warnings = [`结果待核验：日常连接或请求中断（${error?.message || "未知原因"}），未重跑整轮日常`];
+          exceptions = [];
+          runCounts.warningCount = 1;
+          statusRef.value[tokenId] = accountStatus;
+          addLog({ time: new Date().toLocaleTimeString(), type: "warning", message: `${tokenName} ${warnings[0]}` });
           break;
         }
         const classified = classifyBatchDailyError(error);

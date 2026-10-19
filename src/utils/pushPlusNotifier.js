@@ -163,6 +163,7 @@ export const buildBatchDailyPushReport = ({
     <h3 style="margin:0 0 8px">定时任务汇总｜${escapePushPlusHtml(truncate(taskName, 40))}</h3>
     <div>时间：${formatDateTime(startedAt)}—${formatDateTime(finishedAt)}</div>
     <div>耗时：${formatDuration(finishedAt - startedAt)}｜账号：${accounts.length}｜任务：${Number(selectedTaskCount) || 0}</div>
+    <div>运行版本：20261019.1（盐罐去重/断线中止）</div>
     <div style="margin:4px 0 8px">已结束 ${(counts.completed || 0) + (counts.warning || 0)}｜部分异常 ${counts.partial || 0}｜失败 ${counts.failed || 0}｜跳过 ${counts.skipped || 0}｜其他 ${(counts.stopped || 0) + (counts.unavailable || 0)}</div>
   `;
   const header = '<th style="width:160px;min-width:140px">账号</th><th style="width:70px;min-width:50px">结果</th><th style="width:65px;min-width:50px">已处理</th><th>失败/异常明细</th>';
@@ -171,10 +172,12 @@ export const buildBatchDailyPushReport = ({
   const renderRow = (account, details, continuation = false) => {
     // A warning ends the workflow but does not prove business success.
     const result = account.status === "warning" ? (account.verificationDetails?.length ? "待核验" : "有警告") : statusText(account.status);
+    const taskCounts = account.taskCounts;
+    const countHtml = taskCounts ? `<br><small>完成${Number(taskCounts.completed) || 0} 跳过${Number(taskCounts.skipped) || 0} 警告${Number(taskCounts.warning) || 0} 异常${["partial", "failed", "stopped", "unavailable"].reduce((n, s) => n + (Number(taskCounts[s]) || 0), 0)}</small>` : "";
     const detailHtml = details.length
       ? details.map((detail) => `<div data-failure-detail="true" style="padding:3px 0;white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word">${displayDetail(detail)}</div>`).join("")
       : "无";
-    return `<tr><td style="min-width:140px;overflow-wrap:anywhere;word-break:normal">${escapePushPlusHtml(account.name)}${continuation ? "<br>（续）" : ""}</td><td>${escapePushPlusHtml(result)}</td><td>${Number(account.completedCount) || 0}/${Number(account.totalCount) || 0}</td><td style="text-align:left;overflow-wrap:anywhere;word-break:break-word">${detailHtml}</td></tr>`;
+    return `<tr><td style="min-width:140px;overflow-wrap:anywhere;word-break:normal">${escapePushPlusHtml(account.name)}${continuation ? "<br>（续）" : ""}</td><td>${escapePushPlusHtml(result)}</td><td>${Number(account.completedCount) || 0}/${Number(account.totalCount) || 0}${countHtml}</td><td style="text-align:left;overflow-wrap:anywhere;word-break:break-word">${detailHtml}</td></tr>`;
   };
 
   // Reserve space for the page number. Full detail text is never truncated.
