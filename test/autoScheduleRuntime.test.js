@@ -1,3 +1,4 @@
+import { getVerificationMetadata } from "../src/utils/batch/taskResult.js";
 import { createBottleTaskContext, runBottleAction } from "../src/utils/batch/bottleWorkflow.js";
 import { dailyConnectionFailure, markDailyConnectionError } from "../src/utils/batch/dailyConnectionPolicy.js";
 import test from "node:test";
@@ -155,7 +156,7 @@ function actualExecutor(callbacks) {
   const executorStart = vue.indexOf("const executeScheduledTask =");
   const executor = vue.slice(executorStart, vue.indexOf("// 注: boxTypeOptions", executorStart));
   const reports = [], results = [];
-  const deps = { createBottleTaskContext,
+  const deps = { getVerificationMetadata, createBottleTaskContext,
     tokens: { value: [{ id: "1", name: "test" }] }, tokenStatus: { value: {} },
     availableTasks: [], summarizeEntries, buildBatchDailyPushReport: (v) => v,
     acquireTaskPreemption: async () => null, verifyTaskDependencies: async () => true,

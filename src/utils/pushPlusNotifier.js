@@ -152,28 +152,37 @@ export const buildBatchDailyPushReport = ({
   startedAt,
   finishedAt,
   selectedTaskCount,
+  runId = "", executionClient = "", taskOrder = [],
   accounts = [],
 }) => {
   const counts = accounts.reduce((result, account) => {
-    const key = account.status || "failed";
+    const uncertain = account.verificationRequired === true || account.verificationDetails?.length > 0;
+    const key = uncertain && ["completed", "warning", "skipped"].includes(account.status)
+      ? "unverified" : account.status || "failed";
     result[key] = (result[key] || 0) + 1;
     return result;
   }, {});
+  const pendingAccounts = accounts.filter(account => account.verificationRequired === true || account.verificationDetails?.length > 0).length;
   const summary = `
     <h3 style="margin:0 0 8px">定时任务汇总｜${escapePushPlusHtml(truncate(taskName, 40))}</h3>
     <div>时间：${formatDateTime(startedAt)}—${formatDateTime(finishedAt)}</div>
     <div>耗时：${formatDuration(finishedAt - startedAt)}｜账号：${accounts.length}｜任务：${Number(selectedTaskCount) || 0}</div>
-    <div>运行版本：20261019.1（盐罐去重/断线中止）</div>
-    <div style="margin:4px 0 8px">已结束 ${(counts.completed || 0) + (counts.warning || 0)}｜部分异常 ${counts.partial || 0}｜失败 ${counts.failed || 0}｜跳过 ${counts.skipped || 0}｜其他 ${(counts.stopped || 0) + (counts.unavailable || 0)}</div>
+    <div>运行版本：20261023.1（盐罐回包核验/推送执行记录）</div>
+    ${runId ? `<div>运行编号：${escapePushPlusHtml(runId)}｜执行端：${escapePushPlusHtml(executionClient)}</div>` : ""}
+    ${taskOrder.length ? `<div>执行顺序：${taskOrder.map(escapePushPlusHtml).join(" → ")}</div>` : ""}
+    <div style="margin:4px 0 8px">确认完成 ${counts.completed || 0}｜正常跳过 ${counts.skipped || 0}｜普通警告 ${counts.warning || 0}｜待核验 ${counts.unverified || 0}｜部分异常 ${counts.partial || 0}｜失败 ${counts.failed || 0}｜其他 ${(counts.stopped || 0) + (counts.unavailable || 0)}</div>
+    ${pendingAccounts ? `<div>含待核验账号 ${pendingAccounts}（含部分异常／失败账号，不与上列相加）</div>` : ""}
   `;
-  const header = '<th style="width:160px;min-width:140px">账号</th><th style="width:70px;min-width:50px">结果</th><th style="width:65px;min-width:50px">已处理</th><th>失败/异常明细</th>';
+  const header = '<th style="width:160px;min-width:140px">账号</th><th style="width:70px;min-width:50px">结果</th><th style="width:65px;min-width:50px">完成/跳过</th><th>异常/待核验及执行记录</th>';
   const displayDetail = (value) => escapePushPlusHtml(value)
     .replace(/\r\n?|\n/g, "<br>");
   const renderRow = (account, details, continuation = false) => {
     // A warning ends the workflow but does not prove business success.
-    const result = account.status === "warning" ? (account.verificationDetails?.length ? "待核验" : "有警告") : statusText(account.status);
+    const uncertain = account.verificationRequired === true || account.verificationDetails?.length > 0;
+    const result = uncertain && ["completed", "warning", "skipped"].includes(account.status)
+      ? "待核验" : `${statusText(account.status)}${uncertain ? "（含待核验）" : ""}`;
     const taskCounts = account.taskCounts;
-    const countHtml = taskCounts ? `<br><small>完成${Number(taskCounts.completed) || 0} 跳过${Number(taskCounts.skipped) || 0} 警告${Number(taskCounts.warning) || 0} 异常${["partial", "failed", "stopped", "unavailable"].reduce((n, s) => n + (Number(taskCounts[s]) || 0), 0)}</small>` : "";
+    const countHtml = taskCounts ? `<br><small>完成${Number(taskCounts.completed) || 0} 跳过${Number(taskCounts.skipped) || 0} 普通警告${Math.max(0, (Number(taskCounts.warning) || 0) - (Number(account.unverifiedWarningCount) || 0))} 待核验${Number(account.verificationCount) || 0} 异常${["partial", "failed", "stopped", "unavailable"].reduce((n, s) => n + (Number(taskCounts[s]) || 0), 0)}</small>` : "";
     const detailHtml = details.length
       ? details.map((detail) => `<div data-failure-detail="true" style="padding:3px 0;white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word">${displayDetail(detail)}</div>`).join("")
       : "无";
@@ -195,9 +204,9 @@ export const buildBatchDailyPushReport = ({
   };
 
   for (const account of accounts) {
-    const details = [...(Array.isArray(account.exceptions) ? account.exceptions : []), ...(account.verificationDetails || [])]
+    const details = [...new Set([...(Array.isArray(account.exceptions) ? account.exceptions : []), ...(account.verificationDetails || []), ...(account.observations || []).map(line => `执行记录：${line}`)]
       .map((value) => String(value ?? ""))
-      .filter((value) => value.trim().length > 0);
+      .filter((value) => value.trim().length > 0))];
     // account.warnings is intentionally omitted from all push content.
     let pending = [];
     let continuation = false;

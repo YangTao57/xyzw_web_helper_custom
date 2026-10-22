@@ -1,3 +1,5 @@
+import { runHangUpAddTime, runHangUpLegacy, createHangUpTaskContext } from "./hangUpWorkflow.js";
+import { dailyConnectionFailure } from "./dailyConnectionPolicy.js";
 import { recordTaskResult, taskErrorResult, TERMINAL_STATUSES } from "./taskResult.js";
 import {
   LEGACY_HANGUP_UNLOCK_AFTER_LEVEL,
@@ -40,128 +42,103 @@ export function createTasksHangUp(deps) {
   /**
    * 领取挂机奖励
    */
-  const claimHangUpRewards = async () => {
+  const runHangUpBatch = async (includeRewards) => {
     const ids = [...new Set(selectedTokens.value)];
-    if (!ids.length) return;
+    if (!ids.length) return [];
+    const context = deps.bottleTaskContext || createHangUpTaskContext();
+    const outcomes = new Map();
+    const finish = (id, status, detail, verificationDetails = []) => {
+      const result = recordTaskResult(tokenStatus, id, status, [detail], [], {
+        verificationRequired: verificationDetails.length > 0, verificationDetails,
+      });
+      outcomes.set(id, result);
+      const name = tokens.value.find(token => token.id === id)?.name || id;
+      addLog({ time: new Date().toLocaleTimeString(), message: `[挂机][${name}] ${detail}`,
+        type: ["failed", "partial"].includes(status) ? "error" : ["warning", "stopped"].includes(status) ? "warning" : "info" });
+    };
     isRunning.value = true;
     shouldStop.value = false;
     ids.forEach(id => { tokenStatus.value[id] = "waiting"; });
     try {
       await Promise.all(ids.map(async tokenId => {
-        if (shouldStop.value) return report(tokenId, "stopped", "手动停止");
-        if (!tokens.value.some(t => t.id === tokenId)) return report(tokenId, "unavailable", "账号已移除");
+        if (shouldStop.value) return finish(tokenId, "stopped", "手动停止");
+        if (!tokens.value.some(t => t.id === tokenId)) return finish(tokenId, "unavailable", "账号已移除");
         tokenStatus.value[tokenId] = "running";
-        let completed = 0;
-        const errors = [], warnings = [], notes = [];
-        const step = async (cmd, params, label) => {
-          if (shouldStop.value) return;
-          try {
-            await tokenStore.sendMessageWithPromise(tokenId, cmd, params, 5000);
-            completed++;
-          } catch (error) {
-            const result = taskErrorResult(error);
-            (result.status === "warning" ? warnings : errors).push(`${label}：${result.detail}`);
-          }
-          await new Promise(r => setTimeout(r, 500));
+        const steps = [];
+        const options = { context, tokenId, stopped: () => shouldStop.value,
+          isDisconnected: () => ["disconnected", "closed", "error"].includes(tokenStore.getWebSocketStatus?.(tokenId)),
+          send: (cmd, params, timeout) => tokenStore.sendMessageWithPromise(tokenId, cmd, params, timeout),
+          spacingMs: deps.delayConfig?.command ?? batchSettings.commandDelay,
+        };
+        const add = result => { steps.push(result); return result; };
+        const conclude = () => {
+          const details = steps.map(step => step.detail);
+          const pending = steps.filter(step => step.verificationRequired).flatMap(step => step.verificationDetails?.length ? step.verificationDetails : [step.detail]);
+          const errors = steps.some(step => ["failed", "partial"].includes(step.status));
+          const confirmed = steps.some(step => step.status === "completed" || step.confirmed > 0);
+          const status = shouldStop.value ? "stopped" : errors ? (confirmed ? "partial" : "failed")
+            : pending.length || steps.some(step => step.status === "warning") ? "warning"
+            : steps.every(step => step.status === "skipped") ? "skipped" : "completed";
+          finish(tokenId, status, `${shouldStop.value ? "手动停止；" : ""}${details.join("；")}`, pending);
         };
         try {
           await ensureConnection(tokenId);
-          await step("system_claimhangupreward", {}, "挂机领奖");
-          for (let i = 0; i < 4 && !shouldStop.value; i++) {
-            await step("system_mysharecallback", { isSkipShareCard: true, type: 2 }, `加钟 ${i + 1}/4`);
+          if (shouldStop.value) throw Object.assign(new Error("手动停止"), { stopped: true });
+          if (includeRewards) {
+            try {
+              await options.send("system_claimhangupreward", {}, 5000);
+              add({ status: "completed", confirmed: 1, detail: "挂机领奖：本入口已确认 1 次（不含加钟）" });
+            } catch (error) {
+              if (error?.stopped || shouldStop.value) throw error;
+              const halt = dailyConnectionFailure(error, tokenStore, tokenId);
+              const result = taskErrorResult(error);
+              add({ ...result, status: halt ? "warning" : result.status,
+                detail: `挂机领奖：${halt ? "结果待核验；连接或请求中断；" : ""}${result.detail}`,
+                verificationRequired: halt || result.status === "warning" });
+              if (halt) { steps.push({ status: "warning", verificationRequired: true, detail: "结果待核验：后续加钟及功法残卷未执行，未重发领奖" }); conclude(); return; }
+            }
           }
-          if (!shouldStop.value) {
+          const clock = add(await runHangUpAddTime(options));
+          if (clock.haltDaily) {
+            if (includeRewards) add({ status: "warning", verificationRequired: true, detail: "结果待核验：连接中断，后续功法残卷未执行" });
+            conclude(); return;
+          }
+          if (includeRewards && !shouldStop.value) {
             try {
               const level = getMainStageLevel(await tokenStore.sendGetRoleInfo(tokenId));
-              if (level === null) warnings.push("功法残卷待核验：缺少主线关卡，未发送领取请求");
-              else if (level > LEGACY_HANGUP_UNLOCK_AFTER_LEVEL) await step("legacy_claimhangup", {}, "功法残卷");
-              else notes.push(`主线 ${level} 未超过 ${LEGACY_HANGUP_UNLOCK_AFTER_LEVEL}，跳过功法残卷`);
-            } catch (error) { warnings.push(`功法残卷待核验：${error?.message || "读取主线失败"}`); }
+              if (level === null) add({ status: "warning", verificationRequired: true, detail: "功法残卷待核验：缺少主线关卡，未发送领取请求" });
+              else if (level > LEGACY_HANGUP_UNLOCK_AFTER_LEVEL) add(await runHangUpLegacy(options));
+              else add({ status: "skipped", detail: `功法残卷：主线 ${level} 未超过 ${LEGACY_HANGUP_UNLOCK_AFTER_LEVEL}，正常跳过` });
+            } catch (error) {
+              if (error?.stopped || shouldStop.value) throw error;
+              add({ status: "warning", verificationRequired: true, detail: `功法残卷待核验：状态查询失败（${error?.message || "未知原因"}），未发送领取` });
+            }
           }
-          const status = shouldStop.value ? "stopped" : errors.length ? (completed ? "partial" : "failed") : warnings.length ? "warning" : "completed";
-          report(tokenId, status, [`${shouldStop.value ? "手动停止；" : ""}已确认 ${completed} 次操作`, ...notes, ...errors, ...warnings].join("；"), warnings);
+          conclude();
         } catch (error) {
-          const result = taskErrorResult(error, completed > 0);
-          report(tokenId, result.status, result.detail);
+          const result = taskErrorResult(error, steps.some(step => step.confirmed > 0));
+          const pending = dailyConnectionFailure(error, tokenStore, tokenId) || result.status === "warning";
+          const detail = `${steps.map(step => step.detail).join("；")}${steps.length ? "；" : ""}${pending ? "结果待核验：" : ""}${result.detail}`;
+          finish(tokenId, shouldStop.value || error?.stopped ? "stopped" : pending ? "warning" : result.status, detail, pending ? [detail] : []);
         } finally {
-          tokenStore.closeWebSocketConnection(tokenId);
-          releaseConnectionSlot(tokenId);
+          try {
+            const close = tokenStore.closeWebSocketConnectionAsync || tokenStore.closeWebSocketConnection;
+            await close.call(tokenStore, tokenId);
+          } finally { releaseConnectionSlot(tokenId); }
         }
       }));
     } finally {
       isRunning.value = false;
       currentRunningTokenId.value = null;
     }
+    return ids.map(id => outcomes.get(id));
   };
+  const claimHangUpRewards = () => runHangUpBatch(true);
 
   /**
    * 一键加钟
    */
-  const batchAddHangUpTime = async () => {
-    if (selectedTokens.value.length === 0) return;
-    isRunning.value = true;
-    shouldStop.value = false;
-
-    selectedTokens.value.forEach((id) => {
-      tokenStatus.value[id] = "waiting";
-    });
-
-    const taskPromises = selectedTokens.value.map(async (tokenId) => {
-      if (shouldStop.value) return;
-      tokenStatus.value[tokenId] = "running";
-      const token = tokens.value.find((t) => t.id === tokenId);
-      try {
-        addLog({
-          time: new Date().toLocaleTimeString(),
-          message: `=== 开始一键加钟: ${token.name} ===`,
-          type: "info",
-        });
-        await ensureConnection(tokenId);
-        for (let i = 0; i < 4; i++) {
-          if (shouldStop.value) break;
-          addLog({
-            time: new Date().toLocaleTimeString(),
-            message: `${token.name} 执行加钟 ${i + 1}/4`,
-            type: "info",
-          });
-          await tokenStore.sendMessageWithPromise(
-            tokenId,
-            "system_mysharecallback",
-            { isSkipShareCard: true, type: 2 },
-            5000,
-          );
-          await new Promise((r) => setTimeout(r, 500));
-        }
-        tokenStatus.value[tokenId] = "completed";
-        addLog({
-          time: new Date().toLocaleTimeString(),
-          message: `=== ${token.name} 加钟完成 ===`,
-          type: "success",
-        });
-      } catch (error) {
-        console.error(error);
-        tokenStatus.value[tokenId] = "failed";
-        addLog({
-          time: new Date().toLocaleTimeString(),
-          message: `${token.name} 加钟失败: ${error.message || "未知错误"}`,
-          type: "error",
-        });
-      } finally {
-        tokenStore.closeWebSocketConnection(tokenId);
-        releaseConnectionSlot(tokenId);
-        addLog({
-          time: new Date().toLocaleTimeString(),
-          message: `${token.name} 连接已关闭  (队列: ${connectionQueue.active}/${batchSettings.maxActive})`,
-          type: "info",
-        });
-      }
-    });
-
-    await Promise.all(taskPromises);
-    isRunning.value = false;
-    currentRunningTokenId.value = null;
-    message.success("批量加钟结束");
-  };
+  const batchAddHangUpTime = () => runHangUpBatch(false);
 
   /**
    * 一键答题

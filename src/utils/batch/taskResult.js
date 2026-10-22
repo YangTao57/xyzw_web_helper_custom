@@ -1,8 +1,20 @@
 export const TERMINAL_STATUSES = new Set(["completed", "skipped", "warning", "partial", "failed", "stopped", "unavailable"]);
-export function recordTaskResult(ref, tokenId, status, details = [], warnings = []) {
-  if (typeof ref.recordResult === "function") ref.recordResult(tokenId, status, details, warnings);
+export function getVerificationMetadata(value = {}) {
+  const lines = input => (Array.isArray(input) ? input : input == null ? [] : [input]).map(String).filter(Boolean);
+  const candidates = [...lines(value.details ?? value.detail), ...lines(value.warnings)];
+  const explicit = [...new Set(lines(value.verificationDetails))];
+  // Compatibility for old executors; new callers can supply explicit metadata.
+  const inferred = candidates.filter(text => /待核验|未确认|无法确认|结果未知|后续.*未执行|连接.*中断|请求中断|未收到.*(?:终态|响应)/.test(text));
+  const required = typeof value.verificationRequired === "boolean" ? value.verificationRequired
+    : explicit.length > 0 || ["warning", "partial", "failed"].includes(value.status) && inferred.length > 0;
+  return { verificationRequired: required, verificationDetails: required
+    ? [...new Set(explicit.length ? explicit : inferred.length ? inferred : ["结果待核验：执行器标记需要核验"])] : [] };
+}
+export function recordTaskResult(ref, tokenId, status, details = [], warnings = [], metadata = {}) {
+  const verification = getVerificationMetadata({ status, details, warnings, ...metadata });
+  if (typeof ref.recordResult === "function") ref.recordResult(tokenId, status, details, warnings, verification);
   else ref.value[tokenId] = status;
-  return { tokenId, status, details: Array.isArray(details) ? details : [details], warnings };
+  return { tokenId, status, details: Array.isArray(details) ? details : [details], warnings, ...verification };
 }
 export function taskErrorResult(error, progress = false) {
   if (error?.stopped) return { status: "stopped", detail: "手动停止" };

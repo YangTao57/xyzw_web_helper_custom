@@ -187,6 +187,8 @@ const dreamProductionLog = (addLog, accountName, runId) => {
         text = `收到400340（按项目限频处理），冷却${value.seconds}秒后核对状态（${value.attempt}/${value.max}）`;
       } else if (label === "限频后恢复") {
         text = `已确认关卡和血量未变化，恢复战斗，间隔提高为${value.intervalMs / 1000}秒`;
+      } else if (label === "状态查询冷却") {
+        text = `状态查询收到200400，等待${value.seconds}秒后仅重试查询（${value.attempt}/${value.max}），不重发战斗`;
       } else if (label === "胜负未返回但已推进") {
         text = `第${value.attempt}次胜负未返回，已读回确认关卡${value.from ?? "未返回"}→${value.to ?? "未返回"}且武将存活，继续；本次计为胜负未返回`;
       } else if (label === "使用读回队伍") {
@@ -373,9 +375,22 @@ const dreamFinalFlow = async ({ tokenStore, tokenId, stopped, log, stage, attemp
   const finish = (status, reason, extra = {}) => ({ status, reason, ...progress, ...extra });
   const readRole = async (label) => {
     stage(label);
-    const result = await tokenStore.sendMessageWithPromise(tokenId, "role_getroleinfo", {}, 15000);
-    dreamV4CheckCode(result, "读取角色");
-    return result;
+    // Retry only the read on a positively identified 200400; never replay a fight.
+    const backoffs = [5000, 10000, 20000];
+    for (let retry = 0; ; retry++) {
+      if (stopped()) throw Object.assign(new Error("手动停止，未发送状态查询"), { stopped: true });
+      try {
+        const result = await tokenStore.sendMessageWithPromise(tokenId, "role_getroleinfo", {}, 15000);
+        dreamV4CheckCode(result, "读取角色");
+        return result;
+      } catch (error) {
+        if (error?.stopped || stopped()) throw Object.assign(new Error("手动停止"), { stopped: true });
+        const code = Number(error?.code) || Number(String(error?.message || "").match(/(?:服务器错误\s*[:：]\s*|错误码=)(\d+)/)?.[1]);
+        if (code !== 200400 || retry >= backoffs.length) throw error;
+        log("状态查询冷却", { attempt: retry + 1, max: backoffs.length, seconds: backoffs[retry] / 1000 }, "warning");
+        await dreamFinalPause(backoffs[retry], stopped);
+      }
+    }
   };
   const paused = async (ms) => { await dreamFinalPause(ms, stopped); return stopped(); };
   try {
@@ -557,10 +572,13 @@ const dreamFinalFlow = async ({ tokenStore, tokenId, stopped, log, stage, attemp
         log("战斗结果", { heroId, ...progress, isWin: won }, won ? "success" : "warning");
       } else progress.unconfirmed++;
       let after, afterState, afterStatus;
-      for (const waitMs of knownResult ? [0] : DREAM_V6_RECOVERY.confirmDelaysMs) {
+      for (const waitMs of knownResult ? [1500] : DREAM_V6_RECOVERY.confirmDelaysMs) {
         if (await paused(waitMs)) return finish("stopped", "手动停止", { heroId });
         try { after = await readRole("战后核对关卡与血量"); }
-        catch (error) { return finish("warning", `结果待核验：战后状态读取失败（${formatTaskError(error)}），未重发战斗`, { heroId }); }
+        catch (error) {
+          if (error?.stopped || stopped()) return finish("stopped", "手动停止，未重发战斗", { heroId });
+          return finish("warning", `结果待核验：战后状态读取失败（${formatTaskError(error)}），未重发战斗`, { heroId });
+        }
         const afterClock = dreamV4Clock(after), afterRound = dreamV4Round(afterClock.nowMs);
         if (!afterRound.open || afterRound.startMs !== round.startMs) return finish("completed", "本轮时间已结束，停止战斗", { heroId });
         afterStatus = dreamV4RoundStatus(after, round, afterClock.nowMs);

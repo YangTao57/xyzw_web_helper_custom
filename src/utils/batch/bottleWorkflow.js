@@ -1,4 +1,6 @@
 import { isNoClaimableBottle } from "./taskResult.js";
+import { bottleSnapshot, bottleSnapshotText, bottleChangeText, bottleReceipt, bottleWireSummary,
+  previousBottleAttempt, rememberBottleAttempt } from "./bottleEvidence.js";
 
 // Scope: one click / one scheduled chain, never persisted across runs or accounts.
 export const createBottleTaskContext = ({ dailyGoal = false } = {}) => ({ dailyGoal, actions: new Map() });
@@ -33,10 +35,29 @@ export async function runBottleAction({ context, tokenId, kind, send, connect = 
   if (prior) {
     const outcome = await prior;
     if (stopped()) throw stoppedError();
-    return { status: "skipped", detail: `本轮${kind === "claim" ? "盐罐领取" : "盐罐重置"}已由前序入口处理（${outcome.error ? "失败或未确认" : outcome.result.status}），未重复发送`, reused: true };
+    if (outcome.error) throw outcome.error;
+    const result = outcome.result;
+    return { ...result, status: ["completed", "skipped"].includes(result.status) ? "skipped" : result.status,
+      consoleDetail: `本轮${kind === "claim" ? "盐罐领取" : "盐罐重置"}复用前序结果（${result.status}），未重复发送`,
+      detail: `本轮${kind === "claim" ? "盐罐领取" : "盐罐重置"}复用前序结果（${result.status}），未重复发送；${result.detail}`, reused: true };
   }
   const check = () => { if (stopped()) throw stoppedError(); };
   const request = async (cmd, params = {}) => { check(); return send(cmd, params, 5000); };
+  const pause = async ms => {
+    for (let left = ms; left > 0; left -= 100) { check(); await delay(Math.min(left, 100)); }
+    check();
+  };
+  let queryRetries = 0;
+  const readRole = async () => {
+    for (let attempt = 0; ; attempt++) {
+      try { return await request("role_getroleinfo"); }
+      catch (error) {
+        if (error?.stopped || error?.haltDaily || errorCode(error) !== 200400 || attempt >= 2) throw error;
+        queryRetries++;
+        await pause([1500, 3000][attempt]);
+      }
+    }
+  };
   // Install the promise before invoking any asynchronous operation.
   const pending = Promise.resolve().then(async () => {
     check(); await connect(); check();
@@ -51,27 +72,54 @@ export async function runBottleAction({ context, tokenId, kind, send, connect = 
       return { status: "completed", detail: "盐罐计时重置已确认（本轮仅执行一次）" };
     }
     if (kind !== "claim") throw new Error("不支持的盐罐操作");
-    const before = await request("role_getroleinfo");
+    const before = await readRole();
+    const beforeSnapshot = bottleSnapshot(before);
     const preflight = inspectBottleState(before, context.dailyGoal);
     if (preflight.status !== "request") return { ...preflight, detail: `${preflight.detail}；${bottleStateSummary(before)}` };
-    try {
-      await request("bottlehelper_claim");
-      return { status: "completed", detail: "盐罐领取请求已确认成功（本轮仅请求一次）" };
-    } catch (error) {
-      if (error?.stopped || error?.haltDaily) throw error;
-      if (isNoClaimableBottle(error, "bottlehelper_claim")) return { status: "skipped", detail: "服务端明确提示无可领取盐罐" };
-      if (errorCode(error) !== 2000150 || error?.requestCmd && error.requestCmd !== "bottlehelper_claim") throw error;
-      let after, readFailure = "";
-      try { after = await request("role_getroleinfo"); }
-      catch (readError) {
-        if (readError?.stopped || readError?.haltDaily) throw readError;
-        readFailure = `；读回失败：${readError?.message || "无详细原因"}`;
-      }
-      if (context.dailyGoal && inspectBottleState(after, true).status === "skipped") {
-        return { status: "skipped", detail: "盐罐领取返回2000150，但读回确认今日日常目标已完成；未重复领取" };
-      }
-      return { status: "warning", detail: `盐罐领取结果待核验：服务器错误2000150，可领取条件未确认，未自动重试；领取前[${bottleStateSummary(before)}]；领取后[${bottleStateSummary(after)}]${readFailure}` };
+    const previous = previousBottleAttempt(tokenId);
+    let response, rejected;
+    try { response = await request("bottlehelper_claim"); }
+    catch (error) { rejected = error; }
+    const code = rejected ? errorCode(rejected) : 0;
+    const receipt = bottleReceipt(response);
+    rememberBottleAttempt(tokenId, rejected ? "error" : receipt.confirmed ? "receipt" : "pending", code);
+    if (rejected && (rejected.stopped || rejected.haltDaily)) {
+      rejected.message += `；本轮盐罐领取仅发送一次；${previous}；${bottleWireSummary(rejected)}`;
+      throw rejected;
     }
+    if (rejected && isNoClaimableBottle(rejected, "bottlehelper_claim")) {
+      return { status: "skipped", detail: `服务端明确提示无可领取盐罐；${previous}` };
+    }
+    if (rejected && (code !== 2000150 || rejected.requestCmd && rejected.requestCmd !== "bottlehelper_claim")) {
+      rejected.message += `；本轮盐罐领取仅发送一次；领取前[${bottleSnapshotText(beforeSnapshot)}]；${previous}；${bottleWireSummary(rejected)}`;
+      throw rejected;
+    }
+    let after, readFailure = "";
+    // Give the role query its own spacing; never resend the claim after any outcome.
+    try { await pause(1200); after = await readRole(); }
+    catch (readError) {
+      if (readError?.stopped || readError?.haltDaily) {
+        readError.message += `；此前盐罐领取${rejected ? `返回${code}` : "已响应"}，未重新领取；${rejected ? bottleWireSummary(rejected) : receipt.summary}；${previous}`;
+        throw readError;
+      }
+      readFailure = `；读回失败：${readError?.message || "无详细原因"}`;
+    }
+    const afterSnapshot = bottleSnapshot(after);
+    const evidence = `本轮领取请求1次，查询重试${queryRetries}次；${previous}；${rejected ? bottleWireSummary(rejected) : receipt.summary}；领取前[${bottleSnapshotText(beforeSnapshot)}]；领取后[${bottleSnapshotText(afterSnapshot)}]；${bottleChangeText(beforeSnapshot, afterSnapshot)}${readFailure}`;
+    if (rejected) {
+      // The daily goal is not evidence of a reward. Keep every unknown 2000150 visible.
+      return { status: "warning", verificationRequired: true,
+        consoleDetail: "盐罐领取返回2000150，可领取条件未确认，未自动重试；核验信息见PushPlus",
+        detail: `盐罐领取结果待核验：服务器错误2000150，可领取条件未确认，未自动重试；${evidence}` };
+    }
+    if (receipt.confirmed) {
+      return { status: "completed", verificationRequired: false,
+        consoleDetail: "盐罐领取回包含奖励；本轮仅请求一次；奖励及状态摘要见PushPlus",
+        detail: `盐罐领取回包含奖励（不以助手计时判断可领）；${evidence}` };
+    }
+    return { status: "warning", verificationRequired: true,
+      consoleDetail: "盐罐领取已响应，奖励到账待核验；未自动重试；回包摘要见PushPlus",
+      detail: `盐罐领取已响应，奖励到账待核验：尚无匹配请求的明确奖励条目，不能仅凭请求返回认定领到奖励；${evidence}` };
   }).then(result => ({ result }), error => ({ error }));
   context.actions.set(key, pending);
   const outcome = await pending;

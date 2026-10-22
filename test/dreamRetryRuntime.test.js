@@ -52,6 +52,27 @@ test('role read failure does not blindly resend a battle', async () => {
   const h = await run({ read: n => { if (n) throw new Error('read timeout'); return role(); } });
   assert.equal(h.fights, 1); assert.match(h.result.reason, /读取失败/);
 });
+test('200400 on post-fight reads retries only reads and recovers without another fight', async () => {
+  let rejected=0;
+  const h=await run({read:n=>{if(n&&rejected++<2)throw Object.assign(new Error('rate'),{code:200400});return role(1,n?0:100);}});
+  assert.equal(h.fights,1);assert.equal(h.reads,4);assert.equal(h.result.status,'completed');
+  assert.deepEqual(h.logs.filter(v=>v[0]==='状态查询冷却').map(v=>v[1].seconds),[5,10]);
+});
+test('exhausted 200400 read retries stop after four reads without replaying a fight', async () => {
+  const h=await run({read:n=>{if(n)throw Object.assign(new Error('rate'),{code:200400});return role();}});
+  assert.equal(h.fights,1);assert.equal(h.reads,5);assert.equal(h.result.status,'warning');
+  assert.deepEqual(h.logs.filter(v=>v[0]==='状态查询冷却').map(v=>v[1].seconds),[5,10,20]);
+});
+test('stopping during read recovery prevents the next query and fight', async () => {
+  let stop=false;
+  const h=await run({stopped:()=>stop,read:n=>{if(n){stop=true;throw Object.assign(new Error('rate'),{code:200400});}return role();}});
+  assert.equal(h.fights,1);assert.equal(h.reads,2);assert.equal(h.result.status,'stopped');
+});
+test('200400 on a fight is not automatically retried as a read', async () => {
+  let count=0;
+  await assert.rejects(run({fight:()=>{count++;throw Object.assign(new Error('rate'),{code:200400});}}),e=>e.code===200400);
+  assert.equal(count,1);
+});
 test('400340 recovery uses its own budget', async () => {
   const h = await run({ fight: n => { if (n === 1) throw Object.assign(new Error('rate'), { code: 400340 }); return { isWin: false }; } });
   assert.equal(h.fights, 7); assert.equal(h.result.rateRecoveries, 1);

@@ -1,3 +1,5 @@
+import * as hangUpWorkflow from "../src/utils/batch/hangUpWorkflow.js";
+import { getVerificationMetadata } from "../src/utils/batch/taskResult.js";
 import { createBottleTaskContext, runBottleAction } from "../src/utils/batch/bottleWorkflow.js";
 import { dailyConnectionFailure, markDailyConnectionError } from "../src/utils/batch/dailyConnectionPolicy.js";
 import { dailyDreamPreflight, getDreamRound } from "../src/utils/dreamStatePolicy.js";
@@ -9,6 +11,8 @@ import { classifyBatchDailyError } from '../src/utils/batch/dailyErrorPolicy.js'
 import { normalizeConfig } from '../src/utils/autoSchedule/scheduleStorage.js';
 import { getDueState, summarizeEntries } from '../src/utils/autoSchedule/scheduleGuard.js';
 import * as unlocks from '../src/utils/gameFeatureUnlocks.js';
+const fastHangUp = Object.fromEntries(Object.entries(hangUpWorkflow).map(([name, fn]) =>
+ [name, name.startsWith('run') ? options => fn({ ...options, delay: async () => {} }) : fn]));
 const vue = readFileSync(new URL('../src/views/BatchDailyTasks.vue', import.meta.url), 'utf8');
 const flush = () => new Promise(resolve => setImmediate(resolve));
 
@@ -66,7 +70,7 @@ function executorHarness(callbacks, initialStopped = false) {
   const es = vue.indexOf('const executeScheduledTask =');
   const executor = vue.slice(es, vue.indexOf('// 注: boxTypeOptions', es));
   let result;
-  const deps = { createBottleTaskContext, tokens: { value: [{ id: '1' }] }, tokenStatus: { value: {} }, availableTasks: [], summarizeEntries,
+  const deps = { getVerificationMetadata, createBottleTaskContext, tokens: { value: [{ id: '1' }] }, tokenStatus: { value: {} }, availableTasks: [], summarizeEntries,
     buildBatchDailyPushReport: v => v, acquireTaskPreemption: async () => null, verifyTaskDependencies: async () => true,
     selectedTokens: { value: [] }, shouldStop: { value: initialStopped }, isRunning: { value: false }, scheduledExecutionActive: { value: false },
     tokenStore: { closeWebSocketConnectionAsync: async () => {} }, releasePreemptionLease: async () => {}, addLog: () => {},
@@ -96,7 +100,7 @@ function dailyHarness(stopOnCommand, rejectRewards = false) {
   const source = readFileSync(new URL('../src/utils/dailyTaskRunner.js', import.meta.url), 'utf8')
     .replace(/^import[\s\S]*?;\s*/gm, '').replace('export class DailyTaskRunner', 'class DailyTaskRunner');
   class Thursday extends Date { constructor(...args) { super(...(args.length ? args : ['2026-10-15T12:00:00+08:00'])); } getDay() { return 4; } }
-  const injected = { createBottleTaskContext, runBottleAction: opts => runBottleAction({ ...opts, delay: async () => {} }), dailyConnectionFailure, markDailyConnectionError, ...unlocks, dailyDreamPreflight: r => dailyDreamPreflight(r, new Thursday().getTime()), getDreamRound: () => getDreamRound(new Thursday().getTime()), useTokenStore: () => {}, extractDreamBattleTeam: () => ({ 0: 107 }), Date: Thursday };
+  const injected = { ...fastHangUp, createBottleTaskContext, runBottleAction: opts => runBottleAction({ ...opts, delay: async () => {} }), dailyConnectionFailure, markDailyConnectionError, ...unlocks, dailyDreamPreflight: r => dailyDreamPreflight(r, new Thursday().getTime()), getDreamRound: () => getDreamRound(new Thursday().getTime()), useTokenStore: () => {}, extractDreamBattleTeam: () => ({ 0: 107 }), Date: Thursday };
   const Runner = new Function(...Object.keys(injected), source+';return DailyTaskRunner;')(...Object.values(injected));
   let stopped = false; const commands = [], logs = [];
   const tokenStore = { gameTokens: [{ id: 'A' }], sendGetRoleInfo: async () => ({ role: { levelId: 1000, dailyTask: { complete: Object.fromEntries(Array.from({length:20},(_,i)=>[i,-1])) } } }),

@@ -1,3 +1,4 @@
+import { runHangUpShare, runHangUpAddTime, runHangUpLegacy } from "./batch/hangUpWorkflow.js";
 import { createBottleTaskContext, runBottleAction } from "./batch/bottleWorkflow.js";
 import { dailyConnectionFailure, markDailyConnectionError } from "./batch/dailyConnectionPolicy.js";
 import { dailyDreamPreflight, getDreamRound } from "./dreamStatePolicy.js";
@@ -57,6 +58,9 @@ const getTodayBossId = () => {
 export class DailyTaskRunner {
   constructor(tokenStore, delaySettings = null, options = {}) {
     this.tokenStore = tokenStore;
+    this.productionLogs = options.productionLogs === true;
+    this.verboseLogs = false;
+    try { this.verboseLogs = globalThis.localStorage?.getItem("batch_daily_debug_verbose") === "1"; } catch { /* optional diagnostics */ }
     this.sharedBottleTaskContext = options.bottleTaskContext;
     this.delaySettings = delaySettings || {
       commandDelay: 500,
@@ -78,7 +82,10 @@ export class DailyTaskRunner {
         };
   }
 
-  log(message, type = "info") {
+  log(message, type = "info", important = false) {
+    if (this.productionLogs && !this.verboseLogs && !important && type !== "error" &&
+        !(type === "warning" && /待核验|未确认|无法确认|结果未知|未执行|中断|未收到|恢复.*失败/.test(message))) return;
+    if (this.productionLogs) message = `[日常][${this.logAccount || "未知账号"}] ${String(message).replace(/^\[[^\]]+\]\s*/, "")}`;
     if (this.callbacks?.onLog) {
       this.callbacks.onLog({
         time: new Date().toLocaleTimeString(),
@@ -213,6 +220,7 @@ export class DailyTaskRunner {
 
   async run(tokenId, callbacks = {}, customSettings = null) {
     this.callbacks = callbacks;
+    this.logAccount = this.tokenStore.gameTokens?.find(token => token.id === tokenId)?.name || tokenId;
     this.bottleTaskContext = this.sharedBottleTaskContext || createBottleTaskContext({ dailyGoal: true });
     this.checkCancelled();
     const settings = customSettings || this.loadSettings(tokenId); // 优先使用传入的设置
@@ -294,17 +302,27 @@ export class DailyTaskRunner {
 
     const taskList = [];
 
+    // Shared with the outer hangup step; scope is exactly this scheduled chain.
+    const hangUpAction = async (action) => {
+      const outcome = await action({ context: this.bottleTaskContext, tokenId,
+        stopped: () => Boolean(this.callbacks?.shouldStop?.()),
+        isDisconnected: () => ["disconnected", "closed", "error"].includes(this.tokenStore.getWebSocketStatus?.(tokenId)),
+        send: (cmd, params, timeout) => this.executeGameCommand(tokenId, cmd, params, "", timeout),
+        spacingMs: this.delaySettings.commandDelay,
+      });
+      if (["failed", "partial", "stopped"].includes(outcome.status) || outcome.haltDaily) {
+        throw Object.assign(new Error(outcome.detail), { code: outcome.code,
+          requestCmd: outcome.requestCmd, haltDaily: outcome.haltDaily, stopped: outcome.status === "stopped" });
+      }
+      return { taskStatus: outcome.status, detail: outcome.detail,
+        verificationRequired: outcome.verificationRequired, verificationDetails: outcome.verificationDetails };
+    };
+
     // 1. 基础任务
     if (!isTaskCompleted(2)) {
       taskList.push({
         name: "分享一次游戏",
-        execute: () =>
-          this.executeGameCommand(
-            tokenId,
-            "system_mysharecallback",
-            { isSkipShareCard: true, type: 2 },
-            "分享游戏",
-          ),
+        execute: () => hangUpAction(runHangUpShare),
       });
     }
 
@@ -390,18 +408,7 @@ export class DailyTaskRunner {
           this.log("本次已成功领取 5 次挂机奖励", "success");
         },
       });
-      for (let i = 0; i < 4; i++) {
-        taskList.push({
-          name: `挂机加钟 ${i + 1}/4`,
-          execute: () =>
-            this.executeGameCommand(
-              tokenId,
-              "system_mysharecallback",
-              { isSkipShareCard: true, type: 2 },
-              `挂机加钟 ${i + 1}`,
-            ),
-        });
-      }
+      taskList.push({ name: "挂机加钟", execute: () => hangUpAction(runHangUpAddTime) });
     }
 
     // LEGACY_HANGUP_CLAIM_RELEASE_V1
@@ -413,13 +420,7 @@ export class DailyTaskRunner {
     ) {
       taskList.push({
         name: "领取功法残卷",
-        execute: () =>
-          this.executeGameCommand(
-            tokenId,
-            "legacy_claimhangup",
-            {},
-            `领取功法残卷（主线 ${mainStageLevel}）`,
-          ),
+        execute: () => hangUpAction(runHangUpLegacy),
       });
     }
 
@@ -441,7 +442,8 @@ export class DailyTaskRunner {
         stopped: () => Boolean(this.callbacks?.shouldStop?.()),
         send: (cmd, params, timeout) => this.executeGameCommand(tokenId, cmd, params, "", timeout),
       });
-      return { taskStatus: result.status, detail: result.detail };
+      return { taskStatus: result.status, detail: result.detail, consoleDetail: result.consoleDetail,
+        verificationRequired: result.verificationRequired };
     };
     taskList.push({ name: "重置盐罐计时", execute: () => bottleAction("reset") });
     if (!isTaskCompleted(14) && settings.claimBottle) {
@@ -853,7 +855,7 @@ export class DailyTaskRunner {
     let abortReason = "", unexecutedCount = 0;
     for (let i = 0; i < taskList.length; i++) {
       const task = taskList[i];
-      if (this.callbacks?.shouldStop?.()) { stopped = true; break; }
+      if (this.callbacks?.shouldStop?.()) { stopped = true; unexecutedCount = taskList.length - i; break; }
       try {
         const prerequisite = this.errorClassifier && prerequisiteWarnings.get(task.requires);
         if (prerequisite) {
@@ -865,15 +867,16 @@ export class DailyTaskRunner {
         }
         const outcome = await task.execute();
         const status = ["completed", "skipped", "warning"].includes(outcome?.taskStatus) ? outcome.taskStatus : "completed";
-        taskResults.push({ name: task.name, status, ...(status === "warning" ? { warning: outcome.detail } : {}), detail: outcome?.detail });
-        if (outcome?.detail) this.log(`${task.name} - ${outcome.detail}`, status === "warning" ? "warning" : "info");
+        taskResults.push({ name: task.name, status, ...(status === "warning" ? { warning: outcome.detail } : {}), detail: outcome?.detail,
+          ...(typeof outcome?.verificationRequired === "boolean" ? { verificationRequired: outcome.verificationRequired, verificationDetails: outcome.verificationDetails } : {}) });
+        if (outcome?.detail) this.log(`${task.name} - ${outcome.consoleDetail || outcome.detail}`, status === "warning" ? "warning" : "info", outcome.verificationRequired === true || /复用/.test(outcome.detail));
         if (!this.errorClassifier) {
           const progress = Math.floor(((i + 1) / totalTasks) * 100);
           if (this.callbacks?.onProgress) this.callbacks.onProgress(progress);
           await new Promise((resolve) => setTimeout(resolve, this.delaySettings.taskDelay));
         }
       } catch (error) {
-        if (error?.stopped) { stopped = true; break; }
+        if (error?.stopped) { stopped = true; unexecutedCount = taskList.length - i; break; }
         if (dailyConnectionFailure(error, this.tokenStore, tokenId)) {
           unexecutedCount = taskList.length - i - 1;
           abortReason = `结果待核验：${task.name}（${error?.requestCmd || "命令未返回"}）${error?.message || "连接异常"}；停止本轮日常，后续${unexecutedCount}项未执行，未重发超时命令或整轮日常；若已切换阵容，请在游戏内核对`;
@@ -936,12 +939,14 @@ export class DailyTaskRunner {
     const completedResults = taskResults.filter((task) => task.status === "completed");
     const warningTasks = taskResults.filter((task) => task.status === "warning");
     const failedTasks = taskResults.filter((task) => task.status === "failed");
-    if (this.errorClassifier) {
+    const verificationCount = warningTasks.filter(task => typeof task.verificationRequired === "boolean"
+      ? task.verificationRequired : /待核验|未确认|无法确认|结果未知|未执行|中断|未收到/.test(task.warning || task.detail || "")).length;
+    if (this.errorClassifier && !this.productionLogs) {
       this.log(
         `日常处理结束：成功${completedResults.length}项，警告${warningTasks.length}项，失败${failedTasks.length}项`,
         warningTasks.length || failedTasks.length ? "warning" : "success",
       );
-    } else {
+    } else if (!this.productionLogs) {
       this.log("所有任务执行完成", "success");
     }
     return {
@@ -950,6 +955,7 @@ export class DailyTaskRunner {
       abortReason,
       unexecutedCount,
       stopped,
+      verificationCount,
       skippedCount: taskResults.filter((task) => task.status === "skipped").length,
       completedCount: completedResults.length,
       warningCount: warningTasks.length,
@@ -957,6 +963,15 @@ export class DailyTaskRunner {
       warningTasks,
       failedTasks,
       taskResults,
+      observations: (() => {
+        const watched = ["分享一次游戏", "挂机加钟", "领取功法残卷", "重置盐罐计时", "领取盐罐奖励", "免费招募", "领取日常任务奖励", "领取周常任务奖励"];
+        const labels = { completed: "请求正常返回", skipped: "跳过", warning: "警告", failed: "失败" };
+        return watched.map(name => {
+          const entry = taskResults.find(item => item.name === name);
+          if (!entry) return `${name}：${taskList.some(item => item.name === name) ? "未执行（提前停止）" : "本轮未生成"}`;
+          return `${name}：${labels[entry.status] || entry.status}${entry.code == null ? "" : ` [${entry.code}]`}${entry.detail ? `；${entry.detail}` : ""}`;
+        });
+      })(),
     };
   }
 }

@@ -1,3 +1,5 @@
+import * as hangUpWorkflow from "../src/utils/batch/hangUpWorkflow.js";
+import { getVerificationMetadata } from "../src/utils/batch/taskResult.js";
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -9,6 +11,8 @@ import { buildBatchDailyPushReport } from '../src/utils/pushPlusNotifier.js';
 import { summarizeEntries } from '../src/utils/autoSchedule/scheduleGuard.js';
 import { dailyDreamPreflight, getDreamRound } from '../src/utils/dreamStatePolicy.js';
 import * as unlocks from '../src/utils/gameFeatureUnlocks.js';
+const fastHangUp = Object.fromEntries(Object.entries(hangUpWorkflow).map(([name, fn]) =>
+ [name, name.startsWith('run') ? options => fn({ ...options, delay: async () => {} }) : fn]));
 const NOW=Date.parse('2026-10-19T11:22:00+08:00');
 const role=(complete=-1)=>({role:{levelId:6805,roleId:1,dailyTask:{complete:{...Object.fromEntries(Array.from({length:20},(_,i)=>[i,-1])),14:complete}},statistics:{},statisticsTime:{},bottleHelpers:{helperStopTime:NOW/1000+100},dungeon:{beginTime:NOW/1000-86400,battleTeam:{0:{heroId:107,hp:0}}}}});
 const fastAction=opts=>runBottleAction({...opts,delay:async()=>{}});
@@ -21,7 +25,7 @@ test('daily-complete salt claim skips, without interpreting helper expiry as rew
  for(const stop of [0,NOW/1000+10000]){const state=role();state.role.bottleHelpers.helperStopTime=stop;const h=actionHarness({state});assert.equal((await h.run('claim')).status,'skipped');assert.deepEqual(h.calls,['role_getroleinfo']);}
 });
 test('standalone reward claim remains allowed after daily task completion',async()=>{
- const h=actionHarness({dailyGoal:false});assert.equal((await h.run('claim')).status,'completed');assert.equal(h.calls.filter(c=>c==='bottlehelper_claim').length,1);
+ const h=actionHarness({dailyGoal:false});assert.equal((await h.run('claim')).status,'warning');assert.equal(h.calls.filter(c=>c==='bottlehelper_claim').length,1);
 });
 test('missing role/helper state is unverified and sends no claim',async()=>{
  for(const state of [{},{role:{dailyTask:{complete:{14:0}}}}]){const h=actionHarness({state});assert.equal((await h.run('claim')).status,'warning');assert.equal(h.calls.includes('bottlehelper_claim'),false);}
@@ -31,7 +35,7 @@ test('known incomplete daily marker alone is not a reward-ready flag',()=>{
  assert.equal(inspectBottleState(role(0),true).status,'request');
 });
 test('same account concurrent duplicate claim shares one request and one connection',async()=>{
- const h=actionHarness({state:role(0)});const result=await Promise.all([h.run('claim'),h.run('claim')]);assert.deepEqual(result.map(r=>r.status),['completed','skipped']);assert.equal(h.connects,1);assert.equal(h.calls.filter(c=>c==='bottlehelper_claim').length,1);
+ const h=actionHarness({state:role(0)});const result=await Promise.all([h.run('claim'),h.run('claim')]);assert.deepEqual(result.map(r=>r.status),['warning','warning']);assert.equal(h.connects,1);assert.equal(h.calls.filter(c=>c==='bottlehelper_claim').length,1);
 });
 test('same-chain reset is performed once; new scope permits next scheduled run',async()=>{
  const h=actionHarness();assert.equal((await h.run('reset')).status,'completed');assert.equal((await h.run('reset')).status,'skipped');assert.deepEqual(h.calls,['bottlehelper_stop','bottlehelper_start']);
@@ -41,11 +45,11 @@ test('accounts never share a claim result',async()=>{
  const h=actionHarness({state:role(0)});await h.run('claim');await fastAction({context:h.context,tokenId:'B',kind:'claim',send:h.send});assert.equal(h.calls.filter(c=>c==='bottlehelper_claim').length,2);
 });
 test('2000150 with incomplete or unknown readback is warning with bounded diagnostic fields',async()=>{
- for(const after of [role(0),{}]){const h=actionHarness({state:role(0),after,reject:Object.assign(new Error('服务器错误: 2000150 - 未知错误'),{code:2000150,config:{token:'SECRET'}})});const r=await h.run('claim');assert.equal(r.status,'warning');assert.match(r.detail,/2000150.*未确认/);assert.doesNotMatch(r.detail,/SECRET/);assert.equal(h.calls.filter(c=>c==='bottlehelper_claim').length,1);assert.equal((await h.run('claim')).status,'skipped');}
+ for(const after of [role(0),{}]){const h=actionHarness({state:role(0),after,reject:Object.assign(new Error('服务器错误: 2000150 - 未知错误'),{code:2000150,config:{token:'SECRET'}})});const r=await h.run('claim');assert.equal(r.status,'warning');assert.match(r.detail,/2000150.*未确认/);assert.doesNotMatch(r.detail,/SECRET/);assert.equal(h.calls.filter(c=>c==='bottlehelper_claim').length,1);assert.equal((await h.run('claim')).status,'warning');}
  assert.doesNotMatch(bottleStateSummary({role:{token:'SECRET',bottleHelpers:{token:'SECRET'},dailyTask:{complete:{14:0}}}}),/SECRET/);
 });
-test('2000150 skips only if daily goal readback proves completion',async()=>{
- const error=Object.assign(new Error('server rejected'),{code:2000150});const h=actionHarness({state:role(0),after:role(),reject:error});assert.equal((await h.run('claim')).status,'skipped');
+test('2000150 stays unverified even if the daily goal becomes complete',async()=>{
+ const error=Object.assign(new Error('server rejected'),{code:2000150});const h=actionHarness({state:role(0),after:role(),reject:error});assert.equal((await h.run('claim')).status,'warning');
  const standalone=actionHarness({dailyGoal:false,state:role(0),after:role(),reject:error});assert.equal((await standalone.run('claim')).status,'warning');
 });
 test('numeric 2000150 is never globally classified as ignored',()=>{
@@ -53,18 +57,18 @@ test('numeric 2000150 is never globally classified as ignored',()=>{
 });
 test('other business codes and command mismatches remain errors',async()=>{
  for(const [code,cmd]of [[3500020,'bottlehelper_claim'],[400340,'bottlehelper_claim'],[2000150,'other']]){
- const error=Object.assign(new Error('real server rejection'),{code,requestCmd:cmd});const h=actionHarness({state:role(0),reject:error});await assert.rejects(h.run('claim'),e=>e===error);assert.equal((await h.run('claim')).status,'skipped');assert.equal(h.calls.filter(c=>c==='bottlehelper_claim').length,1);}
+ const error=Object.assign(new Error('real server rejection'),{code,requestCmd:cmd});const h=actionHarness({state:role(0),reject:error});await assert.rejects(h.run('claim'),e=>e===error);await assert.rejects(h.run('claim'),e=>e===error);assert.equal(h.calls.filter(c=>c==='bottlehelper_claim').length,1);}
 });
 test('stop between salt stop/start prevents restart and surfaces stopped',async()=>{
  let stopped=false;const calls=[];await assert.rejects(fastAction({context:createBottleTaskContext(),tokenId:'a',kind:'reset',stopped:()=>stopped,send:async c=>{calls.push(c);stopped=true;}}),e=>e.stopped);assert.deepEqual(calls,['bottlehelper_stop']);
 });
 test('failed restart is not retried by another button in the same chain',async()=>{
  const context=createBottleTaskContext(),calls=[];const opts={context,tokenId:'a',kind:'reset',send:async c=>{calls.push(c);if(c==='bottlehelper_start')throw new Error('timeout');}};
- await assert.rejects(fastAction(opts),/停止计时已确认/);assert.equal((await fastAction(opts)).status,'skipped');assert.equal(calls.length,2);
+ await assert.rejects(fastAction(opts),/停止计时已确认/);await assert.rejects(fastAction(opts),/停止计时已确认/);assert.equal(calls.length,2);
 });
 const read=p=>readFileSync(new URL('../src/'+p,import.meta.url),'utf8');
 const strip=s=>s.replace(/^import\s[\s\S]*?from\s*["'][^"']+["'];\s*/gm,'').replace('export class DailyTaskRunner','class DailyTaskRunner');
-const deps={...unlocks,createBottleTaskContext,runBottleAction:fastAction,dailyConnectionFailure,markDailyConnectionError,useTokenStore:()=>{},extractDreamBattleTeam:()=>({0:107}),dailyDreamPreflight:r=>dailyDreamPreflight(r,NOW),getDreamRound:()=>getDreamRound(NOW),setTimeout:cb=>{cb();return 0;}};
+const deps={...fastHangUp,...unlocks,createBottleTaskContext,runBottleAction:fastAction,dailyConnectionFailure,markDailyConnectionError,useTokenStore:()=>{},extractDreamBattleTeam:()=>({0:107}),dailyDreamPreflight:r=>dailyDreamPreflight(r,NOW),getDreamRound:()=>getDreamRound(NOW),setTimeout:cb=>{cb();return 0;}};
 const Runner=new Function(...Object.keys(deps),strip(read('utils/dailyTaskRunner.js'))+';return DailyTaskRunner;')(...Object.values(deps));
 function dailyHarness({context,complete=-1,failCommand,failError,disconnect=false,presetFailure=false}={}){
  const calls=[],logs=[],state=role(complete);let connected=true;
@@ -104,7 +108,7 @@ test('manual stop is not misclassified as a connection failure',()=>{
 });
 test('new report includes version and task counts, while ordinary warning text remains hidden',()=>{
  const p=buildBatchDailyPushReport({taskName:'t',startedAt:NOW,finishedAt:NOW+47000,selectedTaskCount:4,accounts:[{name:'A',status:'partial',completedCount:2,totalCount:4,taskCounts:{completed:2,warning:1,failed:1},warnings:['ROUTINE_HIDDEN'],exceptions:['real failure']}]});
- const text=JSON.stringify(p);for(const value of ['20261019.1','完成2','跳过0','警告1','异常1','real failure'])assert.ok(text.includes(value));assert.equal(text.includes('ROUTINE_HIDDEN'),false);
+ const text=JSON.stringify(p);for(const value of ['20261023.1','完成2','跳过0','警告1','异常1','real failure'])assert.ok(text.includes(value));assert.equal(text.includes('ROUTINE_HIDDEN'),false);
 });
 // Exercise the actual Vue execution boundary: contexts must be shared within a run,
 // recreated for the next run, and work for both automatic and custom task orders.
@@ -113,7 +117,7 @@ test('actual Vue scheduler forwards one fresh salt scope through all selected ta
  const start=vue.indexOf('const SCHEDULED_TERMINAL_STATUSES'), collector=vue.slice(start,vue.indexOf('const createScopedScheduledTaskFunctions',start));
  const at=vue.indexOf('const executeScheduledTask ='),executor=vue.slice(at,vue.indexOf('// 注: boxTypeOptions',at));
  const contexts=[],states=[];
- const injected={createBottleTaskContext,tokens:{value:[{id:'A'}]},tokenStatus:{value:{}},availableTasks:[],summarizeEntries,buildBatchDailyPushReport:v=>v,acquireTaskPreemption:async()=>null,verifyTaskDependencies:async()=>true,selectedTokens:{value:[]},shouldStop:{value:false},isRunning:{value:false},scheduledExecutionActive:{value:false},tokenStore:{closeWebSocketConnectionAsync:async()=>{}},releasePreemptionLease:async()=>{},addLog(){},isAutoTaskOpen:()=>true,isbaokuActivityOpen:{value:true},ismengjingActivityOpen:{value:true},isCarActivityOpen:{value:true},isarenaActivityOpen:{value:true},isWeirdTowerActivityOpen:{value:true},enqueuePushPlusNotification:async()=>({status:'disabled'}),resolveScheduledTaskFunction:(name,opts)=>async()=>{contexts.push(opts.bottleTaskContext);opts.tokenStatusRef.value.A='completed';}};
+ const injected={getVerificationMetadata,createBottleTaskContext,tokens:{value:[{id:'A'}]},tokenStatus:{value:{}},availableTasks:[],summarizeEntries,buildBatchDailyPushReport:v=>v,acquireTaskPreemption:async()=>null,verifyTaskDependencies:async()=>true,selectedTokens:{value:[]},shouldStop:{value:false},isRunning:{value:false},scheduledExecutionActive:{value:false},tokenStore:{closeWebSocketConnectionAsync:async()=>{}},releasePreemptionLease:async()=>{},addLog(){},isAutoTaskOpen:()=>true,isbaokuActivityOpen:{value:true},ismengjingActivityOpen:{value:true},isCarActivityOpen:{value:true},isarenaActivityOpen:{value:true},isWeirdTowerActivityOpen:{value:true},enqueuePushPlusNotification:async()=>({status:'disabled'}),resolveScheduledTaskFunction:(name,opts)=>async()=>{contexts.push(opts.bottleTaskContext);opts.tokenStatusRef.value.A='completed';}};
  const run=new Function(...Object.keys(injected),collector+executor+';return executeScheduledTask;')(...Object.values(injected));
  for(const autoWeekly of [true,false])await run({name:'t',selectedTokens:['A'],selectedTasks:['startBatch','resetBottles','batchlingguanzi']},{scheduled:true,autoWeekly,onResult:r=>states.push(r)});
  assert.equal(contexts.length,6);assert.equal(contexts[0],contexts[1]);assert.equal(contexts[1],contexts[2]);assert.notEqual(contexts[0],contexts[3]);assert.equal(contexts[0].dailyGoal,true);assert.ok(states.every(r=>r.status==='completed'));
@@ -121,7 +125,7 @@ test('actual Vue scheduler forwards one fresh salt scope through all selected ta
 test('actual Vue startBatch never retries an ambiguous runner timeout',async()=>{
  const start=vue.indexOf('const startBatch ='),end=vue.indexOf('const stopBatch =',start),code=vue.slice(start,end);let runs=0,connects=0;
  class TimeoutRunner {async run(){runs++;throw Object.assign(new Error('请求超时: role_getroleinfo'),{haltDaily:true});}}
- const injected={createBottleTaskContext,dailyConnectionFailure,classifyBatchDailyError,DailyTaskRunner:TimeoutRunner,selectedTokens:{value:['A']},tokens:{value:[{id:'A',name:'A'}]},tokenStatus:{value:{}},isRunning:{value:false},scheduledExecutionActive:{value:true},shouldStop:{value:false},ensureConnection:async()=>{connects++;},batchSettings:{maxActive:3},tokenStore:{getWebSocketStatus:()=> 'connected',closeWebSocketConnectionAsync:async()=>{}},releaseConnectionSlot(){},connectionQueue:{active:0},addLog(){},currentRunningTokenId:{value:null},message:{success(){},warning(){}},setTimeout:cb=>{cb();return 0;}};
+ const injected={getVerificationMetadata,createBottleTaskContext,dailyConnectionFailure,classifyBatchDailyError,DailyTaskRunner:TimeoutRunner,selectedTokens:{value:['A']},tokens:{value:[{id:'A',name:'A'}]},tokenStatus:{value:{}},isRunning:{value:false},scheduledExecutionActive:{value:true},shouldStop:{value:false},ensureConnection:async()=>{connects++;},batchSettings:{maxActive:3},tokenStore:{getWebSocketStatus:()=> 'connected',closeWebSocketConnectionAsync:async()=>{}},releaseConnectionSlot(){},connectionQueue:{active:0},addLog(){},currentRunningTokenId:{value:null},message:{success(){},warning(){}},setTimeout:cb=>{cb();return 0;}};
  const run=new Function(...Object.keys(injected),code+';return startBatch;')(...Object.values(injected));const result=await run();assert.equal(runs,1);assert.equal(connects,1);assert.equal(result[0].status,'warning');assert.match(result[0].warnings[0],/未重跑整轮/);
 });
 test('a disconnected account does not stop other accounts in a shared daily scope',async()=>{

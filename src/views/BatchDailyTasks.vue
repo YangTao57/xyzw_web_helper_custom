@@ -3116,6 +3116,7 @@ import {
 } from "vue";
 import AutoWeeklyPanel from "@/components/Batch/AutoWeeklyPanel.vue";
 import { getActivityCycle, getGameNow, isAutoTaskOpen } from "@/utils/autoSchedule/activityCycle.js";
+import { getVerificationMetadata } from "@/utils/batch/taskResult.js";
 import { summarizeEntries } from "@/utils/autoSchedule/scheduleGuard.js";
 import { useAutoSchedule } from "@/utils/autoSchedule/useAutoSchedule.js";
 import { useTokenStore, gameTokens, tokenGroups } from "@/stores/tokenStore";
@@ -5052,6 +5053,14 @@ const createScheduledReportCollector = (task, startedAt) => {
     availableTasks.map((item) => [item.value, item.label]),
   );
   const accounts = new Map();
+  const runId = `${Number(startedAt).toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+  let executionClient = "临时执行端";
+  try {
+    const key = "xyzw_report_client_v1";
+    const saved = globalThis.localStorage?.getItem(key);
+    executionClient = /^client-[a-z0-9]{6,16}$/.test(saved || "") ? saved : `client-${Math.random().toString(36).slice(2, 12)}`;
+    globalThis.localStorage?.setItem(key, executionClient);
+  } catch { /* Browser storage is optional. */ }
 
   tokenIds.forEach((tokenId) => {
     const token = tokens.value.find((item) => String(item.id) === tokenId);
@@ -5067,7 +5076,7 @@ const createScheduledReportCollector = (task, startedAt) => {
     });
   });
 
-  const update = (taskName, tokenId, status, details = [], warnings = []) => {
+  const update = (taskName, tokenId, status, details = [], warnings = [], metadata = {}) => {
     const account = accounts.get(String(tokenId));
     if (!account || !account.tasks.has(taskName)) return;
     const normalizedDetails = (Array.isArray(details) ? details : [details])
@@ -5076,6 +5085,8 @@ const createScheduledReportCollector = (task, startedAt) => {
     account.tasks.set(taskName, {
       status: String(status || "failed"),
       details: normalizedDetails,
+      observations: (Array.isArray(metadata.observations) ? metadata.observations : []).map(String).filter(Boolean),
+      ...getVerificationMetadata({ status, details: normalizedDetails, warnings, ...metadata }),
       warnings: (Array.isArray(warnings) ? warnings : [warnings])
         .map((item) => String(item || "").trim())
         .filter(Boolean),
@@ -5103,9 +5114,9 @@ const createScheduledReportCollector = (task, startedAt) => {
   const createStatusRef = (taskName) => {
     const state = {};
     return {
-      recordResult(tokenId, status, details = [], warnings = []) {
+      recordResult(tokenId, status, details = [], warnings = [], metadata = {}) {
         state[tokenId] = status; tokenStatus.value[tokenId] = status;
-        update(taskName, tokenId, status, details, warnings);
+        update(taskName, tokenId, status, details, warnings, metadata);
       },
       value: new Proxy(state, {
         get(target, property) {
@@ -5137,6 +5148,7 @@ const createScheduledReportCollector = (task, startedAt) => {
         accountResult.status || "warning",
         accountResult.details || accountResult.exceptions || [],
         accountResult.warnings || [],
+        accountResult,
       );
     });
   };
@@ -5160,7 +5172,7 @@ const createScheduledReportCollector = (task, startedAt) => {
     const reportAccounts = [...accounts.values()].map((account) => {
       const entries = [...account.tasks.entries()];
       const completedCount = entries.filter(([, entry]) =>
-        ["completed", "skipped"].includes(entry.status),
+        ["completed", "skipped"].includes(entry.status) && !entry.verificationRequired,
       ).length;
       const abnormalEntries = entries.filter(([, entry]) =>
         ["partial", "failed", "stopped", "unavailable"].includes(
@@ -5192,11 +5204,26 @@ const createScheduledReportCollector = (task, startedAt) => {
         exceptions,
         warnings,
         warningCount: warnings.length,
+        observations: entries.flatMap(([taskName, entry]) => {
+          const label = taskLabels.get(taskName) || taskName;
+          const watched = /盐罐|罐子|挂机|加钟|残卷|爬塔|梦境/.test(label);
+          const resultLabels = { completed: "完成", skipped: "跳过", warning: "警告/待核验", partial: "部分异常", failed: "失败", stopped: "停止", unavailable: "账号异常" };
+          const lines = [...(entry.observations || [])];
+          if (watched && ["completed", "skipped"].includes(entry.status)) lines.push(...entry.details);
+          return [`${label}：${entry.verificationRequired ? "含待核验" : resultLabels[entry.status] || entry.status}`,
+            ...[...new Set(lines)].map(line => `${label}｜${line}`)];
+        }),
+        unverifiedWarningCount: entries.filter(([, entry]) => entry.status === "warning" && entry.verificationRequired).length,
         taskCounts: entries.reduce((counts, [, entry]) => {
           counts[entry.status] = (counts[entry.status] || 0) + 1;
           return counts;
         }, {}),
-        verificationDetails: warnings.filter(detail => /待核验/.test(detail)),
+        verificationRequired: entries.some(([, entry]) => entry.verificationRequired),
+        verificationCount: entries.filter(([, entry]) => entry.verificationRequired).length,
+        verificationDetails: [...new Set(entries.flatMap(([taskName, entry]) => {
+          const label = taskLabels.get(taskName) || taskName;
+          return (entry.verificationDetails || []).map(detail => `${label}（${detail}）`);
+        }))],
       };
     });
 
@@ -5205,6 +5232,8 @@ const createScheduledReportCollector = (task, startedAt) => {
       startedAt,
       finishedAt: Date.now(),
       selectedTaskCount: taskNames.length,
+      runId, executionClient,
+      taskOrder: taskNames.map(name => taskLabels.get(name) || name),
       accounts: reportAccounts,
     });
   };
@@ -6957,6 +6986,7 @@ const startBatch = async (options = {}) => {
 
     statusRef.value[tokenId] = "running";
 
+    const accountStartedAt = Date.now();
     let retryCount = 0;
     const MAX_RETRIES = 1;
     let success = false;
@@ -6964,6 +6994,8 @@ const startBatch = async (options = {}) => {
     let exceptions = [];
     let warnings = [];
     let executionFinished = false;
+    let observations = [];
+    let queueMs = 0, activeStartedAt = null;
     let runCounts = { completedCount: 0, warningCount: 0, failedCount: 0 };
 
     while (retryCount <= MAX_RETRIES && !success) {
@@ -6973,7 +7005,7 @@ const startBatch = async (options = {}) => {
         if (retryCount === 0) {
           addLog({
             time: new Date().toLocaleTimeString(),
-            message: `=== 开始执行: ${tokenName} ===`,
+            message: `[日常][${tokenName}] 开始`,
             type: "info",
           });
         } else {
@@ -6985,12 +7017,14 @@ const startBatch = async (options = {}) => {
         }
 
         await ensureConnection(tokenId);
+        activeStartedAt = Date.now();
+        queueMs = activeStartedAt - accountStartedAt;
 
         // Create runner with delay settings
         const runner = new DailyTaskRunner(tokenStore, {
           commandDelay: batchSettings.commandDelay,
           taskDelay: batchSettings.taskDelay,
-        }, { classifyError: classifyBatchDailyError, bottleTaskContext });
+        }, { classifyError: classifyBatchDailyError, bottleTaskContext, productionLogs: true });
 
         // Run tasks
         const runResult = await runner.run(tokenId, {
@@ -7011,10 +7045,14 @@ const startBatch = async (options = {}) => {
           `${taskResult.name}${taskResult.code == null ? "" : ` [${taskResult.code}]`}：${taskResult.warning}`,
         );
         executionFinished = true;
+        observations = [...(runResult?.observations || [])];
         runCounts = {
           completedCount: runResult?.completedCount || 0,
           warningCount: runResult?.warningCount || 0,
           failedCount: runResult?.failedCount || 0,
+          skippedCount: runResult?.skippedCount || 0,
+          verificationCount: runResult?.verificationCount || 0,
+          unexecutedCount: runResult?.unexecutedCount || 0,
         };
         if (runResult?.aborted) {
           exceptions.push(runResult.abortReason);
@@ -7026,8 +7064,8 @@ const startBatch = async (options = {}) => {
         statusRef.value[tokenId] = accountStatus;
         addLog({
           time: new Date().toLocaleTimeString(),
-          message: `=== ${tokenName} 日常处理结束：成功${runCounts.completedCount}项，警告${runCounts.warningCount}项，失败${runCounts.failedCount}项 ===`,
-          type: accountStatus === "completed" ? "success" : "warning",
+          message: `[日常][${tokenName}] ${runResult?.stopped ? "已停止" : runResult?.aborted ? "已中止" : "结束"}：完成${runCounts.completedCount} 跳过${runCounts.skippedCount} 普通警告${Math.max(0, runCounts.warningCount - runCounts.verificationCount)} 待核验${runCounts.verificationCount} 异常${runCounts.failedCount}${runCounts.unexecutedCount ? ` 未执行${runCounts.unexecutedCount}` : ""}；耗时${Math.round((Date.now() - accountStartedAt) / 1000)}秒`,
+          type: ["partial", "failed"].includes(accountStatus) ? "error" : accountStatus === "completed" ? "success" : "warning",
         });
       } catch (error) {
         if (error?.stopped || shouldStop.value) {
@@ -7088,11 +7126,7 @@ const startBatch = async (options = {}) => {
           tokenStore.closeWebSocketConnection(tokenId);
         }
         releaseConnectionSlot(tokenId);
-        addLog({
-          time: new Date().toLocaleTimeString(),
-          message: `${tokenName} 连接已关闭  (队列: ${connectionQueue.active}/${batchSettings.maxActive})`,
-          type: "info",
-        });
+
       }
     }
 
@@ -7109,6 +7143,11 @@ const startBatch = async (options = {}) => {
       exceptions,
       warnings,
       executionFinished,
+      observations: [
+        `子项：完成${runCounts.completedCount || 0}，跳过${runCounts.skippedCount || 0}，普通警告${Math.max(0, (runCounts.warningCount || 0) - (runCounts.verificationCount || 0))}，待核验${runCounts.verificationCount || 0}，异常${runCounts.failedCount || 0}，未执行${runCounts.unexecutedCount || 0}`,
+        `总耗时${Math.round((Date.now() - accountStartedAt) / 1000)}秒；连接前等待及建连${Math.round(queueMs / 1000)}秒；连接后${activeStartedAt === null ? "未开始" : `${Math.round((Date.now() - activeStartedAt) / 1000)}秒`}`,
+        ...observations,
+      ],
       ...runCounts,
     };
   });

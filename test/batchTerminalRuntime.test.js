@@ -1,3 +1,5 @@
+import * as hangUpWorkflow from "../src/utils/batch/hangUpWorkflow.js";
+import { getVerificationMetadata } from "../src/utils/batch/taskResult.js";
 import { createBottleTaskContext, runBottleAction } from "../src/utils/batch/bottleWorkflow.js";
 import { dailyConnectionFailure, markDailyConnectionError } from "../src/utils/batch/dailyConnectionPolicy.js";
 import test from 'node:test';
@@ -8,11 +10,13 @@ import * as results from '../src/utils/batch/taskResult.js';
 import * as unlocks from '../src/utils/gameFeatureUnlocks.js';
 import { summarizeEntries } from '../src/utils/autoSchedule/scheduleGuard.js';
 import { buildBatchDailyPushReport } from '../src/utils/pushPlusNotifier.js';
+const fastHangUp = Object.fromEntries(Object.entries(hangUpWorkflow).map(([name, fn]) =>
+ [name, name.startsWith('run') ? options => fn({ ...options, delay: async () => {} }) : fn]));
 const read = p => readFileSync(new URL('../src/'+p, import.meta.url), 'utf8');
 const strip = s => s.replace(/^import\s[\s\S]*?from\s*["'][^"']+["'];\s*/gm, '').replace(/export (function|const)/g,'$1');
 function collector() {
  const vue=read('views/BatchDailyTasks.vue'), begin=vue.indexOf('const SCHEDULED_TERMINAL_STATUSES');
- const injected={tokens:{value:[{id:'a',name:'A'}]},tokenStatus:{value:{}},availableTasks:[],summarizeEntries,buildBatchDailyPushReport:v=>v};
+ const injected={getVerificationMetadata,tokens:{value:[{id:'a',name:'A'}]},tokenStatus:{value:{}},availableTasks:[],summarizeEntries,buildBatchDailyPushReport:v=>v};
  return new Function(...Object.keys(injected),vue.slice(begin,vue.indexOf('const createScopedScheduledTaskFunctions',begin))+';return createScheduledReportCollector;')(...Object.values(injected))({name:'test',selectedTokens:['a'],selectedTasks:['task']},0);
 }
 test('collector gives an accurate reason for a previously failed task with no details',()=>{
@@ -31,7 +35,7 @@ test('collector stores thrown reason and structured result details',()=>{
  c.applyTaskResult('task',[{tokenId:'a',status:'partial',details:['specific']}]);assert.deepEqual(c.snapshot().entries[0].details,['specific']);
 });
 function taskFactory(name, file) {
- const injected={createBottleTaskContext,runBottleAction,...results,...unlocks,createWeirdTowerIntegrated:()=>({}),getTowerActId:()=>1,normalizeWeirdTowerMaxClimb:v=>v,setTimeout:cb=>{cb();return 0;}};
+ const injected={...fastHangUp,getVerificationMetadata,createBottleTaskContext,runBottleAction,dailyConnectionFailure,...results,...unlocks,createWeirdTowerIntegrated:()=>({}),getTowerActId:()=>1,normalizeWeirdTowerMaxClimb:v=>v,setTimeout:cb=>{cb();return 0;}};
  return new Function(...Object.keys(injected),strip(read('utils/batch/'+file))+';return '+name+';')(...Object.values(injected));
 }
 function deps(overrides={}) {

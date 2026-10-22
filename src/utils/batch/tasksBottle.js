@@ -5,10 +5,10 @@ import { createBottleTaskContext, runBottleAction } from "./bottleWorkflow.js";
 export function createTasksBottle(deps) {
   const { selectedTokens, tokens, tokenStatus, isRunning, shouldStop, ensureConnection,
     releaseConnectionSlot, tokenStore, addLog, currentRunningTokenId } = deps;
-  const report = (id, status, detail) => {
-    recordTaskResult(tokenStatus, id, status, [detail], status === "warning" ? [detail] : []);
+  const report = (id, status, detail, result = {}) => {
+    recordTaskResult(tokenStatus, id, status, [detail], status === "warning" ? [detail] : [], result);
     const name = tokens.value.find(t => t.id === id)?.name || id;
-    addLog({ time: new Date().toLocaleTimeString(), message: `[盐罐][${name}] ${detail}`,
+    addLog({ time: new Date().toLocaleTimeString(), message: `[盐罐][${name}] ${result.consoleDetail || detail}`,
       type: status === "failed" ? "error" : status === "warning" ? "warning" : "info" });
   };
   const run = async kind => {
@@ -30,7 +30,7 @@ export function createTasksBottle(deps) {
             connect: async () => { await ensureConnection(tokenId); connected = true; },
             send: (cmd, params, timeout) => tokenStore.sendMessageWithPromise(tokenId, cmd, params, timeout),
           });
-          report(tokenId, result.status, result.detail);
+          report(tokenId, result.status, result.detail, result);
         } catch (error) {
           const result = taskErrorResult(error);
           report(tokenId, result.status, result.detail);

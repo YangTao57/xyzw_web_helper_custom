@@ -133,6 +133,14 @@ const dreamDiagnosticServerError = (packet, promiseData, requestSeq, matchMode) 
   return error;
 };
 const dreamDiagnosticAttach = (body, packet, promiseData, requestSeq, matchMode) => {
+  // Salt diagnostics only: preserve matching rules and never attach request bodies.
+  if (promiseData.originalCmd === "bottlehelper_claim" && body && typeof body === "object") {
+    try {
+      Object.defineProperty(body, "__bottleDiagnostic", { configurable: true, enumerable: false,
+        value: { requestCmd: promiseData.originalCmd, responseCmd: packet.cmd,
+          requestSeq: Number(requestSeq), resp: packet.resp, code: packet.code, matchMode } });
+    } catch (_) { /* Frozen responses remain unchanged and will be reported as unverified. */ }
+  }
   if (!dreamV4WireCommands.has(promiseData.originalCmd) || !body || typeof body !== "object") return body;
   try {
     Object.defineProperty(body, "__dreamDiagnostic", {

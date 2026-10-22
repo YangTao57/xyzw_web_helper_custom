@@ -91,7 +91,7 @@ export function createTasksTower(deps) {
 
   const report = (id, status, detail, warnings = []) => {
     recordTaskResult(tokenStatus, id, status, [detail], warnings);
-    addLog({ time: new Date().toLocaleTimeString(), message: `[${id}] ${detail}`,
+    addLog({ time: new Date().toLocaleTimeString(), message: `[爬塔][${tokens.value.find(token => token.id === id)?.name || id}] ${detail}`,
       type: ["failed", "partial"].includes(status) ? "error" : ["warning", "stopped"].includes(status) ? "warning" : "info" });
   };
 
@@ -112,9 +112,39 @@ export function createTasksTower(deps) {
         const settings = (loadSettings && loadSettings(tokenId)) || currentSettings;
         let originalFormation, switched = false, count = 0, recoveries = 0;
         let status = "warning", detail = "爬塔结果待核验";
+        let stage = "连接", queryRecoveries = 0;
+        const name = tokens.value.find(token => token.id === tokenId)?.name || tokenId;
+        const pause = async ms => {
+          for (let left = ms; left > 0; left -= 100) {
+            if (shouldStop.value) throw Object.assign(new Error("手动停止"), { stopped: true });
+            await new Promise(resolve => setTimeout(resolve, Math.min(left, 100)));
+          }
+          if (shouldStop.value) throw Object.assign(new Error("手动停止"), { stopped: true });
+        };
+        const send = async (cmd, params = {}) => {
+          stage = cmd;
+          return tokenStore.sendMessageWithPromise(tokenId, cmd, params, 5000);
+        };
+        const readOnly = async (cmd, read) => {
+          const waits = [5000, 10000, 20000];
+          for (let retry = 0; ; retry++) {
+            if (shouldStop.value) throw Object.assign(new Error("手动停止"), { stopped: true });
+            stage = cmd;
+            try { return await read(); }
+            catch (error) {
+              const code = Number(error?.code) || Number(String(error?.message || "").match(/服务器错误\s*[:：]\s*(\d+)/)?.[1]);
+              if (shouldStop.value) throw Object.assign(new Error("手动停止"), { stopped: true });
+              if (code !== 200400 || retry >= waits.length) throw error;
+              queryRecoveries++;
+              addLog({ time: new Date().toLocaleTimeString(), type: "warning",
+                message: `[爬塔][${name}] ${cmd} 查询收到200400，${waits[retry] / 1000}秒后仅重试查询（${retry + 1}/3）；已确认${count}场，不重发战斗` });
+              await pause(waits[retry]);
+            }
+          }
+        };
         const unknown = message => Object.assign(new Error(message), { unconfirmed: true });
         const readTower = async () => {
-          const tower = (await tokenStore.sendGetRoleInfo(tokenId))?.role?.tower;
+          const tower = (await readOnly("role_getroleinfo", () => tokenStore.sendGetRoleInfo(tokenId)))?.role?.tower;
           if (!tower || tower.id == null || tower.energy == null || !Number.isFinite(Number(tower.id)) || !Number.isFinite(Number(tower.energy)) || Number(tower.id) < 0 || Number(tower.energy) < 0) {
             throw unknown("爬塔结果待核验：缺少有效塔层或体力，停止请求");
           }
@@ -123,33 +153,35 @@ export function createTasksTower(deps) {
         try {
           await ensureConnection(tokenId);
           if (shouldStop.value) { status = "stopped"; detail = "手动停止"; return; }
-          await tokenStore.sendMessageWithPromise(tokenId, "tower_getinfo", {}, 5000);
+          await readOnly("tower_getinfo", () => send("tower_getinfo"));
           let tower = await readTower();
           if (tower.energy === 0) { status = "skipped"; detail = "爬塔体力为 0，无需执行"; return; }
-          const team = await tokenStore.sendMessageWithPromise(tokenId, "presetteam_getinfo", {}, 5000);
+          const team = await readOnly("presetteam_getinfo", () => send("presetteam_getinfo"));
           originalFormation = Number(team?.presetTeamInfo?.useTeamId);
           const desired = Number(settings.towerFormation);
           if (!Number.isInteger(originalFormation) || originalFormation <= 0 || !Number.isInteger(desired) || desired <= 0) throw unknown("阵容信息待核验，停止爬塔");
           if (originalFormation !== desired) {
             // A timed-out switch may have been accepted; always attempt restoration.
             switched = true;
-            await tokenStore.sendMessageWithPromise(tokenId, "presetteam_saveteam", { teamId: desired }, 5000);
+            await send("presetteam_saveteam", { teamId: desired });
           }
           while (tower.energy > 0 && count < 100 && !shouldStop.value) {
             const before = tower;
             let response;
             try {
-              response = await tokenStore.sendMessageWithPromise(tokenId, "fight_starttower", {}, 5000);
+              response = await send("fight_starttower");
             } catch (error) {
               const code = Number(error?.code) || Number(String(error?.message || "").match(/(?:服务器错误[:：]\s*|^)(200400|1500040)(?:\D|$)/)?.[1]);
               if (![200400, 1500040].includes(code) || recoveries >= 3) throw error;
               recoveries++;
+              addLog({ time: new Date().toLocaleTimeString(), type: "warning",
+                message: `[爬塔][${name}] fight_starttower 返回${code}；战斗恢复${recoveries}/3；已确认${count}场，冷却后核对状态` });
               if (code === 1500040) {
                 const rewardId = Math.floor(tower.id / 10);
                 if (rewardId <= 0) throw error;
-                await tokenStore.sendMessageWithPromise(tokenId, "tower_claimreward", { rewardId }, 5000);
+                await send("tower_claimreward", { rewardId });
               }
-              await new Promise(r => setTimeout(r, code === 200400 ? 5000 : 3000));
+              await pause(code === 200400 ? 5000 : 3000);
               tower = await readTower();
               continue;
             }
@@ -159,11 +191,11 @@ export function createTasksTower(deps) {
             if (typeof response?.isWin !== "boolean" && typeof response?.battleData?.isWin !== "boolean" && !(tower.id > before.id || tower.energy < before.energy)) throw unknown("爬塔战斗结果待核验：回包无胜负且读回状态未推进，未继续请求");
           }
           status = shouldStop.value ? "stopped" : "completed";
-          detail = `${shouldStop.value ? "手动停止" : tower.energy === 0 ? "体力耗尽，爬塔完成" : "已达单次 100 战上限"}；已确认 ${count} 场`;
+          detail = `${shouldStop.value ? "手动停止" : tower.energy === 0 ? "体力耗尽，爬塔完成" : "已达单次 100 战上限"}；已确认 ${count} 场；查询重试 ${queryRecoveries} 次；战斗恢复 ${recoveries}/3`;
         } catch (error) {
           const result = taskErrorResult(error, count > 0);
           status = error?.unconfirmed ? "warning" : result.status;
-          detail = result.detail;
+          detail = `${result.detail}；命令 ${stage}；已确认 ${count} 场；查询重试 ${queryRecoveries} 次；战斗恢复 ${recoveries}/3`;
         } finally {
           if (switched) {
             try { await tokenStore.sendMessageWithPromise(tokenId, "presetteam_saveteam", { teamId: originalFormation }, 5000); }
