@@ -45,11 +45,14 @@ export function bottleChangeText(before, after) {
 export function bottleReceipt(response) {
   const body = bodyOf(response);
   const wire = response?.__bottleDiagnostic ?? body?.__bottleDiagnostic;
-  const correlated = wire?.requestCmd === "bottlehelper_claim" && wire?.responseCmd?.toLowerCase() === "bottlehelper_claimresp"
+  const correlated = wire?.requestCmd === "bottlehelper_claim" && ["bottlehelper_claimresp", "syncrewardresp"].includes(wire?.responseCmd?.toLowerCase())
     && wire?.matchMode === "resp" && number(wire.requestSeq) !== null && number(wire.resp) === number(wire.requestSeq)
     && (wire.code === 0 || wire.code === undefined);
   const fields = object(body) ? Object.keys(body).filter(safeKey).slice(0, 20).join("/") || "空" : "非对象";
   const rewards = [];
+  const totals = new Map();
+  let rewardCount = 0;
+  let sampled = false;
   const rewardNumbers = {};
   const visitReward = (value, path, depth) => {
     if (depth > 3 || Object.keys(rewardNumbers).length >= 24) return;
@@ -64,14 +67,25 @@ export function bottleReceipt(response) {
   for (const key of ["reward", "rewards"]) {
     if (body?.[key] != null) visitReward(body[key], key, 0);
     if (!Array.isArray(body?.[key])) continue;
+    if (body[key].length > 20) sampled = true;
     for (const item of body[key].slice(0, 20)) {
       if (!object(item)) continue;
       const id = number(item.itemId ?? item.id);
       const amount = number(item.value ?? item.count ?? item.num ?? item.number);
-      if (id !== null && id > 0 && amount !== null && amount > 0) rewards.push(`物品${id}×${amount}`);
+      const type = number(item.type);
+      // Observed server currency rewards use itemId=0 and type 2 or 7.
+      // Do not invent currency names or accept arbitrary zero-id reward types.
+      const label = id !== null && id > 0 ? `物品${id}` : id === 0 && [2, 7].includes(type) ? `资源类型${type}` : null;
+      if (label && amount !== null && amount > 0) {
+        rewardCount++;
+        totals.set(label, (totals.get(label) || 0) + amount);
+      }
     }
   }
-  return { confirmed: Boolean(correlated && rewards.length),
+  for (const [label, amount] of totals) rewards.push(`${label}×${amount}`);
+  const confirmed = Boolean(correlated && rewards.length);
+  const compact = `奖励${sampled ? "（每数组前20条）" : ""}=${rewards.slice(0, 8).join("、") || "未识别"}${rewards.length > 8 ? `等${rewards.length}类` : ""}；${bottleWireSummary(response)}`;
+  return { confirmed, compact, rewardCount,
     summary: `回包字段=${fields}；奖励条目=${rewards.length ? rewards.join("、") : "未识别到正数物品条目（不等于没有奖励）"}；奖励数值摘要=${JSON.stringify(rewardNumbers)}（最多24项/3层，仅观察）；${bottleWireSummary(response)}` };
 }
 

@@ -1,6 +1,7 @@
 ﻿xyzw_web_helper_custom 项目管理与代码索引
-版本：1.8 | 初次整理：2026-10-05 | 最近维护：2026-10-23（北京时间）
-当前增量：BATCH_OBSERVABILITY_20261023；基于20261022.2；运行版本20261023.1；盐罐回包核验、PushPlus完整执行记录。
+版本：1.9 | 初次整理：2026-10-05 | 最近维护：2026-10-23（北京时间）
+当前增量：BATCH_CONFIRMED_20261023；基线 main/d0edf19c2cd3d051c4045ed704281523a40850cd；运行版本20261023.2；盐罐误判修复与精简推送。
+前次增量：BATCH_OBSERVABILITY_20261023；基于20261022.2；运行版本20261023.1；盐罐回包核验、PushPlus完整执行记录。
 前次增量：BATCH_RELEASE_20261022；基于已应用的 20261022.1；运行版本 20261022.2；正式日志、独立残卷去重与爬塔查询恢复。
 前次增量：BATCH_RELIABILITY_20261022；基线 main / f103f76ad34f306f24f791462e50764ea6eecef0；运行版本 20261022.1；源码与离线验证完成，真实账号验收待完成。
 历史增量：BOTTLE_CONNECTION_20261019；基线 main / e05600cbc113bf9ff6d6b4eb807a304eb4842605；下面保留前次增量及历史。
@@ -1388,3 +1389,71 @@ Git允许f103f76ad34f306f24f791462e50764ea6eecef0及其后续提交；最终以�
 - test/bottleConnectionFix.test.js
 - test/batchRelease20261022.test.js
 - test/batchObservability20261023.test.js
+
+
+============================================================
+【BATCH_CONFIRMED_20261023｜2026-10-23｜版本1.9】
+交付：patch_batch_confirmed_20261023.py；运行版本20261023.2。
+基线：Git main/d0edf19c2cd3d051c4045ed704281523a40850cd，已包含20261023.1。
+相关源码225份按Git树blob SHA逐字节验证复用，不以旧补丁文件替代最新Git基线。
+依据：10:19上传的320728字节UTF-16LE日志，共1126行；另一个对话分析正文未检索到。
+
+已确认及修复
+1. 盐罐成功奖励实际走syncrewardresp，code=0、seq=resp、包含正数reward。
+   旧代码只接受bottlehelper_claimresp，故把真实奖励回包误报待核验。
+   新代码允许上述两种响应，仍要求requestCmd=bottlehelper_claim、resp精确关联和正数奖励。
+   不改WebSocket通用匹配，不接受cmd-fallback、错seq、未知响应或错误码。
+   观察到的type2/7、itemId0、value>0资源条目也参与识别；暂标类型，不猜资源中文名称。
+   同类奖励合并；每数组只取前20条时明确标注，避免将采样总数冒充全部。
+2. 同一盐罐证据重复进入异常、待核验、日常观察及同链复用，导致推送大量重复。
+   成功只保留奖励摘要、协议关联、日常14及助手变化；未确认保留关键前后字段与未知奖励数值摘要。
+   同链复用保留原状态与原因首段，不再复制首次完整证据；不改变同轮一次写入规则。
+   PushPlus移除重复状态行，正常日常子项合并，未知诊断/异常完整保留并按需分页。
+   本地内容预算改为18000 UTF-8字节（更保守的本地策略，不声称服务端按此限制）。
+   PushPlus失败记录返回码、简短服务端消息、正文大小；不发自动重试消息，不泄露配置Token。
+3. 答题日志“请求有响应”不足以证明全部答对，文案明确该边界。
+   十次同码奖励拒绝合并显示奖励编号列表与一次原因。
+   增加开始/结束的白名单学习数值，领奖后只读查询一次，无写入重试，不新增自动答题。
+   等只读诊断结束才发布终态，避免批量执行器提前断开导致诊断丢失。
+   启动失败记录命令及连接状态，区分study_startgame/answer/claimreward阶段。
+
+仍待核实（只需精简PushPlus）
+- 答题3100060：学习maxCorrectNum及奖励状态、请求阶段、奖励编号；不能先认定已领取或答题全对。
+- 答题启动400340/3100030：保留真实错误状态和命令，不改为正常跳过、不猜冷却/活动条件。
+- 2000150：本份新日志未出现；继续待核验，记录关联、关键助手字段及上次尝试，不按obtainCnt=0拦截。
+  日志早间已显示obtainCnt=0仍收到奖励，助手计时或日常完成均不能单独判定无奖励。
+- PushPlus“服务端验证错误”的根因尚不能确认；旧日志丢了返回码，不能直接认定内容超长。
+  官方文档https://www.pushplus.plus/doc/guide/use.html写内容2万个字/频率1分钟5次（2026-10-23核对）；
+  当前13秒间隔保留，字节预算只作防御措施。服务端接收不等于最终通知送达。
+- 初始化查询超时和连接中断仍保留原异常；新日志未证明具体连接根因，本次不改全局重连策略。
+- 6点前竞技场时段问题按用户要求排除；不全局吞700010。
+- 免费招募400030、日常/周常200020本日志未出现；不以缺席当作修复完成。
+- 无需重测既定排除项：五次挂机/5.1秒间隔、日常中断中止、实际营地任务。
+
+离线验证
+- 301项Node回归全部通过；新增11项覆盖真实响应、资源条目、去重、字节分页、答题诊断及终态时机。
+- 日志抽取24组不同盐罐回包/状态样例：旧识别0/24，新识别24/24。
+  同一批盐罐诊断对照报告12页177587字节→2页22157字节；非完整实服整轮页数承诺。
+- Python严格预检、备份、幂等、失败回滚、还原，及真实测试执行在隔离副本验证。
+- 未连接真实游戏/PushPlus；消息发送测试使用mock。未运行pnpm run build/dev，未修改dist或推送Git。
+
+使用
+- Python3.9+，Node需支持node:module.registerHooks（Node24已验证），项目依赖已安装。
+- python patch_batch_confirmed_20261023.py：预检→备份→修改→Node测试；失败回滚。
+- --check只预检；--verify-only重测；--restore latest还原补丁前；--root指定目录。
+- 无.git完整源码包需--source-snapshot，仍严格核对源码；支持CRLF/BOM并保留权限。
+- 拒绝不匹配/部分应用源码，拒绝还原覆盖后续编辑；备份在项目同级<项目名>_patch_backups。
+- 用户自行build/dev、上传Git，部署后刷新并核对20261023.2。
+- 后续提供包含运行编号、账号结果、答题短诊断的新PushPlus；无需特意反复领取盐罐。
+
+本次文件索引
+- PROJECT_INDEX_AND_CHANGELOG.txt
+- src/stores/events/study.ts
+- src/utils/batch/bottleEvidence.js
+- src/utils/batch/bottleWorkflow.js
+- src/utils/batch/tasksHangUp.js
+- src/utils/pushPlusNotifier.js
+- test/batchConfirmed20261023.test.js
+- test/batchObservability20261023.test.js
+- test/batchRelease20261022.test.js
+- test/bottleConnectionFix.test.js

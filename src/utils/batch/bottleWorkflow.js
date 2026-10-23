@@ -39,7 +39,7 @@ export async function runBottleAction({ context, tokenId, kind, send, connect = 
     const result = outcome.result;
     return { ...result, status: ["completed", "skipped"].includes(result.status) ? "skipped" : result.status,
       consoleDetail: `本轮${kind === "claim" ? "盐罐领取" : "盐罐重置"}复用前序结果（${result.status}），未重复发送`,
-      detail: `本轮${kind === "claim" ? "盐罐领取" : "盐罐重置"}复用前序结果（${result.status}），未重复发送；${result.detail}`, reused: true };
+      detail: `本轮${kind === "claim" ? "盐罐领取" : "盐罐重置"}复用前序结果（${result.status}），未重复发送；${result.detail.split("；")[0]}`, reused: true };
   }
   const check = () => { if (stopped()) throw stoppedError(); };
   const request = async (cmd, params = {}) => { check(); return send(cmd, params, 5000); };
@@ -105,7 +105,13 @@ export async function runBottleAction({ context, tokenId, kind, send, connect = 
       readFailure = `；读回失败：${readError?.message || "无详细原因"}`;
     }
     const afterSnapshot = bottleSnapshot(after);
-    const evidence = `本轮领取请求1次，查询重试${queryRetries}次；${previous}；${rejected ? bottleWireSummary(rejected) : receipt.summary}；领取前[${bottleSnapshotText(beforeSnapshot)}]；领取后[${bottleSnapshotText(afterSnapshot)}]；${bottleChangeText(beforeSnapshot, afterSnapshot)}${readFailure}`;
+    // Push only fields needed to compare attempts; never repeat two full role snapshots.
+    const brief = snapshot => {
+      const entries = Object.entries(snapshot.values).filter(([key]) => /(?:^helperStopTime$|\.(?:obtainCnt|endTime)$)/.test(key));
+      return `日常14=${snapshot.daily ?? "缺失"},${entries.map(([key, value]) => `${key.replace("bottleHelper.", "罐")}:${value}`).join(",") || "助手关键字段缺失"}`;
+    };
+    const change = bottleChangeText(beforeSnapshot, afterSnapshot);
+    const evidence = `本轮领取请求1次，查询重试${queryRetries}次；${rejected ? bottleWireSummary(rejected) : receipt.compact}；${rejected || !receipt.confirmed ? `${previous}；领取前[${brief(beforeSnapshot)}]；领取后[${brief(afterSnapshot)}]` : `领取前后：日常14=${beforeSnapshot.daily ?? "缺失"}→${afterSnapshot.daily ?? "缺失"}`}；${change}${readFailure}`;
     if (rejected) {
       // The daily goal is not evidence of a reward. Keep every unknown 2000150 visible.
       return { status: "warning", verificationRequired: true,
@@ -119,7 +125,7 @@ export async function runBottleAction({ context, tokenId, kind, send, connect = 
     }
     return { status: "warning", verificationRequired: true,
       consoleDetail: "盐罐领取已响应，奖励到账待核验；未自动重试；回包摘要见PushPlus",
-      detail: `盐罐领取已响应，奖励到账待核验：尚无匹配请求的明确奖励条目，不能仅凭请求返回认定领到奖励；${evidence}` };
+      detail: `盐罐领取已响应，奖励到账待核验：尚无匹配请求的明确奖励条目；${evidence}；${receipt.summary.split("；").filter(v => v.startsWith("回包字段=") || v.startsWith("奖励数值摘要=")).join("；")}` };
   }).then(result => ({ result }), error => ({ error }));
   context.actions.set(key, pending);
   const outcome = await pending;

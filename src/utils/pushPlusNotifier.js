@@ -2,7 +2,9 @@ const PUSHPLUS_ENDPOINT = "https://www.pushplus.plus/send";
 const PUSHPLUS_SETTINGS_KEY = "xyzw_pushplus_settings_v1";
 const PUSHPLUS_RATE_KEY = "xyzw_pushplus_last_request_v1";
 const PUSHPLUS_DEDUPE_KEY = "xyzw_pushplus_delivery_claims_v1";
+// Conservative local UTF-8 byte budget, not a claim about the provider's limit.
 const MAX_CONTENT_LENGTH = 18000;
+const contentSize = value => new TextEncoder().encode(String(value ?? "")).length;
 const MIN_REQUEST_INTERVAL_MS = 13000;
 const REQUEST_TIMEOUT_MS = 15000;
 const CLAIM_TTL_MS = 24 * 60 * 60 * 1000;
@@ -141,9 +143,9 @@ const ultraCompactShell = (summary, lines) => minifyHtml(`
 const ensureReportLength = (builders) => {
   for (const builder of builders) {
     const content = minifyHtml(builder());
-    if (content.length <= MAX_CONTENT_LENGTH) return content;
+    if (contentSize(content) <= MAX_CONTENT_LENGTH) return content;
   }
-  throw new Error(`PushPlus 汇报内容超过安全上限 ${MAX_CONTENT_LENGTH} 字`);
+  throw new Error(`PushPlus 汇报内容超过安全上限 ${MAX_CONTENT_LENGTH} UTF-8字节`);
 };
 
 // PUSHPLUS_DAILY_FAILURE_REPORT_V2
@@ -167,7 +169,7 @@ export const buildBatchDailyPushReport = ({
     <h3 style="margin:0 0 8px">定时任务汇总｜${escapePushPlusHtml(truncate(taskName, 40))}</h3>
     <div>时间：${formatDateTime(startedAt)}—${formatDateTime(finishedAt)}</div>
     <div>耗时：${formatDuration(finishedAt - startedAt)}｜账号：${accounts.length}｜任务：${Number(selectedTaskCount) || 0}</div>
-    <div>运行版本：20261023.1（盐罐回包核验/推送执行记录）</div>
+    <div>运行版本：20261023.2（盐罐回包修正/精简推送）</div>
     ${runId ? `<div>运行编号：${escapePushPlusHtml(runId)}｜执行端：${escapePushPlusHtml(executionClient)}</div>` : ""}
     ${taskOrder.length ? `<div>执行顺序：${taskOrder.map(escapePushPlusHtml).join(" → ")}</div>` : ""}
     <div style="margin:4px 0 8px">确认完成 ${counts.completed || 0}｜正常跳过 ${counts.skipped || 0}｜普通警告 ${counts.warning || 0}｜待核验 ${counts.unverified || 0}｜部分异常 ${counts.partial || 0}｜失败 ${counts.failed || 0}｜其他 ${(counts.stopped || 0) + (counts.unavailable || 0)}</div>
@@ -184,19 +186,19 @@ export const buildBatchDailyPushReport = ({
     const taskCounts = account.taskCounts;
     const countHtml = taskCounts ? `<br><small>完成${Number(taskCounts.completed) || 0} 跳过${Number(taskCounts.skipped) || 0} 普通警告${Math.max(0, (Number(taskCounts.warning) || 0) - (Number(account.unverifiedWarningCount) || 0))} 待核验${Number(account.verificationCount) || 0} 异常${["partial", "failed", "stopped", "unavailable"].reduce((n, s) => n + (Number(taskCounts[s]) || 0), 0)}</small>` : "";
     const detailHtml = details.length
-      ? details.map((detail) => `<div data-failure-detail="true" style="padding:3px 0;white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word">${displayDetail(detail)}</div>`).join("")
+      ? details.map((detail) => `<div data-failure-detail="true" style="white-space:pre-wrap">${displayDetail(detail)}</div>`).join("")
       : "无";
     return `<tr><td style="min-width:140px;overflow-wrap:anywhere;word-break:normal">${escapePushPlusHtml(account.name)}${continuation ? "<br>（续）" : ""}</td><td>${escapePushPlusHtml(result)}</td><td>${Number(account.completedCount) || 0}/${Number(account.totalCount) || 0}${countHtml}</td><td style="text-align:left;overflow-wrap:anywhere;word-break:break-word">${detailHtml}</td></tr>`;
   };
 
   // Reserve space for the page number. Full detail text is never truncated.
-  const rowBudget = MAX_CONTENT_LENGTH - reportShell(summary, header, "").length - 256;
+  const rowBudget = MAX_CONTENT_LENGTH - contentSize(reportShell(summary, header, "")) - 256;
   if (rowBudget < 1024) throw new Error("定时任务汇总表头过长，无法容纳完整失败明细");
   const pages = [];
   let pageRows = "";
   const addRow = (row) => {
-    if (row.length > rowBudget) throw new Error("单行汇总超过安全长度，未截断失败明细");
-    if (pageRows.length + row.length > rowBudget && pageRows) {
+    if (contentSize(row) > rowBudget) throw new Error("单行汇总超过安全长度，未截断失败明细");
+    if (contentSize(pageRows) + contentSize(row) > rowBudget && pageRows) {
       pages.push(pageRows);
       pageRows = "";
     }
@@ -204,9 +206,23 @@ export const buildBatchDailyPushReport = ({
   };
 
   for (const account of accounts) {
-    const details = [...new Set([...(Array.isArray(account.exceptions) ? account.exceptions : []), ...(account.verificationDetails || []), ...(account.observations || []).map(line => `执行记录：${line}`)]
-      .map((value) => String(value ?? ""))
-      .filter((value) => value.trim().length > 0))];
+    const details = [...new Set([...(Array.isArray(account.exceptions) ? account.exceptions : []), ...(account.verificationDetails || [])]
+      .map(value => String(value ?? "")).filter(value => value.trim()))];
+    const normalSteps = [];
+    for (const raw of account.observations || []) {
+      const line = String(raw ?? "");
+      // Counts already describe ordinary success; keep recoveries, missing tasks,
+      // unknown diagnostics and all failures. Deduplicate the same task detail.
+      if (/^[^｜：]+：(完成|跳过|含待核验|失败|部分异常|有警告)$/.test(line)) continue;
+      if (/｜(?:分享一次游戏|挂机加钟|领取功法残卷|重置盐罐计时|免费招募|领取日常任务奖励|领取周常任务奖励)：请求正常返回(?:；|$)/.test(line)) {
+        normalSteps.push(line.split("｜").pop().split("：")[0]); continue;
+      }
+      if (/｜(?:挂机领奖：本入口已确认|本轮盐罐重置复用|盐罐计时重置已确认)/.test(line)) continue;
+      const body = line.split("｜").slice(1).join("｜").replace(/^领取盐罐奖励：请求正常返回；/, "").replace(/^领取盐罐奖励：警告；/, "");
+      if (body && details.some(existing => existing.includes(body))) continue;
+      if (line.trim()) details.push(`执行记录：${line}`);
+    }
+    if (normalSteps.length) details.push(`日常正常：${[...new Set(normalSteps)].join("、")}`);
     // account.warnings is intentionally omitted from all push content.
     let pending = [];
     let continuation = false;
@@ -221,12 +237,12 @@ export const buildBatchDailyPushReport = ({
       continue;
     }
     for (const detail of details) {
-      if (renderRow(account, pending.concat(detail), continuation).length <= rowBudget) {
+      if (contentSize(renderRow(account, pending.concat(detail), continuation)) <= rowBudget) {
         pending.push(detail);
         continue;
       }
       flush();
-      if (renderRow(account, [detail], continuation).length <= rowBudget) {
+      if (contentSize(renderRow(account, [detail], continuation)) <= rowBudget) {
         pending.push(detail);
         continue;
       }
@@ -241,7 +257,7 @@ export const buildBatchDailyPushReport = ({
         while (low <= high) {
           const size = Math.floor((low + high) / 2);
           const candidate = points.slice(offset, offset + size).join("");
-          if (renderRow(account, [candidate], continuation).length <= rowBudget) {
+          if (contentSize(renderRow(account, [candidate], continuation)) <= rowBudget) {
             fit = size;
             low = size + 1;
           } else {
@@ -265,7 +281,7 @@ export const buildBatchDailyPushReport = ({
       ? `<div style="margin-bottom:8px">第 ${index + 1}/${pages.length} 部分（明细完整保留）</div>`
       : "";
     const content = reportShell(summary + label, header, rows);
-    if (content.length > MAX_CONTENT_LENGTH) throw new Error("定时汇总分页长度校验失败");
+    if (contentSize(content) > MAX_CONTENT_LENGTH) throw new Error("定时汇总分页长度校验失败");
     return {
       title: pages.length > 1 ? `${baseTitle}【${index + 1}/${pages.length}】` : baseTitle,
       content,
@@ -380,8 +396,8 @@ const sendNow = async ({ title, content, dedupeKey = "", settings = null }) => {
   const safeTitle = truncate(title || "XYZW 运行通知", 100);
   const safeContent = minifyHtml(content);
   if (!safeContent) return { status: "failed", error: "通知内容为空" };
-  if (safeContent.length > MAX_CONTENT_LENGTH) {
-    return { status: "failed", error: `通知内容 ${safeContent.length} 字，超过安全上限 ${MAX_CONTENT_LENGTH}` };
+  if (contentSize(safeContent) > MAX_CONTENT_LENGTH) {
+    return { status: "failed", error: `通知内容 ${contentSize(safeContent)} UTF-8字节，超过安全上限 ${MAX_CONTENT_LENGTH}` };
   }
 
   const claim = acquireClaim(dedupeKey);
@@ -414,13 +430,14 @@ const sendNow = async ({ title, content, dedupeKey = "", settings = null }) => {
       throw new Error(`HTTP ${response.status}${payload?.msg ? `：${payload.msg}` : ""}`);
     }
     if (Number(payload?.code) !== 200) {
-      throw new Error(payload?.msg || `PushPlus 返回码 ${payload?.code ?? "未知"}`);
+      throw new Error(`PushPlus code=${Number.isFinite(Number(payload?.code)) ? Number(payload.code) : "未知"}：${truncate(payload?.msg || "无详细原因", 120)}；正文${contentSize(safeContent)}字节`);
     }
     accepted = true;
     return {
       status: "accepted",
       messageId: payload?.data || "",
       contentLength: safeContent.length,
+      contentBytes: contentSize(safeContent),
     };
   } catch (error) {
     const message = error?.name === "AbortError"

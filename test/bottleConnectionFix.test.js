@@ -108,7 +108,7 @@ test('manual stop is not misclassified as a connection failure',()=>{
 });
 test('new report includes version and task counts, while ordinary warning text remains hidden',()=>{
  const p=buildBatchDailyPushReport({taskName:'t',startedAt:NOW,finishedAt:NOW+47000,selectedTaskCount:4,accounts:[{name:'A',status:'partial',completedCount:2,totalCount:4,taskCounts:{completed:2,warning:1,failed:1},warnings:['ROUTINE_HIDDEN'],exceptions:['real failure']}]});
- const text=JSON.stringify(p);for(const value of ['20261023.1','完成2','跳过0','警告1','异常1','real failure'])assert.ok(text.includes(value));assert.equal(text.includes('ROUTINE_HIDDEN'),false);
+ const text=JSON.stringify(p);for(const value of ['20261023.2','完成2','跳过0','警告1','异常1','real failure'])assert.ok(text.includes(value));assert.equal(text.includes('ROUTINE_HIDDEN'),false);
 });
 // Exercise the actual Vue execution boundary: contexts must be shared within a run,
 // recreated for the next run, and work for both automatic and custom task orders.

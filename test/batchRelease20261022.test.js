@@ -111,7 +111,7 @@ test('actual Vue wrapper emits one formal summary with skipped and pending count
 test('push distinguishes mixed pending accounts without hiding real details or repeating identical text',()=>{
   const text=JSON.stringify(buildBatchDailyPushReport({taskName:'t',startedAt:NOW,finishedAt:NOW+1000,selectedTaskCount:2,
     accounts:[{name:'A',status:'partial',verificationRequired:true,exceptions:['ONLY_ONCE_12400000'],verificationDetails:['ONLY_ONCE_12400000'],warnings:['HIDDEN_ROUTINE']}]}));
-  assert.match(text,/20261023.1/);assert.match(text,/部分异常 1/);assert.match(text,/含待核验账号 1/);assert.match(text,/部分异常（含待核验）/);
+  assert.match(text,/20261023.2/);assert.match(text,/部分异常 1/);assert.match(text,/含待核验账号 1/);assert.match(text,/部分异常（含待核验）/);
   assert.equal(text.split('ONLY_ONCE_12400000').length-1,1);assert.doesNotMatch(text,/HIDDEN_ROUTINE/);
 });
 

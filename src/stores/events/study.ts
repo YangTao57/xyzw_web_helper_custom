@@ -4,6 +4,27 @@ import { findAnswer } from "@/utils/studyQuestionsFromJSON";
 import { taskErrorResult } from "@/utils/batch/taskResult.js";
 import type { EVM, XyzwSession } from ".";
 
+// Only bounded numeric study state; never emit role/token/question text.
+const studySnapshot = (body: any) => {
+  const study = (body?._rawData ?? body?.data ?? body)?.role?.study;
+  if (!study || typeof study !== 'object') return '缺失';
+  return Object.entries(study).filter(([key, value]) =>
+    /^(?:id|beginTime|maxCorrectNum|correctNum|answerNum|reward|rewards|rewardState|claimState)$/.test(key)
+    && typeof value === 'number' && Number.isFinite(value))
+    .slice(0, 8).map(([key, value]) => `${key}=${value}`).join(',') || '无已识别数值';
+};
+const studyErrors = (lines: string[]) => {
+  const groups = new Map<string, string[]>();
+  for (const line of lines) {
+    const match = /^奖励 (\d+)：(.*)$/.exec(line);
+    const reason = match ? match[2] : line;
+    const ids = groups.get(reason) || [];
+    if (match) ids.push(match[1]);
+    groups.set(reason, ids);
+  }
+  return [...groups].map(([reason, ids]) => ids.length ? `奖励[${ids.join(',')}]：${reason}` : reason);
+};
+
 export const StudyPlugin = ({ onSome, $emit }: EVM) => {
   onSome(['study', 'studyresp', 'study_startgame', 'study_startgameresp'], async (data: XyzwSession) => {
     const { body, gameData, client, tokenId } = data;
@@ -12,7 +33,7 @@ export const StudyPlugin = ({ onSome, $emit }: EVM) => {
     const state = states[tokenId] = {
       isAnswering: true, questionCount: 0, answeredCount: 0, status: 'answering',
       timestamp: Date.now(), cancelled: false, errors: [] as string[], warnings: [] as string[],
-      claimed: 0, detail: '',
+      claimed: 0, detail: '', before: studySnapshot(body),
     };
     // Legacy single-account UI projection; batch execution reads only studyStatuses[tokenId].
     gameData.value.studyStatus = state;
@@ -49,7 +70,7 @@ export const StudyPlugin = ({ onSome, $emit }: EVM) => {
       $emit.emit('I-study-week-forward', data);
     } catch (error) {
       const result = taskErrorResult(error, state.answeredCount > 0);
-      state.status = result.status; state.detail = result.detail;
+      state.status = result.status; state.detail = `study_answer；已响应${state.answeredCount}/${state.questionCount}；${result.detail}；学习前[${state.before}]`;
     } finally {
       if (state.status !== 'answering' && state.status !== 'claiming_rewards') state.isAnswering = false;
     }
@@ -79,8 +100,16 @@ export const StudyPlugin = ({ onSome, $emit }: EVM) => {
         }
         await sleep(200);
       }
-      state.status = state.cancelled ? 'stopped' : state.errors.length ? (state.claimed ? 'partial' : 'failed') : state.warnings.length ? 'warning' : 'completed';
-      state.detail = [`${state.cancelled ? '手动停止；' : ''}已确认答题 ${state.answeredCount}/${state.questionCount}，领奖 ${state.claimed}/10`, ...state.errors, ...state.warnings].join('；');
+      const finalStatus = state.cancelled ? 'stopped' : state.errors.length ? (state.claimed ? 'partial' : 'failed') : state.warnings.length ? 'warning' : 'completed';
+      let after = '未查询';
+      if (!state.cancelled && data.client) {
+        try { after = studySnapshot(await data.client.sendWithPromise('role_getroleinfo', {}, 5000)); }
+        catch (error) { after = `读回失败:${taskErrorResult(error).detail}`; }
+      }
+      state.detail = [`${state.cancelled ? '手动停止；' : ''}答题请求已响应 ${state.answeredCount}/${state.questionCount}（不代表全对），领奖响应 ${state.claimed}/10`,
+        ...studyErrors(state.errors), ...studyErrors(state.warnings),
+        `study_answer→study_claimreward；学习前[${state.before}]；后[${after}]；未自动重试`].join('；');
+      state.status = state.cancelled ? 'stopped' : finalStatus;
       gameLogger.info(`答题结束: ${data.tokenId} ${state.status}`);
     } finally {
       state.isAnswering = false;

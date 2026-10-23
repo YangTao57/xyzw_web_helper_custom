@@ -172,7 +172,7 @@ export function createTasksHangUp(deps) {
           report(tokenId, shouldStop.value ? "stopped" : "warning", shouldStop.value ? "手动停止" : "答题结果待核验：90 秒内未收到终态，未自动重试");
         } catch (error) {
           const result = taskErrorResult(error);
-          report(tokenId, result.status, result.detail);
+          report(tokenId, result.status, `答题启动/等待终态：${result.detail}；命令=${/^[a-z_]{1,60}$/i.test(error?.requestCmd || "") ? error.requestCmd : "study_startgame"}；连接=${tokenStore.getWebSocketStatus?.(tokenId) || "未知"}；未自动重试`);
         } finally {
           if (states[tokenId]) states[tokenId].cancelled = true;
           delete states[tokenId];

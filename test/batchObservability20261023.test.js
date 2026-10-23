@@ -22,7 +22,7 @@ function harness({ response = receipt(), error, dailyGoal=false, before=role(), 
 }
 test('correlated numeric reward receipt is reported with before/after evidence, one write',async()=>{
  const h=harness();const r=await h.run();assert.equal(r.status,'completed');assert.equal(r.verificationRequired,false);
- assert.match(r.detail,/物品1001×5/);assert.match(r.detail,/seq=10，resp=10/);assert.match(r.detail,/领取前.*领取后/);
+ assert.match(r.detail,/物品1001×5/);assert.match(r.detail,/seq=10，resp=10/);assert.match(r.detail,/领取前后：日常14=-1→-1/);
  assert.deepEqual(h.calls,['role_getroleinfo','bottlehelper_claim','role_getroleinfo']);assert.equal(h.waits.reduce((a,b)=>a+b,0),1200);
 });
 for (const response of [{}, {reward:[]}, receipt({},[{itemId:1,value:0}]),receipt({},[{value:5}]), receipt({},[{itemId:1,value:-1}])]) {
