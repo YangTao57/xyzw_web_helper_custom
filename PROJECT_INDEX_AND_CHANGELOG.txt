@@ -1,6 +1,8 @@
 ﻿xyzw_web_helper_custom 项目管理与代码索引
-版本：1.9 | 初次整理：2026-10-05 | 最近维护：2026-10-23（北京时间）
-当前增量：BATCH_CONFIRMED_20261023；基线 main/d0edf19c2cd3d051c4045ed704281523a40850cd；运行版本20261023.2；盐罐误判修复与精简推送。
+版本：2.1 | 初次整理：2026-10-05 | 最近维护：2026-10-23（北京时间）
+当前增量：BATCH_TABLE_20261023；运行版本20261023.4；逐账号表格、待核验计数及请求阶段诊断；兼容20261023.2/.3。
+前次增量：BATCH_CONSOLE_20261023；基线 main/0e40cb5d45d68ffca17fe057353628adb002fa16；运行版本20261023.3；控制台详细日志、PushPlus单条概览。
+前次增量：BATCH_CONFIRMED_20261023；基线 main/d0edf19c2cd3d051c4045ed704281523a40850cd；运行版本20261023.2；盐罐误判修复与精简推送。
 前次增量：BATCH_OBSERVABILITY_20261023；基于20261022.2；运行版本20261023.1；盐罐回包核验、PushPlus完整执行记录。
 前次增量：BATCH_RELEASE_20261022；基于已应用的 20261022.1；运行版本 20261022.2；正式日志、独立残卷去重与爬塔查询恢复。
 前次增量：BATCH_RELIABILITY_20261022；基线 main / f103f76ad34f306f24f791462e50764ea6eecef0；运行版本 20261022.1；源码与离线验证完成，真实账号验收待完成。
@@ -1456,4 +1458,126 @@ Git允许f103f76ad34f306f24f791462e50764ea6eecef0及其后续提交；最终以�
 - test/batchConfirmed20261023.test.js
 - test/batchObservability20261023.test.js
 - test/batchRelease20261022.test.js
+- test/bottleConnectionFix.test.js
+
+
+============================================================
+【BATCH_CONSOLE_20261023｜2026-10-23｜版本2.0】
+交付：patch_batch_console_20261023.py；运行版本20261023.3。
+基线：Git main/0e40cb5d45d68ffca17fe057353628adb002fa16，已包含20261023.2。
+相关源码226份按Git树blob SHA逐字节核对。此节覆盖此前以PushPlus承担完整诊断的要求。
+用户新要求：临时调试阶段结束，回到控制台详细输出，PushPlus只负责整体概览。
+
+本次修改
+1. dailyTaskRunner.js / BatchDailyTasks.vue：批量日常明确启用verboseLogs，保留账号前缀。
+   恢复步骤、成功、跳过、普通警告及错误的输出；不用手动设置localStorage调试开关。
+   非批量调用可继续使用原日志选项；不改变命令、延时、重试、错误分类或任务结果。
+2. bottleWorkflow.js：成功、2000150及未知奖励回包的consoleDetail恢复完整数字诊断。
+   输出奖励摘要、协议关联、查询重试、上次尝试、领取前后助手数值及变化；不输出Token/完整角色对象。
+   单独领取和日常领取两个入口均可看到。沿用原同链去重和成功判定，不重新领取。
+3. BatchDailyTasks.vue：定时任务结束先向页面运行日志输出运行编号/版本/执行顺序和每账号完整汇总。
+   完整异常、待核验、普通警告和执行记录都进入日志，不依赖PushPlus是否启用或发送是否成功。
+   控制台输出不做推送长度裁剪；同一轮前面的逐步日志仍保留，结束汇总便于集中复制。
+4. pushPlusNotifier.js：定时报告改为单条概览，不再生成parts分页。
+   保留时间/耗时/版本/运行编号/账号任务总数/各结果人数/含待核验人数。
+   成功与普通警告不展开；异常/待核验最多12个账号，失败优先，给出短原因及明确标识的错误码。
+   正文预算9000 UTF-8字节；超过则减少展开账号，明确“另有N个账号未展开”，不谎称全量报告。
+   完整步骤、异常和核验数据在页面运行日志中，推送引导使用复制日志。
+   推图整轮通知及其他发送功能保持原行为；本次单条保证只针对定时任务概览。
+
+日志保留与使用
+- 页面现有“最大日志条目”设置继续生效（100至5000，默认1000）；此补丁不覆盖用户已保存设置。
+- 多账号详细日志会更快达到上限；需要保留较长过程时，可将最大日志条目设为5000并及时复制。
+- 超过上限仍会删除较早条目；刷新/清空后不承诺保留。此版不加入自动上传、自动下载或后台永久存储。
+- 后续排障优先提供相应运行编号的控制台详细日志；PushPlus只用于查看整体执行情况。
+
+验证与边界
+- 310项Node测试通过；覆盖2000异常账号的单条字节预算/准确省略数、失败优先、HTML转义、
+  完整控制台数据未被概览裁剪、盐罐单写与完整数字诊断、单条HTTP发送、详细/精简日志命令结果一致。
+- Vue脚本与模板编译检查通过。安装器19项测试、实际应用/重复运行/还原在隔离副本验证。
+- 消息发送使用mock；未连接真实游戏或PushPlus。未运行pnpm run build/dev，未改dist或上传Git。
+- 保留20261023.2盐罐syncrewardresp修复及所有任务执行逻辑。
+- 答题3100060/400340/3100030、盐罐2000150、连接问题等未知根因仍未假定修复；查看控制台证据。
+
+安装与还原
+- python patch_batch_console_20261023.py：严格预检→备份→应用→Node回归，失败自动恢复。
+- --check只预检；--verify-only重测；--restore latest恢复补丁前20261023.2；--root指定项目目录。
+- 无.git完整源码包用--source-snapshot，仍严格比对内容；Python3.9+，Node需支持registerHooks（Node24已验证）。
+- 依赖需预先安装；不安装依赖、不运行build/dev、不改dist、不提交或推送Git。
+- 保留BOM/CRLF/权限，拒绝冲突、部分应用与覆盖后续编辑；备份在项目同级<项目名>_patch_backups。
+- 用户自行构建、启动及上传Git，部署刷新后检查推送版本20261023.3。
+
+本次文件索引
+- PROJECT_INDEX_AND_CHANGELOG.txt
+- src/utils/batch/bottleWorkflow.js
+- src/utils/dailyTaskRunner.js
+- src/utils/pushPlusNotifier.js
+- src/views/BatchDailyTasks.vue
+- test/batchConfirmed20261023.test.js
+- test/batchConsole20261023.test.js
+- test/batchObservability20261023.test.js
+- test/batchRelease20261022.test.js
+- test/bottleConnectionFix.test.js
+
+
+============================================================
+【BATCH_TABLE_20261023｜2026-10-23｜版本2.1】
+交付：patch_batch_table_20261023.py；运行版本20261023.4。
+基线：Git main/0e40cb5d45d68ffca17fe057353628adb002fa16（20261023.2）及此前完整应用的20261023.3。
+已逐字节核对226份Git基线文件。20261023.2可直接升级，自动包含此前控制台详细日志改动；无需先运行旧补丁。
+本节覆盖上一节“异常最多12账号、分段文字概览”的展示要求，既有业务修复继续保留。
+
+本轮调试结论
+- 2026-10-23 15:42:01至15:46:32：15账号、4任务，待核验13、部分异常2，15账号均含待核验。
+- 14账号在日常/周常奖励处各出现一次200020；Q585-3日常前置连接中断。
+- 13账号盐罐按日常目标完成正常跳过；Q582-3、Q584-2出现200350，日志不足以单独锁定请求阶段。
+- 本轮未复现2000150、也无盐罐成功领取回执，不据此宣称领取根因修复。
+
+修改与快速索引
+1. src/utils/pushPlusNotifier.js：恢复绿色表头四列表格：账号、结果、完成/跳过、异常/待核验明细。
+   每账号一行，包括完成、跳过及普通警告；异常优先且同级稳定排序。
+   取消固定12账号上限；优先逐级缩短详情，正常15/20账号测试全部显示。
+   定时汇总仍单条、不分页，保持9000 UTF-8字节本地保守预算（不是声称服务端字符上限）。
+   极端批次不能容纳时才省略整行，明确展示/总数与省略数量；总数始终覆盖所有账号。
+   保留任务名称及错误码；普通警告只计数、完整诊断在控制台；HTML转义后再计算字节数。
+   完成/跳过为所选任务层级，日常内部子项不混入该分母。
+2. src/views/BatchDailyTasks.vue：连接中断分支同步warningCount与verificationCount。
+   前置普通警告导致后续日常未执行时同样计入待核验；尚未返回任务清单则显示未执行数量未知。
+   初始化失败及连接日志补充账号，初始化失败明确role_getroleinfo/fight_startlevel阶段。
+   不改变连接重试、连接槽位释放及后续任务执行策略。
+3. src/utils/batch/bottleWorkflow.js：错误补充领取前查询/发送领取/领取后核验及重置阶段，附命令及领取发送次数。
+   领取前查询失败明确请求0次；不输出角色完整对象、Token或凭证。
+   先保留原始服务器消息执行“无可领取”精确匹配，再添加领取失败诊断，防止日志改变业务分类。
+   沿用200400只读查询重试预算和同链去重；不重发领取，不把2000150/200350擅自改判成功。
+4. src/utils/dailyTaskRunner.js：日常/周常奖励失败增加控制台命令、阶段、空参数和错误说明。
+   没有新增查询、自动重发或改变200020分类。等待后续日志再判断协议/领取条件。
+5. test/batchTable20261023.test.js及相关既有测试：表格、完整账号、预算与HTML安全、阶段诊断、单写、计数及Vue编译回归。
+
+验证与边界
+- 321项Node测试通过，含Vue脚本/模板编译；不运行build/dev，不改dist。
+- 安装器验证两种基线、混合版本拒绝、版本冲突、精确备份还原、重复应用、测试失败回滚等。
+- 使用模拟游戏/PushPlus响应验证，未连接真实账号、未实际发送推送；客户端最终显示需用户部署后确认。
+- 控制台仍详细输出；沿用页面最大日志条目设置，较早日志可能被覆盖，可设为5000并及时复制。
+- 200020、200350根因仍待实测，本次修复已确认的汇报/计数问题并补足诊断。
+
+安装与还原
+- python patch_batch_table_20261023.py：完整版本预检→项目外备份→应用→Node测试，失败自动回滚。
+- --check只读预检；--verify-only重测；--restore latest恢复到此次实际输入版本（.2或.3），保留备份。
+- --root指定项目路径；无.git完整源码包使用--source-snapshot，仍严格内容校验。
+- Python3.9+；Node24已验证，需支持node:module.registerHooks；先安装项目依赖。
+- 保留BOM/换行/权限，拒绝不匹配文件、混合版本、部分应用和覆盖补丁后的新编辑。
+- 不安装依赖、不下载代码、不运行build/dev、不提交或推送Git；构建部署由用户自行操作。
+
+本次文件索引（含从20261023.2直接升级所需的20261023.3文件）
+- PROJECT_INDEX_AND_CHANGELOG.txt
+- src/utils/batch/bottleWorkflow.js
+- src/utils/dailyTaskRunner.js
+- src/utils/pushPlusNotifier.js
+- src/views/BatchDailyTasks.vue
+- test/batchConfirmed20261023.test.js
+- test/batchConsole20261023.test.js
+- test/batchObservability20261023.test.js
+- test/batchRelease20261022.test.js
+- test/batchRuntimeFix.test.js
+- test/batchTable20261023.test.js
 - test/bottleConnectionFix.test.js

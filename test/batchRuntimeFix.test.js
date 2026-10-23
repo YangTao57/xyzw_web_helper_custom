@@ -134,3 +134,16 @@ test('task-level reset cannot clear a stop requested during a scheduled chain', 
   proxy.value = false; assert.equal(stopped.value, true);
   active.value = false; proxy.value = false; assert.equal(stopped.value, false);
 });
+for (const rejectedCommand of ['role_getroleinfo','fight_startlevel']) test('initialization diagnostics identify account and command: '+rejectedCommand, async()=>{
+  const h=connectionHarness(()=>'connected'),calls=[],logs=[];
+  h.deps.tokens.value[0].name='Account C';
+  // The extracted function captured addLog, so create a second scope for this log assertion.
+  const deps={...h.deps,addLog:log=>logs.push(log)};
+  deps.tokenStore.sendMessageWithPromise=async(id,cmd)=>{calls.push(cmd);if(cmd===rejectedCommand)throw new Error('服务器错误: 200350');return{};};
+  const source=vue.slice(vue.indexOf('const connectionQueue = createConnectionSlots();'),vue.indexOf('const createTaskDeps ='));
+  const ensure=new Function(...Object.keys(deps),source+';return ensureConnection;')(...Object.values(deps));
+  assert.equal(await ensure('C'),true);
+  assert.deepEqual(calls,rejectedCommand==='role_getroleinfo'?['role_getroleinfo']:['role_getroleinfo','fight_startlevel']);
+  assert.equal(logs.length,1);assert.match(logs[0].message,/\[连接\]\[Account C\]/);
+  assert.ok(logs[0].message.includes('命令='+rejectedCommand));assert.match(logs[0].message,/阶段=连接初始化/);
+});

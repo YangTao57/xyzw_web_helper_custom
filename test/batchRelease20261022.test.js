@@ -40,7 +40,7 @@ function harness({reject,context=createBottleTaskContext({dailyGoal:true})}={}) 
     isRunning:{value:false},shouldStop:{value:false},currentRunningTokenId:{value:null},
     ensureConnection:async()=>{connects++;},releaseConnectionSlot:()=>{releases++;},connectionQueue:{active:0},batchSettings:{maxActive:3},
     bottleTaskContext:context,addLog:l=>logs.push(l),message:{success(){},warning(){}}};
-  const daily=(productionLogs=false)=>new Runner(store,{commandDelay:0,taskDelay:0},{classifyError:classifyBatchDailyError,bottleTaskContext:context,productionLogs})
+  const daily=(productionLogs=false,verboseLogs=false)=>new Runner(store,{commandDelay:0,taskDelay:0},{classifyError:classifyBatchDailyError,bottleTaskContext:context,productionLogs,verboseLogs})
     .run('A',{onLog:l=>logs.push(l)},settings);
   return {calls,logs,records,deps,state,daily,legacy:()=>Legacy(deps).batchLegacyClaim(),hangup:()=>Hang(deps).claimHangUpRewards(),get connects(){return connects;},get releases(){return releases;}};
 }
@@ -86,6 +86,7 @@ test('formal daily logging preserves requests/results while suppressing routine 
   const a=await ordinary.daily(false),b=await formal.daily(true);
   assert.deepEqual(formal.calls,ordinary.calls);assert.deepEqual(b,a);
   assert.equal(b.verificationCount,2);
+  for(const cmd of ['task_claimdailyreward','task_claimweekreward']) {assert.equal(formal.calls.filter(c=>c===cmd).length,1);assert.ok(formal.logs.some(l=>l.message.includes('奖励领取诊断')&&l.message.includes('命令='+cmd)&&l.message.includes('200020')));}
   const text=formal.logs.map(l=>l.message).join('\n');
   assert.match(text,/领取日常任务奖励.*200020/);assert.match(text,/领取周常任务奖励.*200020/);
   assert.doesNotMatch(text,/700020|执行:|角色信息获取成功|日常处理结束/);
@@ -104,14 +105,14 @@ test('actual Vue wrapper emits one formal summary with skipped and pending count
     batchSettings:{maxActive:3},tokenStore:{closeWebSocketConnectionAsync:async()=>{}},releaseConnectionSlot(){},connectionQueue:{active:0},
     addLog:l=>logs.push(l),currentRunningTokenId:{value:null},message:{success(){},warning(){}}};
   const run=new Function(...Object.keys(scope),vue.slice(start,end)+';return startBatch;')(...Object.values(scope));
-  await run();assert.equal(runnerOptions.productionLogs,true);
+  await run();assert.equal(runnerOptions.productionLogs,true);assert.equal(runnerOptions.verboseLogs,true);
   assert.equal(logs.filter(l=>l.message.includes('[日常][A] 结束')).length,1);
   assert.ok(logs.some(l=>/完成7 跳过5 普通警告20 待核验2 异常0/.test(l.message)));
 });
 test('push distinguishes mixed pending accounts without hiding real details or repeating identical text',()=>{
   const text=JSON.stringify(buildBatchDailyPushReport({taskName:'t',startedAt:NOW,finishedAt:NOW+1000,selectedTaskCount:2,
     accounts:[{name:'A',status:'partial',verificationRequired:true,exceptions:['ONLY_ONCE_12400000'],verificationDetails:['ONLY_ONCE_12400000'],warnings:['HIDDEN_ROUTINE']}]}));
-  assert.match(text,/20261023.2/);assert.match(text,/部分异常 1/);assert.match(text,/含待核验账号 1/);assert.match(text,/部分异常（含待核验）/);
+  assert.match(text,/20261023.4/);assert.match(text,/部分异常 1/);assert.match(text,/含待核验账号 1/);assert.match(text,/部分异常（含待核验）/);
   assert.equal(text.split('ONLY_ONCE_12400000').length-1,1);assert.doesNotMatch(text,/HIDDEN_ROUTINE/);
 });
 
@@ -153,4 +154,13 @@ test('tower stop during read recovery prevents another query or fight',async()=>
 });
 test('tower battle rejection retains the existing three-recovery budget',async()=>{
   const h=towerHarness({fightError:true});await h.run();assert.equal(h.battles,4);assert.match(h.records.at(-1).details[0],/命令 fight_starttower.*查询重试 0 次.*战斗恢复 3\/3/);
+});
+
+test('detailed batch daily logging changes visibility without changing commands or results',async()=>{
+ const compact=harness(),detailed=harness();
+ const a=await compact.daily(true,false),b=await detailed.daily(true,true);
+ assert.deepEqual(detailed.calls,compact.calls);assert.deepEqual(b,a);
+ assert.ok(detailed.logs.length>compact.logs.length);
+ assert.ok(detailed.logs.some(l=>/角色信息获取成功/.test(l.message)));
+ assert.ok(detailed.logs.every(l=>l.message.startsWith('[日常][Account A]')));
 });

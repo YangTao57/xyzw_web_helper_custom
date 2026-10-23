@@ -37,19 +37,19 @@ test('2000150 evidence still includes before/after counters and never reclaims',
  const calls=[];const r=await runBottleAction({context:createBottleTaskContext(),tokenId:'pending',kind:'claim',delay:async()=>{},send:async cmd=>{calls.push(cmd);if(cmd==='bottlehelper_claim')throw Object.assign(new Error('服务器错误: 2000150'),{code:2000150,requestCmd:cmd});return role(0);}});
  assert.equal(r.verificationRequired,true);assert.match(r.detail,/领取前.*obtainCnt.*领取后/);assert.equal(calls.filter(c=>c==='bottlehelper_claim').length,1);
 });
-test('UTF-8 pagination preserves long Chinese and emoji failures within byte budget',()=>{
+test('long failure is summarized in one bounded overview with escaped HTML',()=>{
  const message='汉😀<&>\n'.repeat(9000)+'FAILURE_END';const r=report([{name:'<Account>',status:'failed',exceptions:[message]}]);
- const parts=r.parts||[r];assert.ok(parts.length>1);assert.ok(parts.every(p=>Buffer.byteLength(p.content)<=18000));
- const all=parts.map(p=>p.content).join('');const restored=[...all.matchAll(/<div data-failure-detail="true"[^>]*>(.*?)<\/div>/g)].map(m=>m[1].replaceAll('<br>','\n').replaceAll('&lt;','<').replaceAll('&amp;','&').replaceAll('&gt;','>')).join('');assert.equal(restored,message);
+ assert.equal(r.parts,undefined);assert.ok(Buffer.byteLength(r.content)<=9000);assert.match(r.content,/&lt;Account&gt;/);assert.match(r.content,/完整步骤/);
+ assert.doesNotMatch(r.content,/FAILURE_END/);
 });
-test('repeated salt evidence is shown once while other failures remain',()=>{
+test('overview keeps failure and pending reason but excludes numeric receipt detail',()=>{
  const detail='盐罐结果待核验：2000150；seq=5';const r=report([{name:'A',status:'partial',exceptions:['真实失败800040'],verificationDetails:[`日常任务（${detail}）`],observations:[`日常任务｜${detail}`,'日常任务：含待核验','日常任务｜免费招募：请求正常返回']}]);
- assert.equal((r.content.match(/seq=5/g)||[]).length,1);assert.match(r.content,/800040/);assert.match(r.content,/日常正常：免费招募/);
+ assert.doesNotMatch(r.content,/seq=5|日常正常：免费招募/);assert.match(r.content,/800040/);assert.match(r.content,/2000150/);
 });
-test('15 normal observed salt accounts need at most two short pages',async()=>{
+test('15 normal observed salt accounts produce only an overview',async()=>{
  const r=await runBottleAction({context:createBottleTaskContext(),tokenId:'volume',kind:'claim',delay:async()=>{},send:async cmd=>cmd==='bottlehelper_claim'?sample():role(0)});
  const p=report(Array.from({length:15},(_,i)=>({name:`Account${i}`,status:'completed',completedCount:4,totalCount:4,observations:[`一键领取罐子｜${r.detail}`,'日常任务｜子项：完成47，跳过1，普通警告0，待核验0，异常0，未执行0','日常任务｜免费招募：请求正常返回']})));
- assert.ok((p.parts||[p]).length<=2);
+ assert.equal(p.parts,undefined);assert.match(p.content,/确认完成 15/);assert.doesNotMatch(p.content,/syncrewardresp|物品3005/);
 });
 test('PushPlus rejection retains code and bytes without leaking configured token',async()=>{
  const original=globalThis.fetch;globalThis.fetch=async()=>({ok:true,json:async()=>({code:400,msg:'服务端验证错误'})});

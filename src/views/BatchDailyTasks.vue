@@ -5167,7 +5167,7 @@ const createScheduledReportCollector = (task, startedAt) => {
     });
   };
 
-  const finish = () => {
+  const finish = ({ onLog } = {}) => {
     markPending("warning", "结果待核验：定时任务提前结束，未收到最终结果；不会自动重试");
     const reportAccounts = [...accounts.values()].map((account) => {
       const entries = [...account.tasks.entries()];
@@ -5227,6 +5227,20 @@ const createScheduledReportCollector = (task, startedAt) => {
       };
     });
 
+    // Full diagnostics belong to the page log, independently of PushPlus settings.
+    // Preserve all result text before the notification builder makes a short overview.
+    if (typeof onLog === "function") {
+      onLog({ time: new Date().toLocaleTimeString(), type: "info",
+        message: `[定时汇总][${runId}] 版本20261023.4｜${task.name}｜执行端${executionClient}｜顺序：${taskNames.map(name => taskLabels.get(name) || name).join(" → ")}` });
+      const labels = { completed: "完成", skipped: "跳过", warning: "警告", partial: "部分异常", failed: "失败", stopped: "停止", unavailable: "账号异常" };
+      for (const account of reportAccounts) {
+        const details = [...new Set([...account.exceptions, ...account.verificationDetails,
+          ...account.warnings, ...account.observations])];
+        onLog({ time: new Date().toLocaleTimeString(),
+          type: ["partial", "failed", "unavailable"].includes(account.status) ? "error" : account.verificationRequired || account.status === "warning" ? "warning" : "info",
+          message: `[汇总][${runId}][${account.name}] ${labels[account.status] || account.status}${account.verificationRequired ? "（含待核验）" : ""}｜完成/跳过${account.completedCount}/${account.totalCount}\n${details.join("\n")}` });
+      }
+    }
     return buildBatchDailyPushReport({
       taskName: task.name,
       startedAt,
@@ -5607,7 +5621,7 @@ const executeScheduledTask = async (task, options = {}) => {
     if (reportCollector) {
       options.onResult?.(reportCollector.snapshot());
       try {
-        const report = reportCollector.finish();
+        const report = reportCollector.finish({ onLog: addLog });
         enqueuePushPlusNotification({
           ...report,
           dedupeKey: options.autoWeekly ? options.executionKey : `daily:${options.executionKey || `${task.id || task.name}:${reportStartedAt}`}`,
@@ -6764,7 +6778,7 @@ const ensureConnection = (tokenId, maxRetries = 2) => {
           const token = tokens.value.find((item) => item.id === tokenId);
           if (!token) throw new Error(`账号已移除: ${tokenId}`);
           addLog({ time: new Date().toLocaleTimeString(), type: "info",
-            message: `${index ? "正在重连" : "正在连接"}... (队列: ${connectionQueue.active}/${batchSettings.maxActive})` });
+            message: `[连接][${token.name || tokenId}] ${index ? "正在重连" : "正在连接"}... (队列: ${connectionQueue.active}/${batchSettings.maxActive})` });
           tokenStore.createWebSocketConnection(tokenId, token.token, token.wsUrl);
           connected = await waitForConnection(tokenId);
           if (connected) break;
@@ -6781,14 +6795,16 @@ const ensureConnection = (tokenId, maxRetries = 2) => {
         if (!connected) throw new Error("连接失败 (重试后仍超时)");
       }
       throwIfBatchStopped();
+      let initializationCommand = "role_getroleinfo";
       try {
-        await tokenStore.sendMessageWithPromise(tokenId, "role_getroleinfo", {}, 5000);
+        await tokenStore.sendMessageWithPromise(tokenId, initializationCommand, {}, 5000);
         throwIfBatchStopped();
-        const response = await tokenStore.sendMessageWithPromise(tokenId, "fight_startlevel", {}, 5000);
+        initializationCommand = "fight_startlevel";
+        const response = await tokenStore.sendMessageWithPromise(tokenId, initializationCommand, {}, 5000);
         if (response?.battleData?.version) tokenStore.setBattleVersion(response.battleData.version);
       } catch (error) {
         if (error?.stopped) throw error;
-        addLog({ time: new Date().toLocaleTimeString(), type: "warning", message: `初始化数据失败: ${error.message}` });
+        addLog({ time: new Date().toLocaleTimeString(), type: "warning", message: `[连接][${tokens.value.find(item => item.id === tokenId)?.name || tokenId}] 初始化数据失败：阶段=连接初始化；命令=${initializationCommand}；${error.message}` });
       }
       throwIfBatchStopped();
       return true;
@@ -6996,7 +7012,7 @@ const startBatch = async (options = {}) => {
     let executionFinished = false;
     let observations = [];
     let queueMs = 0, activeStartedAt = null;
-    let runCounts = { completedCount: 0, warningCount: 0, failedCount: 0 };
+    let runCounts = { completedCount: 0, warningCount: 0, failedCount: 0, verificationCount: 0, unexecutedCount: null };
 
     while (retryCount <= MAX_RETRIES && !success) {
       if (shouldStop.value) break;
@@ -7024,7 +7040,7 @@ const startBatch = async (options = {}) => {
         const runner = new DailyTaskRunner(tokenStore, {
           commandDelay: batchSettings.commandDelay,
           taskDelay: batchSettings.taskDelay,
-        }, { classifyError: classifyBatchDailyError, bottleTaskContext, productionLogs: true });
+        }, { classifyError: classifyBatchDailyError, bottleTaskContext, productionLogs: true, verboseLogs: true });
 
         // Run tasks
         const runResult = await runner.run(tokenId, {
@@ -7079,6 +7095,8 @@ const startBatch = async (options = {}) => {
           warnings = [`结果待核验：日常连接或请求中断（${error?.message || "未知原因"}），未重跑整轮日常`];
           exceptions = [];
           runCounts.warningCount = 1;
+          runCounts.verificationCount = 1;
+          observations.push("日常前置阶段中断：任务清单尚未返回，未执行子项数量未知；未重跑整轮日常");
           statusRef.value[tokenId] = accountStatus;
           addLog({ time: new Date().toLocaleTimeString(), type: "warning", message: `${tokenName} ${warnings[0]}` });
           break;
@@ -7088,6 +7106,8 @@ const startBatch = async (options = {}) => {
           accountStatus = "warning";
           warnings = [`前置步骤 [${classified.code}]：${classified.message}；后续日常未执行`];
           runCounts.warningCount = 1;
+          runCounts.verificationCount = 1;
+          observations.push("日常前置步骤结束：后续日常未执行，任务清单尚未返回");
           exceptions = [];
           statusRef.value[tokenId] = "warning";
           addLog({
@@ -7144,7 +7164,7 @@ const startBatch = async (options = {}) => {
       warnings,
       executionFinished,
       observations: [
-        `子项：完成${runCounts.completedCount || 0}，跳过${runCounts.skippedCount || 0}，普通警告${Math.max(0, (runCounts.warningCount || 0) - (runCounts.verificationCount || 0))}，待核验${runCounts.verificationCount || 0}，异常${runCounts.failedCount || 0}，未执行${runCounts.unexecutedCount || 0}`,
+        `子项：完成${runCounts.completedCount || 0}，跳过${runCounts.skippedCount || 0}，普通警告${Math.max(0, (runCounts.warningCount || 0) - (runCounts.verificationCount || 0))}，待核验${runCounts.verificationCount || 0}，异常${runCounts.failedCount || 0}，未执行${runCounts.unexecutedCount == null ? "未知（任务清单尚未返回）" : runCounts.unexecutedCount}`,
         `总耗时${Math.round((Date.now() - accountStartedAt) / 1000)}秒；连接前等待及建连${Math.round(queueMs / 1000)}秒；连接后${activeStartedAt === null ? "未开始" : `${Math.round((Date.now() - activeStartedAt) / 1000)}秒`}`,
         ...observations,
       ],

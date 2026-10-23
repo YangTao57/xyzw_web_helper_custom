@@ -108,7 +108,7 @@ test('manual stop is not misclassified as a connection failure',()=>{
 });
 test('new report includes version and task counts, while ordinary warning text remains hidden',()=>{
  const p=buildBatchDailyPushReport({taskName:'t',startedAt:NOW,finishedAt:NOW+47000,selectedTaskCount:4,accounts:[{name:'A',status:'partial',completedCount:2,totalCount:4,taskCounts:{completed:2,warning:1,failed:1},warnings:['ROUTINE_HIDDEN'],exceptions:['real failure']}]});
- const text=JSON.stringify(p);for(const value of ['20261023.2','完成2','跳过0','警告1','异常1','real failure'])assert.ok(text.includes(value));assert.equal(text.includes('ROUTINE_HIDDEN'),false);
+ const text=JSON.stringify(p);for(const value of ['20261023.4','完成2','跳过0','警告1','异常1','real failure'])assert.ok(text.includes(value));assert.equal(text.includes('ROUTINE_HIDDEN'),false);
 });
 // Exercise the actual Vue execution boundary: contexts must be shared within a run,
 // recreated for the next run, and work for both automatic and custom task orders.
@@ -126,7 +126,7 @@ test('actual Vue startBatch never retries an ambiguous runner timeout',async()=>
  const start=vue.indexOf('const startBatch ='),end=vue.indexOf('const stopBatch =',start),code=vue.slice(start,end);let runs=0,connects=0;
  class TimeoutRunner {async run(){runs++;throw Object.assign(new Error('请求超时: role_getroleinfo'),{haltDaily:true});}}
  const injected={getVerificationMetadata,createBottleTaskContext,dailyConnectionFailure,classifyBatchDailyError,DailyTaskRunner:TimeoutRunner,selectedTokens:{value:['A']},tokens:{value:[{id:'A',name:'A'}]},tokenStatus:{value:{}},isRunning:{value:false},scheduledExecutionActive:{value:true},shouldStop:{value:false},ensureConnection:async()=>{connects++;},batchSettings:{maxActive:3},tokenStore:{getWebSocketStatus:()=> 'connected',closeWebSocketConnectionAsync:async()=>{}},releaseConnectionSlot(){},connectionQueue:{active:0},addLog(){},currentRunningTokenId:{value:null},message:{success(){},warning(){}},setTimeout:cb=>{cb();return 0;}};
- const run=new Function(...Object.keys(injected),code+';return startBatch;')(...Object.values(injected));const result=await run();assert.equal(runs,1);assert.equal(connects,1);assert.equal(result[0].status,'warning');assert.match(result[0].warnings[0],/未重跑整轮/);
+ const run=new Function(...Object.keys(injected),code+';return startBatch;')(...Object.values(injected));const result=await run();assert.equal(runs,1);assert.equal(connects,1);assert.equal(result[0].status,'warning');assert.match(result[0].warnings[0],/未重跑整轮/);assert.equal(result[0].warningCount,1);assert.equal(result[0].verificationCount,1);assert.equal(result[0].unexecutedCount,null);assert.match(result[0].observations.join('\n'),/普通警告0，待核验1/);assert.match(result[0].observations.join('\n'),/未执行未知/);
 });
 test('a disconnected account does not stop other accounts in a shared daily scope',async()=>{
  const context=createBottleTaskContext({dailyGoal:true});

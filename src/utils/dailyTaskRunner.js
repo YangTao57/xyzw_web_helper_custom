@@ -59,8 +59,8 @@ export class DailyTaskRunner {
   constructor(tokenStore, delaySettings = null, options = {}) {
     this.tokenStore = tokenStore;
     this.productionLogs = options.productionLogs === true;
-    this.verboseLogs = false;
-    try { this.verboseLogs = globalThis.localStorage?.getItem("batch_daily_debug_verbose") === "1"; } catch { /* optional diagnostics */ }
+    this.verboseLogs = options.verboseLogs === true;
+    try { this.verboseLogs ||= globalThis.localStorage?.getItem("batch_daily_debug_verbose") === "1"; } catch { /* optional diagnostics */ }
     this.sharedBottleTaskContext = options.bottleTaskContext;
     this.delaySettings = delaySettings || {
       commandDelay: 500,
@@ -124,6 +124,9 @@ export class DailyTaskRunner {
       markDailyConnectionError(error, this.tokenStore, tokenId);
       // Keep command context even when the transport supplies only message/code.
       if (error && typeof error === "object") error.requestCmd = cmd;
+      if (["task_claimdailyreward", "task_claimweekreward"].includes(cmd) && !error?.stopped) {
+        this.log(`奖励领取诊断：阶段=${description || "任务奖励领取"}；命令=${cmd}；请求参数={}；${error?.message || "无错误说明"}；本步骤未自动重发`, "warning", true);
+      }
       // The batch task loop owns failure/warning logs and results.
       if (description && !this.errorClassifier) {
         const token = this.tokenStore.gameTokens.find((t) => t.id === tokenId);

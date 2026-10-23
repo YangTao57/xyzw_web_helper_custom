@@ -148,150 +148,83 @@ const ensureReportLength = (builders) => {
   throw new Error(`PushPlus 汇报内容超过安全上限 ${MAX_CONTENT_LENGTH} UTF-8字节`);
 };
 
-// PUSHPLUS_DAILY_FAILURE_REPORT_V2
+// Single notification overview. Full records are emitted by the scheduler to its log.
+export const BATCH_OVERVIEW_SAFE_BYTES = 9000;
 export const buildBatchDailyPushReport = ({
-  taskName,
-  startedAt,
-  finishedAt,
-  selectedTaskCount,
-  runId = "", executionClient = "", taskOrder = [],
-  accounts = [],
+  taskName, startedAt, finishedAt, selectedTaskCount,
+  runId = "", executionClient = "", taskOrder = [], accounts = [],
 }) => {
+  const uncertain = account => account.verificationRequired === true || account.verificationDetails?.length > 0;
   const counts = accounts.reduce((result, account) => {
-    const uncertain = account.verificationRequired === true || account.verificationDetails?.length > 0;
-    const key = uncertain && ["completed", "warning", "skipped"].includes(account.status)
+    const key = uncertain(account) && ["completed", "warning", "skipped"].includes(account.status)
       ? "unverified" : account.status || "failed";
     result[key] = (result[key] || 0) + 1;
     return result;
   }, {});
-  const pendingAccounts = accounts.filter(account => account.verificationRequired === true || account.verificationDetails?.length > 0).length;
-  const summary = `
-    <h3 style="margin:0 0 8px">定时任务汇总｜${escapePushPlusHtml(truncate(taskName, 40))}</h3>
-    <div>时间：${formatDateTime(startedAt)}—${formatDateTime(finishedAt)}</div>
-    <div>耗时：${formatDuration(finishedAt - startedAt)}｜账号：${accounts.length}｜任务：${Number(selectedTaskCount) || 0}</div>
-    <div>运行版本：20261023.2（盐罐回包修正/精简推送）</div>
-    ${runId ? `<div>运行编号：${escapePushPlusHtml(runId)}｜执行端：${escapePushPlusHtml(executionClient)}</div>` : ""}
-    ${taskOrder.length ? `<div>执行顺序：${taskOrder.map(escapePushPlusHtml).join(" → ")}</div>` : ""}
-    <div style="margin:4px 0 8px">确认完成 ${counts.completed || 0}｜正常跳过 ${counts.skipped || 0}｜普通警告 ${counts.warning || 0}｜待核验 ${counts.unverified || 0}｜部分异常 ${counts.partial || 0}｜失败 ${counts.failed || 0}｜其他 ${(counts.stopped || 0) + (counts.unavailable || 0)}</div>
-    ${pendingAccounts ? `<div>含待核验账号 ${pendingAccounts}（含部分异常／失败账号，不与上列相加）</div>` : ""}
-  `;
-  const header = '<th style="width:160px;min-width:140px">账号</th><th style="width:70px;min-width:50px">结果</th><th style="width:65px;min-width:50px">完成/跳过</th><th>异常/待核验及执行记录</th>';
-  const displayDetail = (value) => escapePushPlusHtml(value)
-    .replace(/\r\n?|\n/g, "<br>");
-  const renderRow = (account, details, continuation = false) => {
-    // A warning ends the workflow but does not prove business success.
-    const uncertain = account.verificationRequired === true || account.verificationDetails?.length > 0;
-    const result = uncertain && ["completed", "warning", "skipped"].includes(account.status)
-      ? "待核验" : `${statusText(account.status)}${uncertain ? "（含待核验）" : ""}`;
-    const taskCounts = account.taskCounts;
-    const countHtml = taskCounts ? `<br><small>完成${Number(taskCounts.completed) || 0} 跳过${Number(taskCounts.skipped) || 0} 普通警告${Math.max(0, (Number(taskCounts.warning) || 0) - (Number(account.unverifiedWarningCount) || 0))} 待核验${Number(account.verificationCount) || 0} 异常${["partial", "failed", "stopped", "unavailable"].reduce((n, s) => n + (Number(taskCounts[s]) || 0), 0)}</small>` : "";
-    const detailHtml = details.length
-      ? details.map((detail) => `<div data-failure-detail="true" style="white-space:pre-wrap">${displayDetail(detail)}</div>`).join("")
-      : "无";
-    return `<tr><td style="min-width:140px;overflow-wrap:anywhere;word-break:normal">${escapePushPlusHtml(account.name)}${continuation ? "<br>（续）" : ""}</td><td>${escapePushPlusHtml(result)}</td><td>${Number(account.completedCount) || 0}/${Number(account.totalCount) || 0}${countHtml}</td><td style="text-align:left;overflow-wrap:anywhere;word-break:break-word">${detailHtml}</td></tr>`;
-  };
-
-  // Reserve space for the page number. Full detail text is never truncated.
-  const rowBudget = MAX_CONTENT_LENGTH - contentSize(reportShell(summary, header, "")) - 256;
-  if (rowBudget < 1024) throw new Error("定时任务汇总表头过长，无法容纳完整失败明细");
-  const pages = [];
-  let pageRows = "";
-  const addRow = (row) => {
-    if (contentSize(row) > rowBudget) throw new Error("单行汇总超过安全长度，未截断失败明细");
-    if (contentSize(pageRows) + contentSize(row) > rowBudget && pageRows) {
-      pages.push(pageRows);
-      pageRows = "";
-    }
-    pageRows += row;
-  };
-
-  for (const account of accounts) {
-    const details = [...new Set([...(Array.isArray(account.exceptions) ? account.exceptions : []), ...(account.verificationDetails || [])]
-      .map(value => String(value ?? "")).filter(value => value.trim()))];
-    const normalSteps = [];
-    for (const raw of account.observations || []) {
-      const line = String(raw ?? "");
-      // Counts already describe ordinary success; keep recoveries, missing tasks,
-      // unknown diagnostics and all failures. Deduplicate the same task detail.
-      if (/^[^｜：]+：(完成|跳过|含待核验|失败|部分异常|有警告)$/.test(line)) continue;
-      if (/｜(?:分享一次游戏|挂机加钟|领取功法残卷|重置盐罐计时|免费招募|领取日常任务奖励|领取周常任务奖励)：请求正常返回(?:；|$)/.test(line)) {
-        normalSteps.push(line.split("｜").pop().split("：")[0]); continue;
-      }
-      if (/｜(?:挂机领奖：本入口已确认|本轮盐罐重置复用|盐罐计时重置已确认)/.test(line)) continue;
-      const body = line.split("｜").slice(1).join("｜").replace(/^领取盐罐奖励：请求正常返回；/, "").replace(/^领取盐罐奖励：警告；/, "");
-      if (body && details.some(existing => existing.includes(body))) continue;
-      if (line.trim()) details.push(`执行记录：${line}`);
-    }
-    if (normalSteps.length) details.push(`日常正常：${[...new Set(normalSteps)].join("、")}`);
-    // account.warnings is intentionally omitted from all push content.
-    let pending = [];
-    let continuation = false;
-    const flush = () => {
-      if (!pending.length) return;
-      addRow(renderRow(account, pending, continuation));
-      pending = [];
-      continuation = true;
-    };
-    if (!details.length) {
-      addRow(renderRow(account, [], false));
-      continue;
-    }
-    for (const detail of details) {
-      if (contentSize(renderRow(account, pending.concat(detail), continuation)) <= rowBudget) {
-        pending.push(detail);
-        continue;
-      }
-      flush();
-      if (contentSize(renderRow(account, [detail], continuation)) <= rowBudget) {
-        pending.push(detail);
-        continue;
-      }
-      // Extremely long single failures are split on Unicode code points.
-      // Every fragment is preserved, including HTML characters and newlines.
-      const points = Array.from(detail);
-      let offset = 0;
-      while (offset < points.length) {
-        let low = 1;
-        let high = points.length - offset;
-        let fit = 0;
-        while (low <= high) {
-          const size = Math.floor((low + high) / 2);
-          const candidate = points.slice(offset, offset + size).join("");
-          if (contentSize(renderRow(account, [candidate], continuation)) <= rowBudget) {
-            fit = size;
-            low = size + 1;
-          } else {
-            high = size - 1;
-          }
-        }
-        if (points[offset + fit - 1] === "\r" && points[offset + fit] === "\n") fit--;
-        if (fit === 0) throw new Error("账号信息过长，无法分段保存失败明细");
-        addRow(renderRow(account, [points.slice(offset, offset + fit).join("")], continuation));
-        continuation = true;
-        offset += fit;
-      }
-    }
-    flush();
-  }
-  if (pageRows || pages.length === 0) pages.push(pageRows);
-
-  const baseTitle = `定时任务汇总｜${truncate(taskName, 48)}`;
-  const parts = pages.map((rows, index) => {
-    const label = pages.length > 1
-      ? `<div style="margin-bottom:8px">第 ${index + 1}/${pages.length} 部分（明细完整保留）</div>`
-      : "";
-    const content = reportShell(summary + label, header, rows);
-    if (contentSize(content) > MAX_CONTENT_LENGTH) throw new Error("定时汇总分页长度校验失败");
-    return {
-      title: pages.length > 1 ? `${baseTitle}【${index + 1}/${pages.length}】` : baseTitle,
-      content,
-    };
+  const pending = accounts.filter(uncertain).length;
+  const h = value => escapePushPlusHtml(value);
+  const summary = `<h3>定时任务汇总｜${h(truncate(taskName, 40))}</h3>`
+    + `<div>${formatDateTime(startedAt)}—${formatDateTime(finishedAt)}｜耗时${formatDuration(finishedAt - startedAt)}</div>`
+    + `<div>运行版本：20261023.4（逐账号表格/控制台详细日志）</div>`
+    + `<div>账号：${accounts.length}｜任务：${Number(selectedTaskCount) || 0}</div>`
+    + (runId ? `<div>运行编号：${h(truncate(runId, 64))}｜执行端：${h(truncate(executionClient, 40))}</div>` : "")
+    + (taskOrder.length ? `<div>执行顺序：${h(truncate(taskOrder.join(" → "), 120))}</div>` : "")
+    + `<div>确认完成 ${counts.completed || 0}｜正常跳过 ${counts.skipped || 0}｜普通警告 ${counts.warning || 0}｜待核验 ${counts.unverified || 0}｜部分异常 ${counts.partial || 0}｜失败 ${counts.failed || 0}｜其他 ${accounts.length - ["completed", "skipped", "warning", "unverified", "partial", "failed"].reduce((n, key) => n + (counts[key] || 0), 0)}</div>`
+    + (pending ? `<div>含待核验账号 ${pending}（与部分异常/失败可能重叠，不相加）</div>` : "");
+  // Every account gets a row when it fits. Reduce detail before omitting rows.
+  const priority = account => ["failed", "unavailable", "blocked", "stopped"].includes(account.status) ? 0
+    : account.status === "partial" ? 1 : uncertain(account) ? 2 : 3;
+  const ordered = accounts.map((account, index) => ({account, index}))
+    .sort((a, b) => priority(a.account) - priority(b.account) || a.index - b.index);
+  const header = '<th style="width:25%">账号</th><th style="width:16%">结果</th>'
+    + '<th style="width:23%">完成/跳过</th><th>异常/待核验明细</th>';
+  const codePattern = /(?:\[(\d{6,8})\]|(?:服务器错误\s*[:：]?\s*|错误码\s*[:：=]?\s*|\bcode\s*=\s*)(\d{6,8}))(?=\D|$)/g;
+  const entries = ordered.map(({account}) => {
+    const result = uncertain(account) && ["completed", "warning", "skipped"].includes(account.status)
+      ? "待核验" : `${statusText(account.status)}${uncertain(account) ? "（含待核验）" : ""}`;
+    const details = [...new Set([...(account.exceptions || []), ...(account.verificationDetails || [])].map(String))];
+    const codes = [...new Set(details.flatMap(value => [...value.matchAll(codePattern)].map(match => match[1] || match[2])))].slice(0, 6);
+    return {account, result, details, codes};
   });
-  return parts.length === 1 ? parts[0] : {
-    title: baseTitle,
-    content: parts[0].content,
-    parts,
+  const row = ({account, result, details, codes}, level) => {
+    const limit = [60, 40, 24][level];
+    const brief = details.slice(0, 3).map(value => {
+      // Keep task names/codes; the repeated server advice belongs in the console.
+      const concise = value.replace(/出了点小问题，请尝试重启游戏解决～?（执行结果未确认）/g, "结果未确认");
+      const phase = concise.match(/阶段[=:：]([^；\r\n]+)/)?.[1];
+      return truncate(concise.split(/[；\r\n]/)[0], limit) + (phase && level === 0 ? `（${truncate(phase, 18)}）` : "");
+    }).join("；");
+    const missingCodes = codes.filter(code => !brief.includes(code));
+    const detail = (brief || (uncertain(account) ? "结果待核验，详见控制台" : priority(account) < 3 ? "未返回详细原因，详见控制台" : "无"))
+      + (missingCodes.length ? ` [码:${missingCodes.join(",")}]` : "")
+      + (details.length > 3 ? `（另${details.length - 3}项）` : "");
+    const count = account.taskCounts;
+    const taskCounts = count ? `<br>完成${Number(count.completed) || 0} 跳过${Number(count.skipped) || 0}`
+      + `<br>警告${Number(count.warning) || 0} 异常${["partial", "failed", "stopped", "unavailable", "blocked"].reduce((n, key) => n + (Number(count[key]) || 0), 0)}` : "";
+    return `<tr><td style="overflow-wrap:anywhere">${h(truncate(account.name, 120))}</td><td>${h(result)}</td>`
+      + `<td>${Number(account.completedCount) || 0}/${Number(account.totalCount) || 0}${taskCounts}</td><td style="text-align:left">${h(detail)}</td></tr>`;
   };
+  const render = rows => reportShell(summary + `<div>账号明细（${rows.length}/${accounts.length}账号）</div>`, header, rows.join(""))
+    + (accounts.length > rows.length ? `<div>另有 ${accounts.length - rows.length} 个账号未展开（单条长度限制，异常优先）。</div>` : "")
+    + '<div>完成/跳过=完成与正常跳过之和/所选任务数；警告包含待核验。完整步骤及诊断见网页控制台“运行日志”，可复制日志。</div>';
+  let content, compactRows;
+  for (let level = 0; level < 3; level++) {
+    compactRows = entries.map(entry => row(entry, level));
+    content = render(compactRows);
+    if (contentSize(content) <= BATCH_OVERVIEW_SAFE_BYTES) break;
+  }
+  if (contentSize(content) > BATCH_OVERVIEW_SAFE_BYTES) {
+    // Only extreme batches fall back to fewer rows; keep a valid complete table.
+    let low = 0, high = compactRows.length;
+    while (low < high) {
+      const middle = Math.ceil((low + high) / 2);
+      if (contentSize(render(compactRows.slice(0, middle))) <= BATCH_OVERVIEW_SAFE_BYTES) low = middle;
+      else high = middle - 1;
+    }
+    content = render(compactRows.slice(0, low));
+  }
+  if (contentSize(content) > BATCH_OVERVIEW_SAFE_BYTES) throw new Error("定时任务概览超过本地预算");
+  return { title: `定时任务汇总｜${truncate(taskName, 48)}`, content };
 };
 
 export const buildPushingRoundPushReport = ({

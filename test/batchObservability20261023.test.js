@@ -112,24 +112,24 @@ test('actual collector preserves success recovery evidence, task order, pending 
  const c=collector();c.createStatusRef('salt').recordResult('A','warning',['盐罐结果待核验：2000150'],[],{verificationRequired:true});
  c.createStatusRef('tower').recordResult('A','completed',['已确认40场；查询重试6次；战斗恢复2/3']);
  c.applyTaskResult('daily',[{tokenId:'A',status:'completed',observations:['加钟新增0复用4','免费招募：本轮未生成']}]);
- const data=c.finish();assert.deepEqual(data.taskOrder,['一键领取罐子','一键爬塔','日常任务']);assert.ok(data.runId);
+ const logs=[];const data=c.finish({onLog:l=>logs.push(l)});assert.deepEqual(data.taskOrder,['一键领取罐子','一键爬塔','日常任务']);assert.ok(data.runId);
  const a=data.accounts[0];assert.equal(a.unverifiedWarningCount,1);assert.equal(a.verificationCount,1);
- const html=JSON.stringify(buildBatchDailyPushReport(data));for(const s of ['查询重试6次','战斗恢复2/3','加钟新增0复用4','免费招募：本轮未生成','2000150','普通警告0 待核验1','运行编号'])assert.ok(html.includes(s),s);
+ const text=logs.map(l=>l.message).join('\n');for(const s of ['查询重试6次','战斗恢复2/3','加钟新增0复用4','免费招募：本轮未生成','2000150'])assert.ok(text.includes(s),s);
+ const push=buildBatchDailyPushReport(data);assert.equal(push.parts,undefined);assert.match(push.content,/运行编号|2000150/);assert.doesNotMatch(push.content,/查询重试6次|免费招募：本轮未生成/);
 });
-test('actual salt executor delivers receipt diagnostics to collector and keeps console concise',async()=>{
+test('actual salt executor delivers full receipt diagnostics to console and overview to push',async()=>{
  const c=collector(),h=harness();const logs=[];
  const runner=createTasksBottle({selectedTokens:{value:['A']},tokens:{value:[{id:'A',name:'Account A'}]},tokenStatus:c.createStatusRef('salt'),
  isRunning:{value:false},shouldStop:{value:false},ensureConnection:async()=>{},releaseConnectionSlot(){},
  tokenStore:{sendMessageWithPromise:(id,cmd)=>h.opts.send(cmd),closeWebSocketConnection(){}},addLog:l=>logs.push(l),currentRunningTokenId:{value:null}});
  // Real executor uses a real 1.2s readback pause, exercising the unmodified runtime path.
  await runner.batchlingguanzi();const data=c.finish();const text=JSON.stringify(buildBatchDailyPushReport(data));
- assert.match(text,/物品1001×5/);assert.match(text,/领取前/);assert.ok(logs[0].message.length<150);
+ assert.doesNotMatch(text,/物品1001×5|领取前/);assert.match(logs[0].message,/物品1001×5/);assert.match(logs[0].message,/领取前.*领取后/);assert.match(logs[0].message,/seq=10/);
 });
-test('all successful observation text and failures survive pagination with escaped HTML',()=>{
+test('overview omits successful detail payload and keeps brief escaped failures without pagination',()=>{
  const observations=Array.from({length:40},(_,i)=>`EVIDENCE_${i}:`+'完整记录<&>\n'.repeat(150)+`END_${i}`);
  const r=buildBatchDailyPushReport({taskName:'many',runId:'id',taskOrder:['盐罐'],startedAt:1,finishedAt:2,selectedTaskCount:1,
-  accounts:[{name:'<A>',status:'completed',observations},{name:'B',status:'failed',exceptions:['REAL_FAILURE'],warnings:['HIDDEN_ROUTINE']}]});
- const parts=r.parts||[r];assert.ok(parts.length>1);assert.ok(parts.every(p=>p.content.length<=18000));
- const text=parts.map(p=>p.content).join('');assert.doesNotMatch(text,/<A>|HIDDEN_ROUTINE/);assert.match(text,/&lt;A&gt;/);assert.match(text,/REAL_FAILURE/);
- for(let i=0;i<40;i++){assert.match(text,new RegExp(`EVIDENCE_${i}:`));assert.match(text,new RegExp(`END_${i}`));}
+  accounts:[{name:'A',status:'completed',observations},{name:'<B>',status:'failed',exceptions:['REAL_FAILURE'],warnings:['HIDDEN_ROUTINE']}]});
+ assert.equal(r.parts,undefined);assert.ok(Buffer.byteLength(r.content)<=9000);
+ assert.doesNotMatch(r.content,/<B>|HIDDEN_ROUTINE|EVIDENCE_/);assert.match(r.content,/&lt;B&gt;/);assert.match(r.content,/REAL_FAILURE/);
 });
