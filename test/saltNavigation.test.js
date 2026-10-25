@@ -11,41 +11,44 @@ const oldFailure = () => ({ tokenId: 'test', battlefieldId: 'bf', roleCodeId: 'r
   state: 'failed', attempts: 3, excluded: [], teamReady: true, teamApplied: true, teamSelected: true, teamIntentAt: 1,
   error: '没有找到可达的非己方地块；未发送行军/攻击' });
 
-test('sparse home-only server map yields the real adjacent ordinary road', () => {
-  const target = nearestTarget(home, sparse);
-  assert.equal(target.buildingId, '8_5'); assert.equal(target.type, 9);
-  assert.equal(target.distance, 1); assert.equal(target.source, 'static-road');
+test('sparse home-only map cannot authorize a static road', () => {
+  assert.throws(() => nearestTarget(home, sparse), e => e.code === 'SALT_NO_TARGET');
+  const tile = navigationMap(home, sparse)['8_5'];
+  assert.equal(tile.source, 'static-only');
+  assert.equal(tile.belongsLegionId, null); assert.equal(targetLegal(tile, 77), false);
 });
-test('every shipped home has a reachable ordinary road when the wire map omits roads', () => {
+test('all shipped homes reject unconfirmed static neighbors', () => {
   const homes = roadPointList.filter(t => t.type === 4); assert.equal(homes.length, 20);
   for (const tile of homes) {
     const [x, y] = tile.id.split('_').map(Number);
-    const target = nearestTarget({ ...home, position: { x, y } }, { [tile.id]: { type: 4, belongsLegionId: 77 } });
-    assert.equal(target.type, 9, tile.id); assert.equal(target.distance, 1, tile.id);
-    assert.ok(neighbors({ x, y }).some(p => p.x === target.x && p.y === target.y));
+    assert.throws(() => nearestTarget({ ...home, position: { x, y } }, { [tile.id]: { type: 4, belongsLegionId: 77 } }),
+      e => e.code === 'SALT_NO_TARGET', tile.id);
   }
 });
-test('missing dynamic type is filled from known static topology', () => {
-  const target = nearestTarget(home, { ...sparse, '8_5': { belongsLegionId: 88 } });
-  assert.equal(target.type, 9); assert.equal(target.source, 'live+static-type');
+test('missing or zero dynamic type cannot borrow unverified map geometry', () => {
+  for (const type of [undefined, null, 0]) {
+    assert.throws(() => nearestTarget(home, { ...sparse, '8_5': { type, belongsLegionId: 88 } }),
+      e => e.code === 'SALT_NO_TARGET');
+  }
 });
-test('real ownership overrides static neutral defaults and BFS traverses friendly roads', () => {
-  const map = navigationMap(home, { ...sparse, '8_5': { belongsLegionId: 77 } });
-  assert.equal(map['8_5'].belongsLegionId, 77); assert.equal(targetLegal(map['8_5'], 77), false);
-  const target = nearestTarget(home, { ...sparse, '8_5': { belongsLegionId: 77 } });
-  assert.notEqual(target.buildingId, '8_5'); assert.equal(target.distance, 2);
+test('only confirmed friendly roads can be traversed to an explicit target', () => {
+  const buildings = { ...sparse, '8_5': { type: 9, belongsLegionId: 77 }, '9_5': { type: 9, belongsLegionId: -1 } };
+  const map = navigationMap(home, buildings);
+  assert.equal(targetLegal(map['8_5'], 77), false);
+  const target = nearestTarget(home, buildings);
+  assert.equal(target.buildingId, '9_5'); assert.equal(target.distance, 2);
 });
 test('explicit deleted road is not resurrected from static geometry', () => {
   const snapshot = { roles: {}, buildingData: { ...sparse, '8_5': { type: 9, belongsLegionId: -1 } }, marches: {} };
   mergeBattlefield(snapshot, { buildingData: { '8_5': null } });
   assert.equal(snapshot.buildingData['8_5'], null);
   assert.equal(navigationMap(home, snapshot.buildingData)['8_5'], undefined);
-  assert.throws(() => nearestTarget(home, snapshot.buildingData), /没有找到可达/);
+  assert.throws(() => nearestTarget(home, snapshot.buildingData), /未找到动态地图确认/);
 });
 test('missing ownership on static strongholds is not assumed neutral', () => {
   const point = roadPointList.find(t => t.type === 1);
   assert.equal(targetLegal(navigationMap(home, sparse)[point.id], 77), false);
-  assert.equal(targetLegal(navigationMap(home, { ...sparse, [point.id]: { belongsLegionId: 88 } })[point.id], 77), true);
+  assert.equal(targetLegal(navigationMap(home, { ...sparse, [point.id]: { type: point.type, belongsLegionId: 88 } })[point.id], 77), true);
 });
 test('unsupported dynamic type and explicit unknown ownership block a road', () => {
   assert.equal(targetLegal(navigationMap(home, { ...sparse, '8_5': { type: 6, belongsLegionId: -1 } })['8_5'], 77), false);
@@ -57,7 +60,7 @@ test('new map layout can use live tiles but cannot borrow unrelated static roads
   assert.equal(nearestTarget({ ...home, position: { x: 100, y: 100 } }, map).buildingId, '99_100');
 });
 test('numeric string coordinates remain numbers on outgoing targets and arrival comparison', () => {
-  const target = nearestTarget({ ...home, position: { x: '7', y: '4' } }, sparse);
+  const target = nearestTarget({ ...home, position: { x: '7', y: '4' } }, { ...sparse, '8_5': { type: 9, belongsLegionId: -1 } });
   assert.equal(target.x, 8); assert.equal(target.y, 5);
   assert.ok(arrived({ state: 'idle', position: { x: '8', y: '5' } }, target));
 });
@@ -94,7 +97,7 @@ function scenario(record, rejectMarch = false) {
   const signal = new AbortController().signal, calls = [], role = structuredClone(home);
   let now = 100, marchedAt, target;
   const connect = async () => ({
-    battlefieldId: 'bf', roleCodeId: 'role', snapshot: { buildingData: sparse }, get role() { return role; }, close() {},
+    battlefieldId: 'bf', roleCodeId: 'role', snapshot: { buildingData: { ...sparse, '8_5': { type: 9, belongsLegionId: -1 } } }, get role() { return role; }, close() {},
     async refresh() {
       if (marchedAt && now >= marchedAt + 120000) Object.assign(role, { position: target, state: 'idle' });
       return role;
@@ -113,7 +116,7 @@ function scenario(record, rejectMarch = false) {
     sleep: async ms => { now += Math.max(0, ms); } });
   return { make, calls, records, signal };
 }
-test('recovered account marches and attacks without redeploying; attack recheck uses the same merged map', async () => {
+test('recovered account marches and attacks without redeploying; attack recheck requires dynamic confirmation', async () => {
   const h = scenario(oldFailure()), r = h.make(); await runSaltBatch([r], h.signal);
   assert.deepEqual(h.calls, ['war_startmarch', 'war_startattackbuilding']);
   assert.equal(r.record.state, 'completed'); assert.equal(r.record.legacyFailure.attempts, 3);

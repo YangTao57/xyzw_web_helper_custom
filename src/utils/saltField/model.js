@@ -6,6 +6,7 @@ export const MIN_MARCH_MS = 120000;
 export const MAX_ATTEMPTS = 3;
 export const TEAM = Object.freeze({ '0': 107 });
 export const LABELS = { pending: '待布阵', preparing: '布阵中', marching: '行军中',
+  targeting: '选址中', submitting: '提交行军中',
   ready: '待攻击', fighting: '战斗中', completed: '已完成', failed: '失败',
   unknown: '待核验（禁止重攻）', stopped: '已停止' };
 export function pick(obj, name, depth = 0) {
@@ -18,6 +19,10 @@ export function pick(obj, name, depth = 0) {
 }
 export function mergeBattlefield(snapshot, delta) {
   if (!delta || typeof delta !== 'object') return;
+  // Keep only map identity fields, never credentials or whole protocol payloads.
+  for (const field of ['id', 'confId', 'legionWarMap', 'mapName', 'type', 'subType', 'state']) {
+    if (Object.prototype.hasOwnProperty.call(delta, field)) snapshot[field] = delta[field];
+  }
   for (const field of ['roles', 'buildingData', 'marches']) {
     if (!delta[field] || typeof delta[field] !== 'object') continue;
     for (const [key, value] of Object.entries(delta[field])) {
@@ -27,9 +32,9 @@ export function mergeBattlefield(snapshot, delta) {
     }
   }
 }
-// SALT_NAVIGATION_V2: the existing map renderer combines roadPointList with
-// sparse battlefield.buildingData. The wire map alone is not the complete grid.
-export const NAVIGATION_VERSION = 2;
+// SALT_NAVIGATION_V3: render topology is not proof of server target eligibility.
+// Static cells remain visible to diagnostics only; no default ownership/type.
+export const NAVIGATION_VERSION = 3;
 const baseMap = Object.fromEntries(roadPointList.map(tile => [tile.id, tile]));
 const integer = value => {
   if (typeof value !== 'number' && !(typeof value === 'string' && /^-?\d+$/.test(value))) return null;
@@ -83,20 +88,16 @@ export function navigationMap(role, buildings) {
     const dynamic = live[id], base = useStatic ? baseMap[id] : null;
     if (present && dynamic === null) continue; // explicit deletion must not be resurrected
     const dynamicType = integer(dynamic?.type);
-    const type = dynamicType == null || dynamicType === 0 ? base?.type : dynamicType;
-    let owner = integer(dynamic?.belongsLegionId);
-    // Only ordinary roads may be sourced solely from the shipped topology.
-    // Never assume a stronghold's owner when the live ownership field is absent.
-    if (owner == null && type === 9 && base && (!present || dynamic?.belongsLegionId === undefined)) owner = -1;
-    map[id] = { ...base, ...dynamic, id, type, belongsLegionId: owner,
-      source: !present || (type === 9 && dynamic?.belongsLegionId === undefined) ? 'static-road'
-        : dynamicType == null || dynamicType === 0 ? 'live+static-type' : 'live' };
+    const type = dynamicType != null && dynamicType > 0 ? dynamicType : null;
+    const owner = integer(dynamic?.belongsLegionId);
+    map[id] = { id, type, belongsLegionId: owner, liveConfirmed: present,
+      staticType: base?.type ?? null, source: present ? 'live' : 'static-only' };
   }
   return map;
 }
 export function targetLegal(building, legionId) {
   const owner = integer(building?.belongsLegionId), legion = integer(legionId);
-  return Boolean(building && [1, 2, 3, 5, 9].includes(integer(building.type))
+  return Boolean(building?.liveConfirmed === true && [1, 2, 3, 5, 9].includes(integer(building.type))
     && owner != null && legion != null && legion > 0 && owner !== legion);
 }
 export function nearestTarget(role, buildings, excluded = []) {
@@ -115,7 +116,7 @@ export function nearestTarget(role, buildings, excluded = []) {
         if (!denied.has(id) && targetLegal(tile, role.legionID)) {
           candidates.push({ ...next, buildingId: id, distance, type: tile.type, source: tile.source });
         }
-        if ([1, 2, 3, 5, 9].includes(integer(tile.type)) && integer(tile.belongsLegionId) === integer(role.legionID)) {
+        if (tile.liveConfirmed && [1, 2, 3, 5, 9].includes(integer(tile.type)) && integer(tile.belongsLegionId) === integer(role.legionID)) {
           queue.push({ ...next, distance });
         }
       }
@@ -125,14 +126,15 @@ export function nearestTarget(role, buildings, excluded = []) {
   }
   const adjacent = neighbors(start).map(p => {
     const id = idOf(p), tile = map[id];
-    return tile ? `${id}(type=${tile.type ?? '?'},归属=${tile.belongsLegionId ?? '?'})` : `${id}(无地块)`;
+    return tile ? `${id}(${tile.source},type=${tile.type ?? '?'},归属=${tile.belongsLegionId ?? '?'})` : `${id}(无地块)`;
   }).join('、');
-  const error = new Error(`没有找到可达的非己方地块；未发送行军/攻击；位置=${idOf(start)}，动态=${Object.keys(buildings).length}，合并=${Object.keys(map).length}；邻格：${adjacent}`);
+  const error = new Error(`未找到动态地图确认且归属明确的可达目标；本轮未提交新行军/攻击；位置=${idOf(start)}，动态=${Object.keys(buildings).length}，合并=${Object.keys(map).length}；邻格：${adjacent}`);
   error.code = 'SALT_NO_TARGET';
   throw error;
 }
 export function canRecoverLegacyTargetFailure(record, role) {
-  if (!record || record.navigationVersion >= NAVIGATION_VERSION || record.targetingRecoveryVersion >= NAVIGATION_VERSION
+  // This narrowly scoped v1 recovery must not reset v2 rejected/uncertain runs.
+  if (!record || record.navigationVersion >= 2 || record.targetingRecoveryVersion >= 2
     || record.state !== 'failed' || record.attempts !== MAX_ATTEMPTS
     || record.teamReady !== true || record.teamApplied !== true
     || role?.state !== 'idle' || !positionValid(role.position)) return false;
@@ -143,6 +145,33 @@ export function canRecoverLegacyTargetFailure(record, role) {
     || record.finishedAt != null || record.proof != null || record.excluded?.length) return false;
   return record.error === '没有找到可达的非己方地块；未发送行军/攻击'
     || /(?:请求超时|timeout).*legion_getbattlefield/i.test(record.error || '');
+}
+// Six neighbors only, raw scalar fields at a shallow depth so debug sanitizing
+// preserves the evidence without logging the full battlefield or other players.
+export function navigationEvidence(role, buildings = {}, metadata = {}, excluded = []) {
+  const position = normalizePosition(role?.position);
+  const map = position && Object.keys(buildings).length ? navigationMap(role, buildings) : {};
+  const scalar = value => value === undefined ? '[缺失]' : value === null ? '[null]'
+    : ['string', 'number', 'boolean'].includes(typeof value) ? value : `[${typeof value}]`;
+  const live = {};
+  for (const [key, value] of Object.entries(buildings)) {
+    const id = canonicalId(key) || canonicalId(value?.id);
+    if (id) live[id] = value;
+  }
+  return {
+    navigationVersion: NAVIGATION_VERSION,
+    confId: scalar(metadata.confId), legionWarMap: scalar(metadata.legionWarMap),
+    mapName: scalar(metadata.mapName), battlefieldType: scalar(metadata.type),
+    dynamicCount: Object.keys(live).length, mergedCount: Object.keys(map).length,
+    neighbors: neighbors(position).map(p => {
+      const id = idOf(p), raw = live[id], tile = map[id];
+      return { id, present: Object.prototype.hasOwnProperty.call(live, id), deleted: raw === null,
+        rawId: scalar(raw?.id), rawType: scalar(raw?.type), rawOwner: scalar(raw?.belongsLegionId),
+        rawKeys: raw && typeof raw === 'object' ? Object.keys(raw).slice(0, 12).join(',') : '',
+        source: tile?.source ?? 'absent', staticType: tile?.staticType ?? null,
+        legal: targetLegal(tile, role?.legionID), excluded: excluded.includes(id) };
+    }),
+  };
 }
 export function counters(role) {
   const result = {};

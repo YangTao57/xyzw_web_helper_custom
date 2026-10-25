@@ -7,7 +7,7 @@
           <p>先逐号布阵行军，再逐号核验到达并攻击。每号至少等待120秒；结果不明时禁止重攻。请保持页面打开。</p>
           <div v-for="row in saltOnceRows" :key="row.tokenId" style="margin-bottom: 6px; overflow-wrap: anywhere">
             {{ tokens.find(t => t.id === row.tokenId)?.name || row.tokenId }}：
-            {{ ({pending:'待布阵',preparing:'布阵中',marching:'行军中',ready:'待攻击',fighting:'战斗中',completed:'已完成',failed:'失败',unknown:'待核验（禁止重攻）',stopped:'已停止'})[row.state] }}
+            {{ ({pending:'待布阵',preparing:'布阵中',targeting:'选址中',submitting:'提交行军中',marching:'行军中',ready:'待攻击',fighting:'战斗中',completed:'已完成',failed:'失败',unknown:'待核验（禁止重攻）',stopped:'已停止'})[row.state] }}
             · 尝试 {{ row.attempts }}/3
             <span v-if="row.target"> · 目标 {{ row.target.buildingId }}</span>
             <span v-if="row.marchStartedAt"> · 行军 {{ new Date(row.marchStartedAt).toLocaleTimeString() }}</span>

@@ -1,8 +1,8 @@
 import { MIN_MARCH_MS, MAX_ATTEMPTS, TEAM, arrived, counters, nearestTarget,
-  settlementEvidence, targetLegal, navigationMap, NAVIGATION_VERSION, canRecoverLegacyTargetFailure } from './model.js';
+  settlementEvidence, targetLegal, navigationMap, navigationEvidence, NAVIGATION_VERSION, canRecoverLegacyTargetFailure } from './model.js';
 import { saltDebug } from './debug.js';
 
-// SALT_ONCE_DIAGNOSTICS_V3
+// SALT_ONCE_DIAGNOSTICS_V4
 
 export const abortError = () => Object.assign(new Error('任务已停止'), { stopped: true });
 export function wait(ms, signal) {
@@ -45,7 +45,7 @@ export class SaltOnceRunner {
           // One-time recovery of the pre-march v1 defect, after a fresh server
           // read proves the same role is idle. Preserve the old failure history.
           this.save({ legacyFailure: { attempts: this.record.attempts, error: this.record.error, recoveredAt: this.now() },
-            targetingRecoveryVersion: NAVIGATION_VERSION, navigationVersion: NAVIGATION_VERSION,
+            targetingRecoveryVersion: 2, navigationVersion: NAVIGATION_VERSION,
             state: 'pending', attempts: 1, error: null });
         } else this.save({});
       }
@@ -135,9 +135,16 @@ export class SaltOnceRunner {
       });
     }
     if (role?.state !== 'idle') throw new Error('角色尚未空闲，未提交行军');
+    // Reaching this branch proves there is no unresolved march/attack intent.
+    // Clear display-only leftovers before a new selection, preserving history.
+    this.save({ state: 'targeting', target: null, error: null });
     const excludedBefore = [...this.record.excluded];
+    let evidence;
     let target;
     try {
+      evidence = navigationEvidence(role, session.snapshot.buildingData, session.snapshot, excludedBefore);
+      saltDebug('navigation.evidence', { ...evidence,
+        battlefieldId: session.battlefieldId, roleCodeId: session.roleCodeId });
       target = nearestTarget(role, session.snapshot.buildingData, this.record.excluded);
       const map = navigationMap(role, session.snapshot.buildingData);
       const tile = map[target.buildingId];
@@ -153,6 +160,11 @@ export class SaltOnceRunner {
         mergedMapCount: Object.keys(map).length,
       });
     } catch (error) {
+      if (error.code === 'SALT_NO_TARGET') {
+        const rejected = (this.record.marchRejections || []).map(item => `${item.target.buildingId}(错误码${item.code ?? '?'})`);
+        if (rejected.length) error.message += `；此前已拒绝：${rejected.join('、')}`;
+        this.save({ target: null, navigationDiagnostic: evidence ?? null });
+      }
       saltDebug('navigation.target.failed', {
         battlefieldId: session.battlefieldId, roleCodeId: session.roleCodeId,
         role: role ? { state: role.state, position: role.position, legionID: role.legionID } : null,
@@ -162,7 +174,7 @@ export class SaltOnceRunner {
       });
       throw error;
     }
-    this.save({ target, state: 'marching', marchIntentAt: this.now(), error: null, navigationVersion: NAVIGATION_VERSION });
+    this.save({ target, state: 'submitting', marchIntentAt: this.now(), error: null, navigationVersion: NAVIGATION_VERSION });
     saltDebug('march.intent.saved', {
       battlefieldId: session.battlefieldId, roleCodeId: session.roleCodeId,
       target, marchIntentAt: this.record.marchIntentAt,
@@ -170,7 +182,7 @@ export class SaltOnceRunner {
     this.check();
     try {
       await session.send('war_startmarch', { target: { x: target.x, y: target.y } });
-      this.save({ marchStartedAt: this.now(), marchAccepted: true });
+      this.save({ state: 'marching', marchStartedAt: this.now(), marchAccepted: true });
       saltDebug('march.accepted', {
         battlefieldId: session.battlefieldId, roleCodeId: session.roleCodeId,
         target, marchStartedAt: this.record.marchStartedAt,
@@ -182,7 +194,16 @@ export class SaltOnceRunner {
         message: error?.message || String(error), serverResponse: error?.serverResponse ?? null,
         excludedBefore,
       });
-      if (error.serverRejected) this.save({ marchIntentAt: null, excluded: [...this.record.excluded, target.buildingId] });
+      if (error.serverRejected) this.save({ state: 'targeting', target: null,
+        marchIntentAt: null, marchStartedAt: null, marchAccepted: false,
+        excluded: [...new Set([...this.record.excluded, target.buildingId])],
+        marchRejections: [...(this.record.marchRejections || []), {
+          target: { ...target }, code: error.code ?? null, at: this.now(),
+          response: error.serverResponse ? {
+            cmd: error.serverResponse.cmd, seq: error.serverResponse.seq,
+            resp: error.serverResponse.resp, code: error.serverResponse.code,
+          } : null,
+        }].slice(-MAX_ATTEMPTS) });
       throw error;
     }
     // Caller closes immediately after acknowledged march; no arrival waiting here.
@@ -224,7 +245,7 @@ export class SaltOnceRunner {
     });
     if (!isLegalTarget) {
       // Refresh first; safely start a new march on the next bounded attempt.
-      this.save({ marchIntentAt: null, marchStartedAt: null, marchAccepted: false,
+      this.save({ state: 'targeting', target: null, marchIntentAt: null, marchStartedAt: null, marchAccepted: false,
         excluded: [...this.record.excluded, this.record.target.buildingId] });
       throw new Error('到达后目标已不可攻击，重新选择目标');
     }

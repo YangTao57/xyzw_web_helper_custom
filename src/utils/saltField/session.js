@@ -2,7 +2,7 @@ import { XyzwLegionWarWebSocketClient } from '../xyzwLegionWarWebSocket.js';
 import { mergeBattlefield, pick } from './model.js';
 import { saltDebug, summarizeSaltResponse } from './debug.js';
 
-// SALT_ONCE_DIAGNOSTICS_V3
+// SALT_ONCE_DIAGNOSTICS_V4
 
 const COMMANDS = ['war_enterbattlefield', 'war_getbattlefieldinfo', 'war_teamsetbattleteam',
   'war_setbattleteam', 'war_startmarch', 'war_startattackbuilding'];
@@ -182,6 +182,8 @@ export async function openSaltSession({ token, info, signal, Client = SaltOnceCl
     saltDebug('session.entered', {
       battlefieldId: info.battlefieldId,
       roleCodeId: String(roleCodeId),
+      mapIdentity: { confId: snapshot.confId, legionWarMap: snapshot.legionWarMap,
+        mapName: snapshot.mapName, type: snapshot.type, subType: snapshot.subType },
       role: snapshot.roles[String(roleCodeId)] ? {
         state: snapshot.roles[String(roleCodeId)].state,
         position: snapshot.roles[String(roleCodeId)].position,
@@ -210,6 +212,8 @@ export async function openSaltSession({ token, info, signal, Client = SaltOnceCl
       saltDebug('battlefield.refresh', {
         battlefieldId: info.battlefieldId,
         roleCodeId: String(roleCodeId),
+        mapIdentity: { confId: snapshot.confId, legionWarMap: snapshot.legionWarMap,
+          mapName: snapshot.mapName, type: snapshot.type, subType: snapshot.subType },
         role: current ? {
           state: current.state, position: current.position, legionID: current.legionID,
           aB: current.aB, d: current.d, killCnt: current.killCnt,

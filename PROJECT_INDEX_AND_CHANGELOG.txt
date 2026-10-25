@@ -1581,3 +1581,16 @@ Git允许f103f76ad34f306f24f791462e50764ea6eecef0及其后续提交；最终以�
 - test/batchRuntimeFix.test.js
 - test/batchTable20261023.test.js
 - test/bottleConnectionFix.test.js
+
+[SALT_DYNAMIC_EVIDENCE_20261024]
+日期：2026-10-24（北京时间）；基线：main/c3c0fa330396ba117c73f963531d5ffaddb22b16。
+盐场导航版本：3；调试日志：v4；批量日常运行版本号保持原值。
+依据：10月24日15账号日志中30次war_startmarch均返回200020，目标来源均为static-road；动态地图原始字段被深度裁剪，服务器具体拒绝原因尚未证实。
+核心修改：禁止静态格/缺失归属/缺失类型参与行军选址与路径扩展；明确拒绝后清除当前目标并保存拒绝历史；区分选址、提交、已接受行军；失败日志准确标注本轮未提交。
+诊断：保留confId、legionWarMap、mapName等地图信息；输出六邻格的动态存在性、原始字段、静态参考类型与排除状态。
+修改文件：src/utils/saltField/model.js、runner.js、session.js、debug.js；src/utils/batch/tasksSaltOnce.js；src/views/BatchDailyTasks.vue（补齐两种状态显示）；test/saltNavigation.test.js。
+新增文件：test/saltDynamicEvidence.test.js；docs/salt-dynamic-evidence-20261024.md。
+保留边界：自动周计划盐场仍取消；仅现有自建定时/手动入口；不改通用BON/WebSocket、盐罐及日常错误码；不重置v2耗尽预算或不确定执行记录。
+验证：52项盐场离线回归通过；补丁预检/应用/重复应用/冲突拒绝/恢复及模拟写入异常回滚均已验证；未执行完整前端构建、真实游戏请求、Git提交或部署。
+尚未解决：真实稀疏地图/道路字段与行军拒绝原因仍需活动期核验；没有动态证据时停止，不宣称已完成行军攻击实测。
+交付：patch_salt_dynamic_evidence_20261024.py（预检、原字节备份、异常回滚、带冲突保护的恢复）。

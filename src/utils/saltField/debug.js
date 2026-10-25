@@ -1,4 +1,4 @@
-// SALT_ONCE_DIAGNOSTICS_V3
+// SALT_ONCE_DIAGNOSTICS_V4
 // 默认关闭。浏览器控制台执行 localStorage.setItem('xyzw_salt_once_debug_v1', '1') 开启。
 export const SALT_DEBUG_KEY = 'xyzw_salt_once_debug_v1';
 
@@ -63,5 +63,5 @@ export function saltDebug(event, detail = {}) {
     event,
     ...detail,
   });
-  globalThis.console?.info?.('[盐场调试][v3]', entry);
+  globalThis.console?.info?.('[盐场调试][v4]', entry);
 }
