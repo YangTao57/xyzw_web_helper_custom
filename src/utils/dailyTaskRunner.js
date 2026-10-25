@@ -55,6 +55,10 @@ const getTodayBossId = () => {
   return DAY_BOSS_MAP[dayOfWeek];
 };
 
+// Free gacha runs on Tuesday / Thursday / Saturday in the game's UTC+8 day.
+const isFreeGachaActivityDay = (now = Date.now()) =>
+  [2, 4, 6].includes(new Date(now + 8 * 60 * 60 * 1000).getUTCDay());
+
 export class DailyTaskRunner {
   constructor(tokenStore, delaySettings = null, options = {}) {
     this.tokenStore = tokenStore;
@@ -123,8 +127,12 @@ export class DailyTaskRunner {
     } catch (error) {
       markDailyConnectionError(error, this.tokenStore, tokenId);
       // Keep command context even when the transport supplies only message/code.
-      if (error && typeof error === "object") error.requestCmd = cmd;
-      if (["task_claimdailyreward", "task_claimweekreward"].includes(cmd) && !error?.stopped) {
+      if (error && typeof error === "object") {
+        error.requestCmd = cmd;
+        error.requestParams = params;
+      }
+      if (["task_claimdailyreward", "task_claimweekreward"].includes(cmd) && !error?.stopped &&
+          this.classifyTaskError(error).level !== "normal") {
         this.log(`奖励领取诊断：阶段=${description || "任务奖励领取"}；命令=${cmd}；请求参数={}；${error?.message || "无错误说明"}；本步骤未自动重发`, "warning", true);
       }
       // The batch task loop owns failure/warning logs and results.
@@ -648,13 +656,17 @@ export class DailyTaskRunner {
     ) {
       taskList.push({
         name: "免费扭蛋",
-        execute: () =>
-          this.executeGameCommand(
+        execute: () => {
+          if (this.errorClassifier && !isFreeGachaActivityDay()) {
+            return { taskStatus: "skipped", detail: "正常跳过：免费扭蛋仅在北京时间周二、周四、周六开放" };
+          }
+          return this.executeGameCommand(
             tokenId,
             "gacha_drawreward",
             { num: 1, isGroup: false },
             "免费扭蛋",
-          ),
+          );
+        },
       });
     }
 
@@ -888,6 +900,14 @@ export class DailyTaskRunner {
           break;
         }
         const classified = this.classifyTaskError(error);
+        if (classified.level === "normal") {
+          taskResults.push({ name: task.name, status: classified.status, code: classified.code,
+            detail: classified.message, requestCmd: error?.requestCmd,
+            originalMessage: classified.originalMessage, normalResponse: true,
+            verificationRequired: false });
+          this.log(`${task.name} - ${classified.message} [${classified.code}]`, "info");
+          continue;
+        }
         if (classified.level === "ignore") {
           taskResults.push({ name: task.name, status: "skipped", code: classified.code });
           this.log(`${task.name} - 已跳过[${classified.code}]`, "info");
@@ -972,7 +992,7 @@ export class DailyTaskRunner {
         return watched.map(name => {
           const entry = taskResults.find(item => item.name === name);
           if (!entry) return `${name}：${taskList.some(item => item.name === name) ? "未执行（提前停止）" : "本轮未生成"}`;
-          return `${name}：${labels[entry.status] || entry.status}${entry.code == null ? "" : ` [${entry.code}]`}${entry.detail ? `；${entry.detail}` : ""}`;
+          return `${name}：${entry.normalResponse ? "正常处理" : labels[entry.status] || entry.status}${entry.code == null ? "" : ` [${entry.code}]`}${entry.detail ? `；${entry.detail}` : ""}`;
         });
       })(),
     };

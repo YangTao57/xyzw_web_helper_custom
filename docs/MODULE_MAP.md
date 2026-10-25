@@ -7,7 +7,7 @@
 | 批量日常页面与入口 | `src/views/BatchDailyTasks.vue`、`src/utils/batch/index.js` | 任务列表在 constants.js；页面仍有执行映射，不要只加一个按钮 | `pnpm test:unit` |
 | 调度/自动周计划 | `src/utils/autoSchedule/` | storage、锁、批次执行；盐场周任务保持取消 | `pnpm test:schedule` |
 | 盐场参与一次 | `src/utils/saltField/`、`src/utils/batch/tasksSaltOnce.js` | 目标/持久化、执行、会话、诊断分层；页面也有状态显示 | `pnpm test:salt` |
-| 盐罐/挂机/错误与结果 | `src/utils/batch/bottleWorkflow.js`、`hangUpWorkflow.js`、`taskResult.js` | `dailyTaskRunner.js`、`pushPlusNotifier.js`；先查实际调用链 | `pnpm test:unit` |
+| 盐罐/挂机/错误与结果 | `src/utils/batch/bottleWorkflow.js`、`hangUpWorkflow.js`、`taskResult.js` | `dailyTaskRunner.js`、`batch/dailyErrorPolicy.js`、`pushPlusNotifier.js`；正常返回按命令/参数限定 | `pnpm test:unit` |
 | 积分开箱 | `src/utils/batch/boxPointsRuntime.js`、`tasksItem.js` | 库存核验、有限循环、任务入口 | `pnpm test:boxes` |
 | 梦境 | `src/utils/dreamTeam.js`、`dreamStatePolicy.js`、`batch/tasksDungeon.js` | 阵容、活动状态、重试边界；真实活动窗口单独验证 | `pnpm test:dream` |
 | Token与连接 | `src/stores/tokenStore.ts`、`src/utils/xyzwWebSocket.js` | 通用通信改动影响多个业务；不要先改BON猜协议 | `pnpm test:unit` |
@@ -27,3 +27,5 @@
 - `docs/salt-once-navigation-v2.md`：历史导航v2方案，静态目标推断已被v3收紧。
 - `docs/salt-once.md`：一次任务的整体设计；与最新源码冲突时以当前代码和已核实证据为准。
 - `PROJECT_INDEX_AND_CHANGELOG.txt`：历史修改索引；不据旧条目中的“未提交”判断当前HEAD。
+
+- `docs/daily-normal-responses-20261025.md`：批量日常正常返回映射、扭蛋活动日与验证边界；回归 `test/dailyNormalResponses.test.js`。

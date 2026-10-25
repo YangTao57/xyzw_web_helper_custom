@@ -81,14 +81,14 @@ test('legacy connection failure clears running state and reports uncertainty',as
   const [r]=await h.legacy();assert.equal(r.verificationRequired,true);assert.equal(h.deps.isRunning.value,false);assert.equal(h.releases,1);
 });
 test('formal daily logging preserves requests/results while suppressing routine noise',async()=>{
-  const reject=cmd=>['task_claimdailyreward','task_claimweekreward'].includes(cmd)?serverError(200020):cmd==='task_claimreward'?serverError(700020):null;
+  const reject=cmd=>['task_claimdailyreward','task_claimweekreward'].includes(cmd)?serverError(200020):cmd==='task_claimdailypoint'?serverError(700020):null;
   const ordinary=harness({reject}),formal=harness({reject});
   const a=await ordinary.daily(false),b=await formal.daily(true);
   assert.deepEqual(formal.calls,ordinary.calls);assert.deepEqual(b,a);
-  assert.equal(b.verificationCount,2);
-  for(const cmd of ['task_claimdailyreward','task_claimweekreward']) {assert.equal(formal.calls.filter(c=>c===cmd).length,1);assert.ok(formal.logs.some(l=>l.message.includes('奖励领取诊断')&&l.message.includes('命令='+cmd)&&l.message.includes('200020')));}
+  assert.equal(b.verificationCount,0);assert.equal(b.warningCount,0);assert.equal(b.failedCount,0);
+  for(const cmd of ['task_claimdailyreward','task_claimweekreward']) {assert.equal(formal.calls.filter(c=>c===cmd).length,1);assert.ok(b.taskResults.some(r=>r.requestCmd===cmd&&r.status==='completed'&&r.code===200020&&r.normalResponse));}
   const text=formal.logs.map(l=>l.message).join('\n');
-  assert.match(text,/领取日常任务奖励.*200020/);assert.match(text,/领取周常任务奖励.*200020/);
+  assert.doesNotMatch(text,/奖励领取诊断|执行结果未确认|200020/);
   assert.doesNotMatch(text,/700020|执行:|角色信息获取成功|日常处理结束/);
   assert.ok(formal.logs.every(l=>l.message.startsWith('[日常][Account A]')));
 });

@@ -100,8 +100,8 @@ test('disconnected transport aborts even if the thrown error has no standard wor
 test('formation timeout never falls back to a forced switch',async()=>{
  const h=dailyHarness({presetFailure:true});await assert.rejects(h.run(),e=>e.haltDaily);assert.deepEqual(h.calls,['presetteam_getinfo']);
 });
-test('a business rejection on a connected socket does not abort unrelated daily steps',async()=>{
- const h=dailyHarness({failCommand:'system_signinreward',failError:Object.assign(new Error('服务器错误: 400190 - 已领取'),{code:400190})});const r=await h.run();assert.equal(r.aborted,false);assert.ok(h.calls.includes('legion_signin'));assert.equal(r.warningCount,1);
+test('an already-claimed signin is normal and does not abort unrelated daily steps',async()=>{
+ const h=dailyHarness({failCommand:'system_signinreward',failError:Object.assign(new Error('服务器错误: 400190 - 已领取'),{code:400190})});const r=await h.run();assert.equal(r.aborted,false);assert.ok(h.calls.includes('legion_signin'));assert.equal(r.warningCount,0);assert.equal(r.taskResults.find(t=>t.name==='福利签到').status,'skipped');
 });
 test('manual stop is not misclassified as a connection failure',()=>{
  assert.equal(dailyConnectionFailure({stopped:true,message:'timeout'},{getWebSocketStatus:()=> 'disconnected'},'a'),false);
