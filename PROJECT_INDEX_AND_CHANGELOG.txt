@@ -1,5 +1,7 @@
 ﻿xyzw_web_helper_custom 项目管理与代码索引
-版本：2.1 | 初次整理：2026-10-05 | 最近维护：2026-10-23（北京时间）
+版本：2.1 | 初次整理：2026-10-05 | 最近维护：2026-10-25（北京时间）
+维护入口：AGENTS.md → docs/CURRENT_STATE.md → docs/MODULE_MAP.md；本轮仅整理维护基础，业务逻辑不变。
+下方原有“当前增量”等属于历史模块记录；最新维护状态请以上述当前状态页为准。
 当前增量：BATCH_TABLE_20261023；运行版本20261023.4；逐账号表格、待核验计数及请求阶段诊断；兼容20261023.2/.3。
 前次增量：BATCH_CONSOLE_20261023；基线 main/0e40cb5d45d68ffca17fe057353628adb002fa16；运行版本20261023.3；控制台详细日志、PushPlus单条概览。
 前次增量：BATCH_CONFIRMED_20261023；基线 main/d0edf19c2cd3d051c4045ed704281523a40850cd；运行版本20261023.2；盐罐误判修复与精简推送。
@@ -1594,3 +1596,13 @@ Git允许f103f76ad34f306f24f791462e50764ea6eecef0及其后续提交；最终以�
 验证：52项盐场离线回归通过；补丁预检/应用/重复应用/冲突拒绝/恢复及模拟写入异常回滚均已验证；未执行完整前端构建、真实游戏请求、Git提交或部署。
 尚未解决：真实稀疏地图/道路字段与行军拒绝原因仍需活动期核验；没有动态证据时停止，不宣称已完成行军攻击实测。
 交付：patch_salt_dynamic_evidence_20261024.py（预检、原字节备份、异常回滚、带冲突保护的恢复）。
+
+[MAINTENANCE_FOUNDATION_20261025]
+日期：2026-10-25（北京时间）；输入基线：c95c032641234fd954f296db6e19db89600bfd1e。
+范围：模型维护规则、当前状态、模块索引、离线测试入口、只读lint、Ubuntu/Windows维护CI、本地备份忽略和取消Git跟踪。
+业务不变：不改src、public、render-backend、原有test、vite/worker配置、依赖或锁文件；原有启动/构建命令保持。
+新增：AGENTS.md；docs/CURRENT_STATE.md、MODULE_MAP.md、MAINTENANCE.md、MAINTENANCE_VALIDATION.md；maintenance/modules.json、toolchain.json；scripts/maintenance/*；.github/workflows/maintenance.yml。
+更新：package.json仅追加维护scripts；.gitignore取消.github整体忽略并排除本地备份；README.md和CLAUDE.md增加维护入口；本TXT更新首页说明并保留历史。
+备份：取消Git跟踪时保留本地文件及其他暂存内容，原始Git索引另行备份；恢复遇到后续改动时停止。
+验证：具体检查与执行结果见docs/MAINTENANCE_VALIDATION.md；不宣称GitHub CI或真实游戏任务已经验证。
+交付：patch_maintenance_foundation_20261025.py；本地应用、不自动提交或部署。

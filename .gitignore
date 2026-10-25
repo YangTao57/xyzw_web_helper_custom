@@ -71,7 +71,6 @@ jspm_packages/
 tmp/
 temp/
 
-.github
 *.bat
 *.exe
 node_modules/
@@ -83,3 +82,8 @@ server/config.json
 # Local backup files
 *.bak
 *.before_kick_reconnect.bak
+# Local maintenance artifacts (keep backups locally)
+/patch_backups/
+/_patch_backups/
+/patch_maintenance_foundation_*.py
+/.maintenance_foundation_patch.lock

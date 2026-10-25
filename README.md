@@ -1,5 +1,7 @@
 # XYZW Web Helper
 
+> 维护入口（2026-10-25）：先读 [AGENTS.md](AGENTS.md)、[当前状态](docs/CURRENT_STATE.md)、[模块索引](docs/MODULE_MAP.md) 和 [维护命令](docs/MAINTENANCE.md)。下文保留原有说明；历史方案及旧手动测试入口不代表最新验证结论。
+
 <div align="center">
 
 ![XYZW Logo](public/xiaoyugan.png)

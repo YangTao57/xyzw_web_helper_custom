@@ -1,0 +1,51 @@
+{
+  "entrypoints": [
+    "src/views/BatchDailyTasks.vue",
+    "src/utils/batch/index.js",
+    "src/utils/batch/constants.js",
+    "src/utils/autoSchedule/scheduler.js",
+    "src/utils/saltField/model.js",
+    "src/utils/saltField/runner.js",
+    "src/utils/saltField/session.js",
+    "src/utils/saltField/debug.js",
+    "src/utils/batch/tasksSaltOnce.js",
+    "src/utils/batch/bottleWorkflow.js",
+    "src/utils/batch/hangUpWorkflow.js",
+    "src/utils/batch/taskResult.js",
+    "src/utils/dailyTaskRunner.js",
+    "src/utils/pushPlusNotifier.js",
+    "src/utils/batch/boxPointsRuntime.js",
+    "src/utils/batch/tasksItem.js",
+    "src/utils/dreamTeam.js",
+    "src/utils/dreamStatePolicy.js",
+    "src/utils/batch/tasksDungeon.js",
+    "src/stores/tokenStore.ts",
+    "src/utils/xyzwWebSocket.js",
+    "src/views/LegionWar.vue",
+    "src/utils/legionWar.js",
+    "vite.config.js",
+    "worker.js",
+    "render-backend/server.js"
+  ],
+  "groups": {
+    "salt": [
+      "test/saltDynamicEvidence.test.js",
+      "test/saltNavigation.test.js",
+      "test/saltOnce.test.js",
+      "test/saltOnceDiagnostics.test.js",
+      "test/saltOnceTransport.test.js"
+    ],
+    "schedule": [
+      "test/autoSchedule.test.js",
+      "test/autoScheduleRuntime.test.js"
+    ],
+    "dream": [
+      "test/dreamTeam.test.js",
+      "test/dreamRetryRuntime.test.js",
+      "test/gameFeatureUnlocks.test.js"
+    ],
+    "boxes": [
+      "test/boxPointsRuntime.test.js"
+    ]
+  }
+}

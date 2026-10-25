@@ -11,7 +11,16 @@
     "build": "vite build",
     "preview": "vite preview",
     "lint": "eslint src --ext .vue,.js,.ts --fix",
-    "format": "prettier --write \"src/**/*.{js,vue,ts,css,scss}\""
+    "format": "prettier --write \"src/**/*.{js,vue,ts,css,scss}\"",
+    "test:unit": "node scripts/maintenance/test.mjs unit",
+    "test:salt": "node scripts/maintenance/test.mjs salt",
+    "test:schedule": "node scripts/maintenance/test.mjs schedule",
+    "test:dream": "node scripts/maintenance/test.mjs dream",
+    "test:boxes": "node scripts/maintenance/test.mjs boxes",
+    "maintenance:check": "node scripts/maintenance/check.mjs",
+    "verify": "node scripts/maintenance/verify.mjs",
+    "lint:check": "node scripts/maintenance/lint.mjs",
+    "lint:fix": "node scripts/maintenance/lint.mjs --fix"
   },
   "dependencies": {
     "@arco-design/web-vue": "^2.57.0",
