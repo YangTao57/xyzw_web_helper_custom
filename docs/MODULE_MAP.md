@@ -5,7 +5,7 @@
 | 功能 | 首先定位 | 共享层 / 注意事项 | 验证入口 |
 |---|---|---|---|
 | 批量日常页面与入口 | `src/views/BatchDailyTasks.vue`、`src/utils/batch/index.js` | 任务列表在 constants.js；页面仍有执行映射，不要只加一个按钮 | `pnpm test:unit` |
-| 调度/自动周计划 | `src/utils/autoSchedule/` | storage、锁、批次执行；盐场周任务保持取消 | `pnpm test:schedule` |
+| 调度/自动周计划 | `src/utils/autoSchedule/weeklyPlan.js`、`planGenerator.js`、`scheduler.js` | 日常链顺序在 weeklyPlan.js；storage、锁、批次执行；盐场周任务保持取消 | `pnpm test:schedule` |
 | 盐场参与一次 | `src/utils/saltField/`、`src/utils/batch/tasksSaltOnce.js` | 目标/持久化、执行、会话、诊断分层；页面也有状态显示 | `pnpm test:salt` |
 | 盐罐/挂机/错误与结果 | `src/utils/batch/bottleWorkflow.js`、`hangUpWorkflow.js`、`taskResult.js` | `dailyTaskRunner.js`、`batch/dailyErrorPolicy.js`、`pushPlusNotifier.js`；正常返回按命令/参数限定 | `pnpm test:unit` |
 | 积分开箱 | `src/utils/batch/boxPointsRuntime.js`、`tasksItem.js` | 库存核验、有限循环、任务入口 | `pnpm test:boxes` |
@@ -29,3 +29,5 @@
 - `PROJECT_INDEX_AND_CHANGELOG.txt`：历史修改索引；不据旧条目中的“未提交”判断当前HEAD。
 
 - `docs/daily-normal-responses-20261025.md`：批量日常正常返回映射、扭蛋活动日与验证边界；回归 `test/dailyNormalResponses.test.js`。
+
+- `docs/daily-bottle-order-20261026.md`：自动日常链领取前置、共享去重与实测边界；回归 `autoSchedule.test.js`、`autoScheduleRuntime.test.js`、`bottleConnectionFix.test.js`。

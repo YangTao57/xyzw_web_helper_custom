@@ -87,6 +87,33 @@ for(const order of ['daily-first','bottle-first'])test(order+' shares actual run
  await fastAction({...opts,kind:'claim'});await fastAction({...opts,kind:'reset'});
  for(const c of ['bottlehelper_claim','bottlehelper_stop','bottlehelper_start'])assert.equal(h.calls.filter(x=>x===c).length,1,c);
 });
+for (const rejected of [false, true]) test(`claim before daily reset keeps one request and evidence (rejected=${rejected})`, async () => {
+ const context = createBottleTaskContext({dailyGoal:true});
+ const h = dailyHarness({context,complete:0,
+  failCommand:rejected?'bottlehelper_claim':undefined,
+  failError:Object.assign(new Error('服务器错误: 2000150 - 未知错误'),{code:2000150})});
+ const opts = {context,tokenId:'A',send:async(cmd,p,t)=>{
+  const result = await h.tokenStore.sendMessageWithPromise('A',cmd,p,t);
+  // Artificial correlated reward, not a live game response.
+  return cmd==='bottlehelper_claim'?{reward:[{type:2,itemId:0,value:10}],
+   __bottleDiagnostic:{requestCmd:cmd,responseCmd:'syncrewardresp',code:0,requestSeq:1,resp:1,matchMode:'resp'}}:result;
+ }};
+ const first = await fastAction({...opts,kind:'claim'});
+ assert.equal(first.status,rejected?'warning':'completed');
+ assert.equal(first.verificationRequired,rejected);
+ assert.equal(h.calls.includes('bottlehelper_stop'),false);
+ const daily = await h.run();
+ assert.equal(daily.failedCount,0);
+ const reset = await fastAction({...opts,kind:'reset'});
+ assert.equal(reset.reused,true);
+ const reused = await fastAction({...opts,kind:'claim'});
+ assert.equal(reused.reused,true);
+ assert.equal(reused.status,rejected?'warning':'skipped');
+ assert.equal(reused.verificationRequired,rejected);
+ if(rejected) assert.match(reused.detail,/2000150/);
+ assert.deepEqual(h.calls.filter(cmd=>cmd.startsWith('bottlehelper_')),
+  ['bottlehelper_claim','bottlehelper_stop','bottlehelper_start']);
+});
 test('Q587 current completed/dead state skips claim and dream selection',async()=>{
  const context=createBottleTaskContext({dailyGoal:true}),h=dailyHarness({context});const r=await h.run();const extra=await fastAction({context,tokenId:'A',kind:'claim',send:(c,p,t)=>h.tokenStore.sendMessageWithPromise('A',c,p,t)});
  assert.equal(extra.status,'skipped');assert.equal(h.calls.includes('bottlehelper_claim'),false);assert.equal(h.calls.includes('dungeon_selecthero'),false);assert.equal(r.failedCount,0);

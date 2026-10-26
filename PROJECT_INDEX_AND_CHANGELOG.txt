@@ -1,6 +1,6 @@
 ﻿xyzw_web_helper_custom 项目管理与代码索引
-版本：2.1 | 初次整理：2026-10-05 | 最近维护：2026-10-25（北京时间）
-维护入口：AGENTS.md → docs/CURRENT_STATE.md → docs/MODULE_MAP.md；本轮仅整理维护基础，业务逻辑不变。
+版本：2.1 | 初次整理：2026-10-05 | 最近维护：2026-10-26（北京时间）
+维护入口：AGENTS.md → docs/CURRENT_STATE.md → docs/MODULE_MAP.md；最新变更见当前状态页和末尾台账。
 下方原有“当前增量”等属于历史模块记录；最新维护状态请以上述当前状态页为准。
 当前增量：BATCH_TABLE_20261023；运行版本20261023.4；逐账号表格、待核验计数及请求阶段诊断；兼容20261023.2/.3。
 前次增量：BATCH_CONSOLE_20261023；基线 main/0e40cb5d45d68ffca17fe057353628adb002fa16；运行版本20261023.3；控制台详细日志、PushPlus单条概览。
@@ -1617,3 +1617,16 @@ Git允许f103f76ad34f306f24f791462e50764ea6eecef0及其后续提交；最终以�
 不改梦境、盐罐、通用 WebSocket、调度器、依赖及锁文件；超时/断线/其他请求保持原判断。
 回归：新增 dailyNormalResponses.test.js，并调整两处旧测试的预期；维护索引/当前状态同步更新。
 验证与映射：docs/daily-normal-responses-20261025.md。未执行真实游戏请求、提交、推送或部署。
+
+
+[DAILY_BOTTLE_ORDER_20261026 / 2026-10-26]
+输入基线：main / d3fa73d0395f42f62db471b8196c3f51589e1e96。
+自动周计划日常链：一键领取罐子 → 日常任务 → 领取挂机 → 重置罐子。
+唯一业务源码变更：src/utils/autoSchedule/weeklyPlan.js 中 CHAINS.daily 顺序。
+适用早间、中午、晚间、周五凌晨日常；其他链、时间/分组、持久化键和自建定时配置保持不变。
+保留日常内部盐罐重置，末尾重置复用本轮结果；领取/重置各最多一次，不隐藏2000150或未知异常。
+调整/新增回归：test/autoSchedule.test.js、test/autoScheduleRuntime.test.js、test/bottleConnectionFix.test.js。
+维护文档：docs/CURRENT_STATE.md、docs/MODULE_MAP.md、docs/daily-bottle-order-20261026.md。
+验证：相关离线78项通过；pnpm verify（维护检查、357项离线回归、生产构建）通过。
+交付：patch_daily_bottle_order_20261026.py；内容哈希预检、备份、冲突保护和恢复。
+未执行真实游戏请求、提交、推送、部署；能否减少盐罐报错待用户同账号下一轮日志确认。

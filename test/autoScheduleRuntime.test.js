@@ -168,7 +168,7 @@ function actualExecutor(callbacks) {
     isbaokuActivityOpen: { value: true }, ismengjingActivityOpen: { value: true },
     isCarActivityOpen: { value: true }, isarenaActivityOpen: { value: true }, isWeirdTowerActivityOpen: { value: true },
     resolveScheduledTaskFunction: (name, opts) => async () => {
-      await callbacks[name](); opts.tokenStatusRef.value["1"] = "completed";
+      await callbacks[name](opts); opts.tokenStatusRef.value["1"] = "completed";
     },
     enqueuePushPlusNotification: async (report) => { reports.push(report); return { status: "disabled" }; },
   };
@@ -184,6 +184,36 @@ test("实际Vue执行器自动和人工Bundle均串行，复用报告及dedupeKe
     release(); await running;
     assert.equal(h.results[0].status, "completed"); assert.equal(h.reports.length, 1);
     assert.equal(h.reports[0].dedupeKey, auto ? "autoWeekly:test" : "daily:autoWeekly:test");
+  }
+});
+test("日常计划经调度器和实际Vue执行器先领罐，完成后再执行日常并共享上下文", async () => {
+  const expected = ["batchlingguanzi", "startBatch", "claimHangUpRewards", "resetBottles"];
+  const events = [], contexts = [];
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  const h = harness({ execute: async task => {
+    const executor = actualExecutor(Object.fromEntries(task.selectedTasks.map(name => [name, async opts => {
+      events.push(name);
+      contexts.push(opts.bottleTaskContext);
+      if (name === "batchlingguanzi") await gate;
+    }])));
+    await executor.run();
+    return executor.results[0];
+  } });
+  try {
+    h.setTime(gameTimestamp("2026-10-13", 390));
+    h.runtime.poll(); await flush();
+    assert.deepEqual(h.executed[0].selectedTasks, expected);
+    assert.deepEqual(events, ["batchlingguanzi"]);
+    release(); await h.drain();
+    assert.deepEqual(events, expected);
+    assert.equal(contexts.length, 4);
+    assert.ok(contexts.every(context => context === contexts[0] && context.dailyGoal === true));
+    const record = h.storage.get("autoWeekly:20261013:morningDaily:A");
+    assert.deepEqual(record.taskChain, expected);
+    assert.equal(record.status, "completed");
+  } finally {
+    release(); await h.drain(); h.runtime.dispose();
   }
 });
 test("实际Vue执行器步骤失败仍按顺序继续并记录partial", async () => {

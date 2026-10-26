@@ -39,13 +39,20 @@ for (const [cycle, name] of [["blackMarket", "climbWeirdTower"], ["recruit", "cl
 test("每日中午晚间与Bundle顺序", () => {
   for (const day of generateWeekPlan(gameTimestamp("2026-10-14"))) {
     assert.deepEqual(slots(day.dateKey, "noonDaily"), [750, 810, 870]); assert.deepEqual(slots(day.dateKey, "eveningDaily"), [1110, 1140, 1170]);
-    for (const p of day.items.filter((p) => p.label.includes("日常"))) assert.deepEqual(p.taskChain, ["startBatch", "claimHangUpRewards", "resetBottles", "batchlingguanzi"]);
+    for (const p of day.items.filter((p) => p.label.includes("日常"))) assert.deepEqual(p.taskChain, ["batchlingguanzi", "startBatch", "claimHangUpRewards", "resetBottles"]);
   }
 });
 test("所有活动周均不再生成盐场计划", () => {
   for (const manualCycleOverride of ["auto", "blackMarket", "recruit", "box"]) {
     for (const day of generateWeekPlan(gameTimestamp("2026-10-17"), { manualCycleOverride })) {
       assert.equal(day.items.some((p) => p.scheduleId === "salt" || p.taskChain.includes("batchSaltOnce")), false);
+    }
+  }
+});
+test("领罐前置只影响日常链，夜间和周五基础顺序保持不变", () => {
+  for (const day of generateWeekPlan(gameTimestamp("2026-10-14"))) {
+    for (const p of day.items.filter(p => ["nightLight", "fridayLight"].includes(p.scheduleId))) {
+      assert.deepEqual(p.taskChain, ["claimHangUpRewards", "batchlingguanzi", "batchStudy"]);
     }
   }
 });

@@ -2,7 +2,7 @@ export const BATCH_IDS = ["A", "B", "C"];
 export const CHAINS = {
   tokenRefresh: ["batchRefreshTokens"],
   light: ["claimHangUpRewards", "batchlingguanzi", "batchStudy"],
-  daily: ["startBatch", "claimHangUpRewards", "resetBottles", "batchlingguanzi"],
+  daily: ["batchlingguanzi", "startBatch", "claimHangUpRewards", "resetBottles"],
   dream: ["batchmengjing", "batchBuyDreamItems"],
   camp: ["batchCampChallengePet"],
 };
