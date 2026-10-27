@@ -439,6 +439,7 @@
             </n-tab-pane>
             <n-tab-pane name="dungeon" tab="副本">
               <n-space>
+                <n-button size="small" type="primary" :disabled="isRunning || autoExecutionActive || scheduledExecutionActive || !selectedTokens.length" @click="showGenieChallenge = true">普通灯神挑战</n-button>
                 <n-button size="small" @click="batchSaltOnce"
                   :disabled="(isRunning || autoExecutionActive || scheduledExecutionActive) || selectedTokens.length === 0">盐场参与一次</n-button>
                 <n-button size="small" @click="batchCampChallengePet({ manual: true })"
@@ -3096,9 +3097,15 @@
       </div>
     </n-modal>
   </div>
+  <GenieChallengeModal v-model:show="showGenieChallenge" v-model:config="genieConfig"
+    :rows="genieRows" :running="isRunning || autoExecutionActive || scheduledExecutionActive"
+    :selected-count="selectedTokens.length" :can-start="genieCanStart"
+    @preview="handleGeniePreview" @start="handleGenieStart" @stop="stopBatch" />
 </template>
 
 <script setup>
+import GenieChallengeModal from "@/components/Batch/GenieChallengeModal.vue";
+import { createTasksGenieChallenge, createGenieLedger, withGenieLock } from "@/utils/batch/tasksGenieChallenge.js";
 import { createBottleTaskContext } from "@/utils/batch/bottleWorkflow.js";
 import { dailyConnectionFailure } from "@/utils/batch/dailyConnectionPolicy.js";
 import { normalizeBoxRules } from "@/utils/batch/boxPointsRuntime.js";
@@ -4904,6 +4911,7 @@ onActivated(() => {
 
 // Cleanup countdown interval on unmount
 onBeforeUnmount(() => {
+  stopGenieChallenge();
   stopSaltOnce();
   if (preparedPreemption) {
     releasePreemptionLease(preparedPreemption, "batch-page-unmounted").catch((error) => {
@@ -6884,6 +6892,66 @@ const { batchCampChallenge, batchCampChallengePet, batchCampClaimTasks } = creat
 const { batchSaltOnce, stopSaltOnce, isSaltOnceRunning } = createTasksSaltOnce({ ...createTaskDeps(), saltOnceRows });
 const { batchFormationDispatch } = createTasksFormationDispatch(createTaskDeps());
 
+// GENIE_CHALLENGE_V2: manual-only, read-only connection initialization.
+const showGenieChallenge = ref(false);
+const genieConfig = ref({ genieId: 4, attempts: 1, stopOnLoss: false, allowInitialProbe: false });
+const genieRows = ref([]);
+const geniePreviewKey = ref("");
+const genieSelectionKey = () => JSON.stringify([selectedTokens.value, genieConfig.value]);
+const genieCanStart = computed(() => geniePreviewKey.value === genieSelectionKey()
+  && genieRows.value.some(row => row.status === "ready"));
+const closeGenieReadOnly = async (id) => {
+  const client = tokenStore.getWebSocketClient(id);
+  // Drop a timed-out queued challenge before closing; never replay on reconnect.
+  if (client) { client.sendQueue = []; client.autoReconnectEnabled = false; }
+  try { await tokenStore.closeWebSocketConnectionAsync(id); }
+  finally { releaseConnectionSlot(id); }
+};
+const openGenieReadOnly = async (id, stopped) => {
+  if (stopped()) throw new Error("stopped");
+  if (tokenStore.getWebSocketStatus(id) === "connected") {
+    const existing = tokenStore.getWebSocketClient(id);
+    if (existing) existing.autoReconnectEnabled = false;
+    return;
+  }
+  while (connectionQueue.active >= Math.max(1, Number(batchSettings.maxActive) || 1)) {
+    if (stopped()) throw new Error("stopped");
+    await new Promise(resolve => setTimeout(resolve, 100));
+  }
+  if (!connectionQueue.reserve(id)) throw new Error("connection busy");
+  try {
+    const token = tokens.value.find(t => t.id === id);
+    if (!token) throw new Error("missing account");
+    await tokenStore.createWebSocketConnection(id, token.token, token.wsUrl);
+    const client = tokenStore.getWebSocketClient(id);
+    if (client) client.autoReconnectEnabled = false;
+    const end = Date.now() + Math.max(1000, Number(batchSettings.connectionTimeout) || 10000);
+    while (tokenStore.getWebSocketStatus(id) !== "connected") {
+      if (stopped() || Date.now() >= end) throw new Error("connection stopped or timed out");
+      await new Promise(resolve => setTimeout(resolve, 100));
+    }
+  } catch (error) { await closeGenieReadOnly(id); throw error; }
+};
+const { previewGenieChallenge, batchGenieChallenge, stopGenieChallenge } = createTasksGenieChallenge({
+  ...createTaskDeps(), rows: genieRows, ledger: createGenieLedger(localStorage),
+  isBusy: () => isRunning.value || autoExecutionActive.value || scheduledExecutionActive.value,
+  openReadOnly: openGenieReadOnly, closeReadOnly: closeGenieReadOnly,
+  acquireLease: () => acquireTaskPreemption({ name: "普通灯神挑战" }, false),
+  releaseLease: lease => releasePreemptionLease(lease, "genie-finished"),
+});
+const handleGeniePreview = async () => {
+  const key = genieSelectionKey(); geniePreviewKey.value = "";
+  try { await withGenieLock(navigator.locks, () => previewGenieChallenge({ ...genieConfig.value })); if (key === genieSelectionKey()) geniePreviewKey.value = key; }
+  catch { message.error("灯神预览未完成"); }
+};
+const handleGenieStart = async () => {
+  if (!genieCanStart.value) return;
+  geniePreviewKey.value = "";
+  try { await withGenieLock(navigator.locks, () => batchGenieChallenge({ ...genieConfig.value })); }
+  catch { message.error("灯神任务未完成，请核验状态"); }
+};
+
+
 
 // 初始化任务模块
 const { batchRefreshTokens } = createTasksToken(createTaskDeps());
@@ -7193,6 +7261,7 @@ const startBatch = async (options = {}) => {
 };
 
 const stopBatch = () => {
+  stopGenieChallenge();
   stopSaltOnce();
   shouldStop.value = true;
   addLog({

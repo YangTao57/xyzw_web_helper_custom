@@ -5,6 +5,7 @@
 | 功能 | 首先定位 | 共享层 / 注意事项 | 验证入口 |
 |---|---|---|---|
 | 批量日常页面与入口 | `src/views/BatchDailyTasks.vue`、`src/utils/batch/index.js` | 任务列表在 constants.js；页面仍有执行映射，不要只加一个按钮 | `pnpm test:unit` |
+| 普通灯神手动挑战 | `src/utils/batch/tasksGenieChallenge.js`、`genieChallengePolicy.js`、`src/components/Batch/GenieChallengeModal.vue` | 手动专用；共享10次；显式受限首战（计数缺省/历史日期）；稀疏战败核对；只读重连/未决恢复；与扫荡独立 | `pnpm test:unit`（genieChallenge、genieTransport） |
 | 调度/自动周计划 | `src/utils/autoSchedule/weeklyPlan.js`、`planGenerator.js`、`scheduler.js` | 日常链顺序在 weeklyPlan.js；storage、锁、批次执行；盐场周任务保持取消 | `pnpm test:schedule` |
 | 盐场参与一次 | `src/utils/saltField/`、`src/utils/batch/tasksSaltOnce.js` | 目标/持久化、执行、会话、诊断分层；页面也有状态显示 | `pnpm test:salt` |
 | 盐罐/挂机/错误与结果 | `src/utils/batch/bottleWorkflow.js`、`hangUpWorkflow.js`、`taskResult.js` | `dailyTaskRunner.js`、`batch/dailyErrorPolicy.js`、`pushPlusNotifier.js`；正常返回按命令/参数限定 | `pnpm test:unit` |
@@ -31,3 +32,9 @@
 - `docs/daily-normal-responses-20261025.md`：批量日常正常返回映射、扭蛋活动日与验证边界；回归 `test/dailyNormalResponses.test.js`。
 
 - `docs/daily-bottle-order-20261026.md`：自动日常链领取前置、共享去重与实测边界；回归 `autoSchedule.test.js`、`autoScheduleRuntime.test.js`、`bottleConnectionFix.test.js`。
+
+- `docs/genie-challenge-20261026.md`：普通灯神协议、真实只读验证、宠物支持范围和未验收事项。
+
+- `docs/genie-challenge-20261027.md`：V2本地增量修复、实际战斗证据、受限首战及已知限制。
+
+- `docs/genie-day-fix-20261027.md`：V2旧日期启动受阻修复，未来时间诊断与跨日回归。

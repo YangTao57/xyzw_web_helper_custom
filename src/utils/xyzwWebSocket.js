@@ -58,8 +58,10 @@ const dreamProductionWsDebug = () => {
 const dreamProductionQuietCommands = new Set([
   "fight_startdungeon", "fight_startdungeonresp", "dungeon_selecthero", "dungeon_buymerchant", "dungeon_buymerchantresp",
 ]);
-const dreamProductionWsQuiet = (cmd) => !dreamProductionWsDebug()
-  && dreamProductionQuietCommands.has(typeof cmd === "string" ? cmd.toLowerCase() : cmd);
+const dreamProductionWsQuiet = (cmd) =>
+  ["fight_startgenie", "fight_startgenieresp"].includes(String(cmd).toLowerCase())
+  || (!dreamProductionWsDebug()
+    && dreamProductionQuietCommands.has(typeof cmd === "string" ? cmd.toLowerCase() : cmd));
 const dreamProductionPacketQuiet = (packet, promises) => dreamProductionWsQuiet(packet?.cmd)
   || dreamProductionWsQuiet(promises?.[packet?.resp]?.originalCmd);
 
@@ -376,6 +378,7 @@ export function registerDefaultCommands(reg) {
     .register("artifact_exchange")
 
     // 灯神相关
+    .register("fight_startgenie") // manual ordinary genie challenge; no default nation/pet
     .register("genie_sweep", { genieId: 1 })
     .register("genie_buysweep")
 
@@ -1222,6 +1225,7 @@ export class XyzwWebSocketClient {
       // 1:1 响应映射（优先级高）
       dungeon_buymerchantresp: "dungeon_buymerchant",
       fight_startdungeonresp: "fight_startdungeon",
+      fight_startgenieresp: "fight_startgenie",
       fight_startpvpresp: "fight_startpvp",
       activity_getresp: "activity_get",
       collection_goodslistresp: "collection_goodslist",

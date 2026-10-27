@@ -1630,3 +1630,28 @@ Git允许f103f76ad34f306f24f791462e50764ea6eecef0及其后续提交；最终以�
 验证：相关离线78项通过；pnpm verify（维护检查、357项离线回归、生产构建）通过。
 交付：patch_daily_bottle_order_20261026.py；内容哈希预检、备份、冲突保护和恢复。
 未执行真实游戏请求、提交、推送、部署；能否减少盐罐报错待用户同账号下一轮日志确认。
+
+
+[2026-10-26] GENIE_CHALLENGE_V1 普通四国灯神手动挑战候选版
+基线：5a178c5e079287ccf7914ef7dcfc0704c4a31739。
+新增：batch/genieChallengePolicy.js、batch/tasksGenieChallenge.js、Batch/GenieChallengeModal.vue及genie测试/脱敏样例。
+修改：BatchDailyTasks.vue手动入口和只读连接；xyzwWebSocket.js仅注册/响应映射/灯神报文日志抑制；维护索引与当前状态同步。
+四国阵容按账号主线power最高站位交换主C；不交换养成，不改扫荡、周计划、定时任务。四国共用10次，超时不重发，缺失计数不当零。
+三个测试BIN认证及只读角色成功；pets条目uId/hp验证；无额外加成宠物支持比较。三个账号统计次数/时间均缺失，实服挑战0次，未通过实服战斗验收。
+验证：pnpm test:unit 378项通过；maintenance:check、build及verify通过。测试与限制详见docs/genie-challenge-20261026.md及交付报告；不自动提交/推送/部署。
+
+
+[2026-10-27] GENIE_CHALLENGE_V2 普通灯神本地增量修复
+输入：5a178c5e079287ccf7914ef7dcfc0704c4a31739 + V1未提交补丁；未commit/push/deploy。
+关键文件：genieChallengePolicy.js、tasksGenieChallenge.js、GenieChallengeModal.vue、BatchDailyTasks.vue。
+修复：副本按钮同组、稀疏战败回包+计数进度核对、只读重连和已收战报恢复、脱敏分阶段日志；受限首战默认关闭；主C定位置其余按基础顺序。
+回归：test/genieChallenge.test.js、fixtures/genie-live-battles-redacted.json；全量387项及构建通过，浏览器模拟预览/限额/停止通过。
+实服：三号累计请求4/3/5；V2在503连续两次战败正常完成（3→4→5），主线/等级不变。浏览器实服端到端与增强宠物仍未验收。
+未改扫荡、梦境、盐场、周计划、定时、PushPlus、通用BON/WS算法。详见docs/genie-challenge-20261027.md。
+
+
+[2026-10-27] GENIE_DAY_FIX_20261027 普通灯神历史日期修复
+基于V2本地未提交输入；未改Git基线，未commit/push/deploy。
+关键文件：genieChallengePolicy.js、tasksGenieChallenge.js、GenieChallengeModal.vue、test/genieChallenge.test.js。
+受限首战扩展到历史统计日期；今日次数保持未知，回读今日已用1次且战报一致才继续。未来/无效时间分开诊断；未决/超时不重发。
+新增8项人工跨日回归；全量395项、维护检查、构建和浏览器模拟通过。本轮未消耗真实次数，不声称跨日实服验收。索引docs/genie-day-fix-20261027.md。

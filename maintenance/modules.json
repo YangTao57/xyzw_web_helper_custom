@@ -25,7 +25,10 @@
     "src/utils/legionWar.js",
     "vite.config.js",
     "worker.js",
-    "render-backend/server.js"
+    "render-backend/server.js",
+    "src/utils/batch/tasksGenieChallenge.js",
+    "src/utils/batch/genieChallengePolicy.js",
+    "src/components/Batch/GenieChallengeModal.vue"
   ],
   "groups": {
     "salt": [
@@ -46,6 +49,10 @@
     ],
     "boxes": [
       "test/boxPointsRuntime.test.js"
+    ],
+    "genie": [
+      "test/genieChallenge.test.js",
+      "test/genieTransport.test.js"
     ]
   }
 }

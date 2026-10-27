@@ -47,6 +47,7 @@ declare module 'vue' {
     FightPvp: typeof import('./src/components/cards/FightPvp.vue')['default']
     FishHelperCard: typeof import('./src/components/cards/FishHelperCard.vue')['default']
     GameStatus: typeof import('./src/components/GameStatus.vue')['default']
+    GenieChallengeModal: typeof import('./src/components/Batch/GenieChallengeModal.vue')['default']
     GoldRankListPageCard: typeof import('./src/components/cards/GoldRankListPageCard.vue')['default']
     GreatRouteRankListPageCard: typeof import('./src/components/Club/GreatRouteRankListPageCard.vue')['default']
     HangUpStatusCard: typeof import('./src/components/cards/HangUpStatusCard.vue')['default']
