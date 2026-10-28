@@ -80,3 +80,13 @@ test("补执行窗口边界", () => { const p = tasks("2026-10-12")[0]; assert.e
 test("warning及已完成不转失败，partial保留", () => { assert.equal(summarizeEntries([{ status: "warning" }, { status: "skipped" }]).status, "warning"); assert.equal(summarizeEntries([{ status: "partial" }]).status, "partial"); });
 test("旧配置默认关闭，不保存token快照", () => { assert.equal(normalizeConfig().enabled, false); assert.equal(JSON.stringify(normalizeConfig({ selectedTokens: ["secret"] })).includes("secret"), false); });
 
+
+test('black market afternoon reserve gets integrated tower for all batches without overlaps',()=>{
+ for(const date of ['2026-01-02','2026-01-03','2026-01-05']){
+  const plan=generateDayPlan(date), integrated=plan.filter(p=>p.taskChain.includes('batchWeirdTowerIntegrated'));
+  assert.equal(integrated.length,3);assert.deepEqual(integrated.map(p=>p.batchId),['A','B','C']);
+  assert.deepEqual(integrated.map(p=>(p.scheduledAt-gameTimestamp(date))/60000),date==='2026-01-02'?[1020,1050,1080]:[930,960,990]);
+  for(const p of integrated)assert.ok(!plan.some(q=>q!==p&&q.scheduledAt<p.scheduledAt+30*60000&&q.scheduledAt+q.reservedMinutes*60000>p.scheduledAt));
+ }
+ for(const date of ['2025-12-19','2025-12-26'])assert.equal(generateDayPlan(date).some(p=>p.taskChain.includes('batchWeirdTowerIntegrated')),false);
+});

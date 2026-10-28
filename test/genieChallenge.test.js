@@ -66,7 +66,7 @@ test('highest HP requires evidence for EVERY pet; production adapter stays block
   const pets = role().petData.pets;
   assert.equal(selectHighestHpPet(pets, hp).petUId, 'synthetic-b');
   assert.equal(selectHighestHpPet(pets, hp).compared, 2);
-  assert.throws(() => selectHighestHpPet(pets), /无法可靠比较/);
+  assert.throws(() => selectHighestHpPet(pets), /无法比较/);
   assert.throws(() => selectHighestHpPet({}), /没有可用宠物/);
   pets['synthetic-a'].syntheticHp = null;
   assert.throws(() => selectHighestHpPet(pets, hp));
@@ -141,7 +141,7 @@ test('manual UI entry, sweep and schedule lists remain independent',()=>{
   const wire=readFileSync(new URL('../src/utils/xyzwWebSocket.js',import.meta.url),'utf8');
   assert.ok(view.includes('普通灯神挑战'));assert.ok(view.includes('@click="batchGenieSweep"'));
   assert.ok(!constants.includes('batchGenieChallenge'));assert.ok(wire.includes('.register("fight_startgenie")'));assert.ok(wire.includes('fight_startgenieresp: "fight_startgenie"'));
-  const open=view.slice(view.indexOf('const openGenieReadOnly'),view.indexOf('const { previewGenieChallenge'));
+  const open=view.slice(view.indexOf('const openGenieReadOnly'),view.indexOf('const { batchGenieChallenge'));
   assert.ok(!open.includes('fight_startlevel'));assert.ok(!open.includes('ensureConnection('));
 });
 
@@ -158,8 +158,8 @@ test('three real read-only role captures: hp/uId selected separately, missing qu
     assert.ok(r.message.includes('次数'));assert.equal(r.preview.pet.maxHp,expected[i][1]);
   }
   const enhanced=structuredClone(live[0].role.petData.pets);enhanced['0'].talentHp=1;
-  assert.throws(()=>selectHighestHpPet(enhanced),/尚未核实/);
-  enhanced['0'].talentHp=0;enhanced['0'].quenches={3:1};assert.throws(()=>selectHighestHpPet(enhanced),/尚未核实/);
+  assert.ok(selectHighestHpPet(enhanced).source.includes('服务器hp排序'));
+  enhanced['0'].talentHp=0;enhanced['0'].quenches={3:1};assert.ok(selectHighestHpPet(enhanced).source.includes('服务器hp排序'));
 });
 
 test('cross-tab lock unavailable or held cannot execute; available lock releases',async()=>{
@@ -204,7 +204,7 @@ test('probe is opt-in, preview stays read-only, invalid/future/partial counters 
 });
 
 test('unexpected probe count and missing post-probe count stop after exactly one request', async () => {
-  for(const actual of [undefined,7]) {
+  for(const actual of [undefined,0,11]) {
     const h=harness();delete h.r.statistics['genie:battle'];delete h.r.statisticsTime['genie:battle'];h.options.config.allowInitialProbe=true;
     const original=h.options.send;h.options.send=async(cmd,body)=>{
       if(cmd==='fight_startgenie'){h.r.statistics['genie:battle']=0;h.r.statisticsTime['genie:battle']=now/1000;}
@@ -289,15 +289,16 @@ test('past-day ten allows preview then first reset-to-one response and all five 
   };
   const r=await runGenieAccount(h.options);assert.equal(r.status,'completed');assert.equal(r.attempted,5);assert.equal(r.used,5);
 });
-test('old dates do not mask a non-reset server counter or an unchanged timestamp',async()=>{
+test('old dates require current timestamp; current count10 stops without further submission',async()=>{
   for(const updateTime of [true,false]) {
     const h=harness({used:9,count:5});h.r.statisticsTime['genie:battle']=now/1000-86400;h.options.config.allowInitialProbe=true;
     const original=h.options.send;h.options.send=async(cmd,body)=>{
       if(cmd==='fight_startgenie'&&updateTime)h.r.statisticsTime['genie:battle']=now/1000;
       return original(cmd,body);
     };
-    const r=await runGenieAccount(h.options);assert.equal(r.status,'unverified');assert.equal(r.attempted,1);assert.ok(h.ledger.get('account-one'));
-    assert.equal((await runGenieAccount(h.options)).status,'unverified');assert.equal(h.calls.filter(c=>c.cmd==='fight_startgenie').length,1);
+    const r=await runGenieAccount(h.options);assert.equal(r.status,updateTime?'completed':'unverified');assert.equal(r.attempted,1);
+    assert.equal(!!h.ledger.get('account-one'),!updateTime);
+    assert.equal((await runGenieAccount(h.options)).status,updateTime?'quota':'unverified');assert.equal(h.calls.filter(c=>c.cmd==='fight_startgenie').length,1);
   }
 });
 test('future and invalid timestamps remain blocked with date diagnostics even with opt-in',async()=>{

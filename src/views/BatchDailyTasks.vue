@@ -439,7 +439,7 @@
             </n-tab-pane>
             <n-tab-pane name="dungeon" tab="副本">
               <n-space>
-                <n-button size="small" type="primary" :disabled="isRunning || autoExecutionActive || scheduledExecutionActive || !selectedTokens.length" @click="showGenieChallenge = true">普通灯神挑战</n-button>
+                <n-button size="small" :disabled="isRunning || autoExecutionActive || scheduledExecutionActive || !selectedTokens.length" @click="showGenieChallenge = true">普通灯神挑战</n-button>
                 <n-button size="small" @click="batchSaltOnce"
                   :disabled="(isRunning || autoExecutionActive || scheduledExecutionActive) || selectedTokens.length === 0">盐场参与一次</n-button>
                 <n-button size="small" @click="batchCampChallengePet({ manual: true })"
@@ -3100,11 +3100,13 @@
   <GenieChallengeModal v-model:show="showGenieChallenge" v-model:config="genieConfig"
     :rows="genieRows" :running="isRunning || autoExecutionActive || scheduledExecutionActive"
     :selected-count="selectedTokens.length" :can-start="genieCanStart"
-    @preview="handleGeniePreview" @start="handleGenieStart" @stop="stopBatch" />
+    @start="handleGenieStart" @stop="stopBatch" />
 </template>
 
 <script setup>
+import { DEFAULT_GENIE_ATTEMPTS, normalizeGeniePlan } from "@/utils/batch/genieChallengePlan.js";
 import GenieChallengeModal from "@/components/Batch/GenieChallengeModal.vue";
+import { createTechnologyLedger } from "@/utils/batch/genieTechnology.js";
 import { createTasksGenieChallenge, createGenieLedger, withGenieLock } from "@/utils/batch/tasksGenieChallenge.js";
 import { createBottleTaskContext } from "@/utils/batch/bottleWorkflow.js";
 import { dailyConnectionFailure } from "@/utils/batch/dailyConnectionPolicy.js";
@@ -6892,14 +6894,14 @@ const { batchCampChallenge, batchCampChallengePet, batchCampClaimTasks } = creat
 const { batchSaltOnce, stopSaltOnce, isSaltOnceRunning } = createTasksSaltOnce({ ...createTaskDeps(), saltOnceRows });
 const { batchFormationDispatch } = createTasksFormationDispatch(createTaskDeps());
 
-// GENIE_CHALLENGE_V2: manual-only, read-only connection initialization.
+// Manual four-nation plan; preflight runs after the single Start action.
 const showGenieChallenge = ref(false);
-const genieConfig = ref({ genieId: 4, attempts: 1, stopOnLoss: false, allowInitialProbe: false });
+const genieConfig = ref({ attemptsByNation: { ...DEFAULT_GENIE_ATTEMPTS }, stopOnLoss: false, allowInitialProbe: true, useTechnology: true, upgradeEmptyTechnology: false });
 const genieRows = ref([]);
-const geniePreviewKey = ref("");
-const genieSelectionKey = () => JSON.stringify([selectedTokens.value, genieConfig.value]);
-const genieCanStart = computed(() => geniePreviewKey.value === genieSelectionKey()
-  && genieRows.value.some(row => row.status === "ready"));
+const genieCanStart = computed(() => {
+  if (!selectedTokens.value.length) return false;
+  try { normalizeGeniePlan(genieConfig.value); return true; } catch { return false; }
+});
 const closeGenieReadOnly = async (id) => {
   const client = tokenStore.getWebSocketClient(id);
   // Drop a timed-out queued challenge before closing; never replay on reconnect.
@@ -6932,22 +6934,16 @@ const openGenieReadOnly = async (id, stopped) => {
     }
   } catch (error) { await closeGenieReadOnly(id); throw error; }
 };
-const { previewGenieChallenge, batchGenieChallenge, stopGenieChallenge } = createTasksGenieChallenge({
-  ...createTaskDeps(), rows: genieRows, ledger: createGenieLedger(localStorage),
+const { batchGenieChallenge, stopGenieChallenge } = createTasksGenieChallenge({
+  ...createTaskDeps(), rows: genieRows, ledger: createGenieLedger(localStorage), technologyLedger: createTechnologyLedger(localStorage),
   isBusy: () => isRunning.value || autoExecutionActive.value || scheduledExecutionActive.value,
   openReadOnly: openGenieReadOnly, closeReadOnly: closeGenieReadOnly,
   acquireLease: () => acquireTaskPreemption({ name: "普通灯神挑战" }, false),
   releaseLease: lease => releasePreemptionLease(lease, "genie-finished"),
 });
-const handleGeniePreview = async () => {
-  const key = genieSelectionKey(); geniePreviewKey.value = "";
-  try { await withGenieLock(navigator.locks, () => previewGenieChallenge({ ...genieConfig.value })); if (key === genieSelectionKey()) geniePreviewKey.value = key; }
-  catch { message.error("灯神预览未完成"); }
-};
 const handleGenieStart = async () => {
-  if (!genieCanStart.value) return;
-  geniePreviewKey.value = "";
-  try { await withGenieLock(navigator.locks, () => batchGenieChallenge({ ...genieConfig.value })); }
+  if (!genieCanStart.value || isRunning.value || autoExecutionActive.value || scheduledExecutionActive.value) return;
+  try { await withGenieLock(navigator.locks, () => batchGenieChallenge(JSON.parse(JSON.stringify(genieConfig.value)))); }
   catch { message.error("灯神任务未完成，请核验状态"); }
 };
 

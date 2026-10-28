@@ -314,6 +314,7 @@ export function registerDefaultCommands(reg) {
     .register("legion_agree")
     .register("legion_ignore")
     .register("legion_research")
+    .register("legion_exchangeresearch")
     .register("legion_resetresearch")
 
     .register("legion_getinfobyid")
@@ -406,6 +407,7 @@ export function registerDefaultCommands(reg) {
     .register("club_attackmonster")
     .register("club_taskclaim")
     .register("role_gettargetteam")
+    .register("hero_calcpowerbyteam")
     .register("hero_exchange")
     .register("hero_gointobattle")
     .register("hero_gobackbattle")
@@ -1243,6 +1245,7 @@ export class XyzwWebSocketClient {
       apex_guessresp: "apex_guess",
       apex_get64oppomapresp: "apex_get64oppomap",
       hero_recruitresp: "hero_recruit",
+      hero_calcpowerbyteamresp: "hero_calcpowerbyteam",
       friend_batchresp: "friend_batch",
       system_claimhanguprewardresp: "system_claimhangupreward",
       system_hangupupgraderesp: "system_hangupupgrade",
@@ -1354,7 +1357,7 @@ export class XyzwWebSocketClient {
 
       // 同步响应映射（优先级低）
 
-      legion_researchresp: ["legion_research", "legion_resetresearch"],
+      legion_researchresp: ["legion_research", "legion_resetresearch", "legion_exchangeresearch"],
       syncresp: [
         "system_mysharecallback",
         "task_claimdailypoint",

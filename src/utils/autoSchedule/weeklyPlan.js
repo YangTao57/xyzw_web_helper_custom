@@ -5,6 +5,7 @@ export const CHAINS = {
   daily: ["batchlingguanzi", "startBatch", "claimHangUpRewards", "resetBottles"],
   dream: ["batchmengjing", "batchBuyDreamItems"],
   camp: ["batchCampChallengePet"],
+  weirdIntegrated: ["batchWeirdTowerIntegrated"],
 };
 // Times are minutes after Beijing midnight; reserved duration is never a timeout.
 export const WEEKLY_RULES = [
@@ -18,6 +19,8 @@ export const WEEKLY_RULES = [
   { id: "camp", days: [2, 3, 4], times: [570, 600, 630], chain: "camp", label: "营地空投保底", duration: 30, priority: 90 },
   { id: "noonDaily", times: [750, 810, 870], chain: "daily", label: "中午日常", duration: 60, priority: 80 },
   { id: "fridayWeirdTower", days: [5], times: [930, 960, 990], cycle: "blackMarket", chain: "weird", label: "怪异塔", duration: 30, priority: 70 },
+  { id: "afternoonWeirdIntegrated", days: [0,1,2,3,4,6], times: [930,960,990], cycle: "blackMarket", chain: "weirdIntegrated", label: "怪异塔综合处理", duration: 30, priority: 70 },
+  { id: "fridayAfternoonWeirdIntegrated", days: [5], times: [1020,1050,1080], cycle: "blackMarket", chain: "weirdIntegrated", label: "怪异塔综合处理", duration: 30, priority: 70 },
   { id: "eveningDaily", times: [1110, 1140, 1170], chain: "daily", label: "晚间日常", duration: 30, priority: 80 },
 ];
 

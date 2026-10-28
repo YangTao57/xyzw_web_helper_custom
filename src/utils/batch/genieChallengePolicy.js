@@ -41,10 +41,10 @@ export function readDailyQuota(role, now = Date.now(), allowInitialProbe = false
   if (statsDay < day) {
     // Historical usage is not today's zero or today's remaining allowance.
     // Explicit opt-in permits ONE probe; settleGenieBattle still requires a
-    // fresh same-day count of 1 before any subsequent submission.
+    // fresh same-day count and matching battle/progress before continuing.
     if (allowInitialProbe)
       return probe(`历史统计${statsDay}已用${Number(n)}次，今日次数未知`, { historicalUsed: Number(n), statisticsDay: statsDay });
-    throw issue(`统计时间非当日（历史记录：${diagnostic}）；可勾选“允许受限首战”后重新预览`);
+    throw issue(`统计时间非当日（历史记录：${diagnostic}）；可勾选“允许受限首战”后开始挑战`);
   }
   const used = Number(n);
   return { used, remaining: Math.max(0, 10 - used), day };
@@ -89,20 +89,12 @@ export function challengeTeam(genieId, position, owned) {
   return Object.fromEntries(team.map((id, i) => [i, id]));
 }
 
-// Live role_getroleinfo, three authorized accounts: pets are slot-keyed, uId
-// is the identity, hp is the persistent life attribute (not battle curHp).
-// Only the unmodified pets observed in those reads are supported. Unknown
-// talent/quench/star contributions must not be silently ignored or invented.
+// Rank the server hp field. Extra talent/quench fields are not added again:
+// their inclusion in hp has not been established, so this is not a derived total.
 export function verifiedPetHealth(pet) {
   if (!pet || typeof pet.uId !== 'string' || !pet.uId.trim() || !numeric(pet.hp) || Number(pet.hp) <= 0)
-    throw issue('宠物UID或生命值hp缺失，无法可靠比较');
-  for (const field of ['talentHp', 'talentId', 'starId']) {
-    if (!numeric(pet[field]) || Number(pet[field]) !== 0) throw issue('宠物天赋/升星生命加成口径尚未核实');
-  }
-  for (const field of ['quenches', 'quenchInfoMap']) {
-    if (pet[field] !== null && (typeof pet[field] !== 'object' || Object.keys(pet[field]).length)) throw issue('宠物淬炼生命加成口径尚未核实');
-  }
-  return { petUId: pet.uId, maxHp: Number(pet.hp), source: 'role.petData.pets[*].hp（已核验无额外加成结构）' };
+    throw issue('宠物UID或服务器生命值hp缺失，无法比较');
+  return { petUId: pet.uId, maxHp: Number(pet.hp), source: '服务器hp排序（不重复叠加淬炼/天赋；非推算最终总血量）' };
 }
 export function selectHighestHpPet(pets, readHealth = verifiedPetHealth) {
   if (!pets || typeof pets !== 'object' || !Object.keys(pets).length) throw issue('没有可用宠物', 'conditions');
@@ -149,7 +141,7 @@ export function readBattle(response, genieId) {
 // Missing isWin is NOT globally false. Only a complete battle plus a fresh
 // shared-count increment and unchanged progress can confirm the observed loss.
 export function settleGenieBattle(battle, beforeRole, afterRole, before, after, genieId, team) {
-  if (after.day !== before.day || (before.probe ? after.used !== 1 : after.used !== before.used + 1))
+  if (after.day !== before.day || (before.probe ? after.probe || !Number.isInteger(after.used) || after.used < 1 || after.used > 10 : after.used !== before.used + 1))
     throw issue('战后共享次数未按预期变化，保留防重放记录');
   const previous = progressFrom(beforeRole, genieId, battle.stage === 1 ? 0 : null);
   if (previous === null || battle.stage !== previous + 1) throw issue('战报关卡与挑战前进度不一致');

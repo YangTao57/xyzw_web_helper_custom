@@ -19,8 +19,10 @@ export function generateDayPlan(dateKey, config = {}) {
       items.push({ id: executionKey, executionKey, dateKey, scheduleId: rule.id, batchId, scheduledAt, reservedMinutes: rule.duration, taskChain: [...taskChain], priority: rule.priority, source: "autoWeekly", type: "task", status: "waiting", label: rule.chain === "tower" ? (tower ? "怪异塔" : "普通塔") : rule.label });
     });
   }
-  const afternoon = items.some((item) => item.scheduleId === "fridayWeirdTower") ? 1020 : 930;
+  const afternoon = items.some(item => item.scheduleId === "fridayAfternoonWeirdIntegrated") ? 1110
+    : items.some(item => item.scheduleId === "afternoonWeirdIntegrated" || item.scheduleId === "fridayWeirdTower") ? 1020 : 930;
   for (const [scheduleId, start, end] of [["afternoonReserve", afternoon, 1110], ["nightReserve", 1260, 1440]]) {
+    if (start >= end) continue;
     items.push({ id: `${dateKey}:${scheduleId}`, dateKey, scheduleId, type: "reserved", label: "备用窗口", batchId: "—", scheduledAt: gameTimestamp(dateKey, start), reservedMinutes: end - start, taskChain: [], priority: 0, source: "autoWeekly" });
   }
   return items.sort((a, b) => a.scheduledAt - b.scheduledAt || b.priority - a.priority);
