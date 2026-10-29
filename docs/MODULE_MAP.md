@@ -1,43 +1,51 @@
 # 功能定位与回归入口
 
-路径及测试组由 `maintenance/modules.json` 校验。该文件只供维护工具使用，不参与运行时任务注册。
+更新：2026-10-29。基于原Git提交3b7f2527及已应用江湖黑市补丁；路径均相对于项目根目录。
 
-| 功能 | 首先定位 | 共享层 / 注意事项 | 验证入口 |
+本页为人工定位表。`maintenance/modules.json` 仅校验其中已登记的路径/测试组，不能保证整份Markdown自动同步；机器索引补齐见TODO-007。全部离线测试由 `pnpm test:unit` 自动枚举。
+
+## 运行模块
+
+| 功能 | 主要入口 | 边界 | 验证入口 |
 |---|---|---|---|
-| 批量日常页面与入口 | `src/views/BatchDailyTasks.vue`、`src/utils/batch/index.js` | 任务列表在 constants.js；页面仍有执行映射，不要只加一个按钮 | `pnpm test:unit` |
-| 普通灯神手动挑战 | `src/utils/batch/tasksGenieChallenge.js`、`genieChallengePolicy.js`、`src/utils/batch/genieChallengePlan.js`、`src/components/Batch/GenieChallengeModal.vue` | 手动四国2/2/2/4；共享10次；默认受限首战；单步开始；跨国停止/未决保护；科技联动见genieTechnology.js；科技持久化恢复、基础科技重建101–108；genieWeapon.js只读玩具战力择优 | `pnpm test:unit`（genieChallenge、geniePlan、genieTechnology、genieWeapon、genieTransport） |
-| 调度/自动周计划 | `src/utils/autoSchedule/weeklyPlan.js`、`planGenerator.js`、`scheduler.js` | 日常链顺序在 weeklyPlan.js；storage、锁、批次执行；盐场周任务保持取消；黑市下午怪异塔综合处理 | `pnpm test:schedule` |
-| 盐场参与一次 | `src/utils/saltField/`、`src/utils/batch/tasksSaltOnce.js` | 目标/持久化、执行、会话、诊断分层；页面也有状态显示 | `pnpm test:salt` |
-| 盐罐/挂机/错误与结果 | `src/utils/batch/bottleWorkflow.js`、`hangUpWorkflow.js`、`taskResult.js` | `dailyTaskRunner.js`、`batch/dailyErrorPolicy.js`、`pushPlusNotifier.js`；正常返回按命令/参数限定 | `pnpm test:unit` |
-| 积分开箱 | `src/utils/batch/boxPointsRuntime.js`、`tasksItem.js` | 库存核验、有限循环、任务入口 | `pnpm test:boxes` |
-| 梦境 | `src/utils/dreamTeam.js`、`dreamStatePolicy.js`、`batch/tasksDungeon.js` | 阵容、活动状态、重试边界；真实活动窗口单独验证 | `pnpm test:dream` |
-| Token与连接 | `src/stores/tokenStore.ts`、`src/utils/xyzwWebSocket.js` | 通用通信改动影响多个业务；不要先改BON猜协议 | `pnpm test:unit` |
-| 盐场地图页面 | `src/views/LegionWar.vue`、`src/utils/legionWar.js` | 与盐场“一次任务”入口区分；展示静态地图不是目标有效证据 | `pnpm test:salt` + 页面核验 |
-| 构建/代理 | `vite.config.js`、`worker.js` | 本轮保持不变；build不等于真实代理可用 | `pnpm build` |
-| 可选后端 | `render-backend/server.js` | 独立运行方式，不默认纳入浏览器单元测试 | 按后端实际部署单独验证 |
+| 批量页面与登记 | `src/views/BatchDailyTasks.vue`、`src/utils/batch/index.js`、`src/utils/batch/constants.js` | 页面仍有执行映射；新增按钮不等于已接入定时 | `pnpm test:unit` |
+| 江湖黑市 | `src/utils/batch/jianghuMarket.js`、`src/utils/batch/tasksJianghuMarket.js`、`src/components/Batch/JianghuMarketModal.vue` | 活动9、整清单预算、本期目标份数、未决保护；手动专用 | `node --test test/jianghuMarket.test.js` |
+| 普通灯神计划/执行 | `src/utils/batch/genieChallengePlan.js`、`src/utils/batch/genieChallengePolicy.js`、`src/utils/batch/tasksGenieChallenge.js`、`src/components/Batch/GenieChallengeModal.vue` | 四国2/2/2/4、共享10次、首战核验；不改扫荡/深海/调度 | `pnpm test:unit`，关注 `test/geniePlan.test.js`、`test/genieChallenge.test.js` |
+| 灯神科技 | `src/utils/batch/genieTechnology.js` | 职业映射、置换、多套重建101–108、持久化恢复；不同于回退原多职业等级 | `test/genieTechnology.test.js` |
+| 灯神玩具 | `src/utils/batch/genieWeapon.js` | 库存ID与0，服务器power比较；不枚举不存在ID | `test/genieWeapon.test.js`、`test/genieTransport.test.js` |
+| 自动周计划 | `src/utils/autoSchedule/weeklyPlan.js`、`src/utils/autoSchedule/planGenerator.js`、`src/utils/autoSchedule/activityCycle.js`、`src/utils/autoSchedule/scheduler.js`、`src/utils/autoSchedule/useAutoSchedule.js`、`src/components/Batch/AutoWeeklyPanel.vue` | 北京时间、锁、历史、批次；盐场取消，黑市下午综合处理 | `pnpm test:schedule` |
+| 日常/盐罐/挂机 | `src/utils/dailyTaskRunner.js`、`src/utils/batch/tasksHangUp.js`、`src/utils/batch/tasksBottle.js`、`src/utils/batch/bottleWorkflow.js`、`src/utils/batch/hangUpWorkflow.js` | 领罐前置、共享结果去重；未知码不推断成功 | `test/bottleConnectionFix.test.js`、`test/dailyNormalResponses.test.js` |
+| 日常结果分类 | `src/utils/batch/dailyErrorPolicy.js`、`src/utils/batch/taskResult.js` | 错误规则按命令/参数限定，保留待核验 | `test/dailyNormalResponses.test.js`、`test/batchTerminalRuntime.test.js` |
+| 页面日志/推送 | `src/utils/batch/logUtils.js`、`src/utils/pushPlusNotifier.js`、`src/views/BatchDailyTasks.vue` | 控制台详细、PushPlus摘要；版本标签和诊断导出见待办 | `test/batchConsole20261023.test.js`、`test/batchTable20261023.test.js` |
+| 盐场参与一次 | `src/utils/saltField/`、`src/utils/batch/tasksSaltOnce.js` | 目标、执行、会话、诊断分层；实服行军待验证 | `pnpm test:salt` |
+| 盐场地图 | `src/views/LegionWar.vue`、`src/utils/legionWar.js` | 与参与一次任务分开，静态地图不能证明可达 | `pnpm test:salt` + 活动期验证 |
+| 积分开箱 | `src/utils/batch/boxPointsRuntime.js`、`src/utils/batch/tasksItem.js` | 库存核验、积分领奖、有限循环 | `pnpm test:boxes` |
+| 怪异塔综合 | `src/utils/batch/tasksWeirdTowerIntegrated.js`、`src/utils/batch/tasksTower.js` | 钥匙/合成/领奖/免费道具，保留原入口 | `pnpm test:unit` + 活动期证据 |
+| 梦境及购买 | `src/utils/dreamTeam.js`、`src/utils/dreamStatePolicy.js`、`src/utils/batch/tasksDungeon.js`、`src/utils/batch/tasksStore.js` | 吕布阵容、进度、模板和购买边界 | `pnpm test:dream` |
+| 营地/俱乐部 | `src/utils/batch/tasksCampChallenge.js`、`src/utils/batch/tasksLegionApply.js` | 空投保底/申请俱乐部独立任务 | `pnpm test:unit` + 对应真实反馈 |
+| Token/连接/协议 | `src/stores/tokenStore.ts`、`src/utils/xyzwWebSocket.js`、`src/utils/bonProtocol.js` | 共享层改动需跨模块回归，不能先猜BON | `pnpm test:unit`；通信待办001/002 |
+| 构建/代理 | `vite.config.js`、`worker.js` | 构建成功不等于生产代理/账号连接通过 | `pnpm build` |
+| 可选后端 | `render-backend/server.js` | 独立环境，不假定与浏览器调度同时运行 | 按实际部署验证 |
+
+表中单列测试文件可通过 `node --test 路径` 单独执行；交付前按影响范围执行 `pnpm verify`。江湖黑市输入版本有30个 `*.test.js` 文件，这是当时清单，不要求以后数量固定。
+
+## 专题与证据
+
+| 范围 | 文档 | 使用方式 |
+|---|---|---|
+| 江湖黑市 | `docs/jianghu-market-20261029.md` | 商品、协议、原始验证与安装说明；最新用户反馈见CURRENT_STATE |
+| 灯神四国 | `docs/genie-four-nation-20261028.md` | 四国计划与当时战斗证据，科技说明以当前状态/后续专题为准 |
+| 科技协议 | `docs/genie-technology-analysis-20261028.md` | 协议调研；其中“仅分析”描述该文当时阶段 |
+| 科技联动/重建 | `docs/genie-technology-integration-20261028.md`、`docs/genie-tech-rebuild-afternoon-20261028.md` | 联动、101–108重建和下午计划演进 |
+| 宠物/玩具 | `docs/genie-pet-toy-20261028.md` | hp字段、库存、power及实测限制 |
+| 日常/领罐 | `docs/daily-normal-responses-20261025.md`、`docs/daily-bottle-order-20261026.md` | 分类规则、顺序和证据 |
+| 盐场 | `docs/salt-dynamic-evidence-20261024.md`、`docs/salt-once.md` | 动态证据与任务边界；旧导航见 `docs/salt-once-navigation-v2.md` |
+| 旧灯神版本 | `docs/genie-challenge-20261026.md`、`docs/genie-challenge-20261027.md`、`docs/genie-day-fix-20261027.md` | 历史原因，不覆盖当前默认值 |
+| 维护历史 | `docs/MAINTENANCE_VALIDATION.md`、`docs/history/` | 当时测试/安装记录，不当作新补丁验收 |
+
+真实脱敏样例在 `test/fixtures/`。此前PDF定位报告适合架构导航，其旧文件数、环境建议不优先于当前源码和维护工具链。
 
 ## 推荐检索范围
 
-优先搜索上述入口、相关模块和 `test/*.test.js`。排除本地备份及历史目录。
-需要逆向参考时，再读取 `source/`、`src/xyzw/`、`public/game/` 的明确文件。
-不要因为文件名称相同而把 `patch_backups/` 内的旧代码当成当前源码。
-
-## 现有专题文档
-
-- `docs/salt-dynamic-evidence-20261024.md`：当前盐场目标核验改动和实测限制。
-- `docs/salt-once-navigation-v2.md`：历史导航v2方案，静态目标推断已被v3收紧。
-- `docs/salt-once.md`：一次任务的整体设计；与最新源码冲突时以当前代码和已核实证据为准。
-- `PROJECT_INDEX_AND_CHANGELOG.txt`：历史修改索引；不据旧条目中的“未提交”判断当前HEAD。
-
-- `docs/daily-normal-responses-20261025.md`：批量日常正常返回映射、扭蛋活动日与验证边界；回归 `test/dailyNormalResponses.test.js`。
-
-- `docs/daily-bottle-order-20261026.md`：自动日常链领取前置、共享去重与实测边界；回归 `autoSchedule.test.js`、`autoScheduleRuntime.test.js`、`bottleConnectionFix.test.js`。
-
-- `docs/genie-challenge-20261026.md`：普通灯神协议、真实只读验证、宠物支持范围和未验收事项。
-
-- `docs/genie-challenge-20261027.md`：V2本地增量修复、实际战斗证据、受限首战及已知限制。
-
-- `docs/genie-day-fix-20261027.md`：V2旧日期启动受阻修复，未来时间诊断与跨日回归。
-
-- `docs/genie-four-nation-20261028.md`：当前四国配置、启动简化、真实跨日/跨国验证。
-- `docs/genie-technology-analysis-20261028.md`：科技协议、职业编号、钻石成本及恢复要求，仅分析。
+先查上表入口和对应测试。排除 `patch_backups/`、`_patch_backups/`、`xyzw_web_helper-main/`，它们不是运行真值。
+只有协议争议时才按明确文件读取 `source/`、`src/xyzw/`、`public/game/`。不要重写生成的声明或大型游戏bundle来完成普通业务修改。

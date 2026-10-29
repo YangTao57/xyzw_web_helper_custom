@@ -54,6 +54,7 @@ declare module 'vue' {
     HeroUpgradeCard: typeof import('./src/components/cards/HeroUpgradeCard.vue')['default']
     IdentityCard: typeof import('./src/components/Common/IdentityCard.vue')['default']
     IdentityExportCard: typeof import('./src/components/cards/IdentityExportCard.vue')['default']
+    JianghuMarketModal: typeof import('./src/components/Batch/JianghuMarketModal.vue')['default']
     LegionWarMap: typeof import('./src/components/Club/LegionWarMap.vue')['default']
     LegionWarStatistics: typeof import('./src/components/Club/LegionWarStatistics.vue')['default']
     MessageTester: typeof import('./src/components/Test/MessageTester.vue')['default']

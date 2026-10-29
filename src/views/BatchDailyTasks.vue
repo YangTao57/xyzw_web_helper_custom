@@ -318,6 +318,7 @@
           <n-tabs type="line" animated>
             <n-tab-pane name="daily" tab="日常">
               <n-space>
+                <n-button size="small" :disabled="isRunning || autoExecutionActive || scheduledExecutionActive" @click="showJianghuMarket = true">一键江湖黑市</n-button>
                 <n-button
                   size="small"
                   @click="claimHangUpRewards"
@@ -3097,6 +3098,7 @@
       </div>
     </n-modal>
   </div>
+  <JianghuMarketModal v-model:show="showJianghuMarket" v-model:list="jianghuList" :running="isRunning" :can-start="selectedTokens.length > 0 && !autoExecutionActive && !scheduledExecutionActive" :rows="jianghuRows" @save="saveJianghuList" @start="handleJianghuStart" @stop="stopJianghuMarket" />
   <GenieChallengeModal v-model:show="showGenieChallenge" v-model:config="genieConfig"
     :rows="genieRows" :running="isRunning || autoExecutionActive || scheduledExecutionActive"
     :selected-count="selectedTokens.length" :can-start="genieCanStart"
@@ -3106,6 +3108,9 @@
 <script setup>
 import { DEFAULT_GENIE_ATTEMPTS, normalizeGeniePlan } from "@/utils/batch/genieChallengePlan.js";
 import GenieChallengeModal from "@/components/Batch/GenieChallengeModal.vue";
+import JianghuMarketModal from "@/components/Batch/JianghuMarketModal.vue";
+import { createTasksJianghuMarket } from "@/utils/batch/tasksJianghuMarket.js";
+import { createMarketLedger, normalizeMarketList } from "@/utils/batch/jianghuMarket.js";
 import { createTechnologyLedger } from "@/utils/batch/genieTechnology.js";
 import { createTasksGenieChallenge, createGenieLedger, withGenieLock } from "@/utils/batch/tasksGenieChallenge.js";
 import { createBottleTaskContext } from "@/utils/batch/bottleWorkflow.js";
@@ -6948,6 +6953,30 @@ const handleGenieStart = async () => {
 };
 
 
+
+// Independent manual weekly shop; does not change daily/weekly automatic chains.
+const showJianghuMarket = ref(false), jianghuRows = ref([]);
+const jianghuList = ref((() => { try { const saved=JSON.parse(localStorage.getItem('xyzw_jianghu_list_v1')||'[]'); return saved.length ? normalizeMarketList(saved) : []; } catch { return []; } })());
+const saveJianghuList = () => {
+  try { const list=jianghuList.value.length ? normalizeMarketList(jianghuList.value) : []; localStorage.setItem('xyzw_jianghu_list_v1',JSON.stringify(list));message.success('江湖黑市清单已保存，未执行购买');return true; }
+  catch { message.error('清单保存失败');return false; }
+};
+const {batchJianghuMarket,stopJianghuMarket}=createTasksJianghuMarket({
+ ...createTaskDeps(),rows:jianghuRows,ledger:createMarketLedger(localStorage),
+ isBusy:()=>isRunning.value||autoExecutionActive.value||scheduledExecutionActive.value,
+ openReadOnly:openGenieReadOnly,closeReadOnly:closeGenieReadOnly,
+ acquireLease:()=>acquireTaskPreemption({name:'一键江湖黑市'},false),
+ releaseLease:lease=>releasePreemptionLease(lease,'jianghu-finished'),
+});
+const handleJianghuStart=async()=>{
+ if(isRunning.value||autoExecutionActive.value||scheduledExecutionActive.value||!selectedTokens.value.length)return;
+ if(!saveJianghuList())return;
+ if(!navigator.locks?.request){message.error('浏览器不支持跨标签互斥，未执行购买');return;}
+ try{await navigator.locks.request('xyzw-jianghu-market-v1',{ifAvailable:true},async lock=>{
+  if(!lock){message.warning('其他标签页正在执行江湖黑市');return;}
+  await batchJianghuMarket(JSON.parse(JSON.stringify(jianghuList.value)));
+ });}catch{message.error('江湖黑市执行异常，请核对日志');}
+};
 
 // 初始化任务模块
 const { batchRefreshTokens } = createTasksToken(createTaskDeps());
