@@ -1,6 +1,6 @@
 # 功能定位与回归入口
 
-更新：2026-10-29。基于原Git提交3b7f2527及已应用江湖黑市补丁；路径均相对于项目根目录。
+更新：2026-10-30。基于GitHub main提交d4583244ced5b6c65d0240143ae35e116c4e2a63；路径均相对于项目根目录。
 
 本页为人工定位表。`maintenance/modules.json` 仅校验其中已登记的路径/测试组，不能保证整份Markdown自动同步；机器索引补齐见TODO-007。全部离线测试由 `pnpm test:unit` 自动枚举。
 
@@ -16,6 +16,7 @@
 | 自动周计划 | `src/utils/autoSchedule/weeklyPlan.js`、`src/utils/autoSchedule/planGenerator.js`、`src/utils/autoSchedule/activityCycle.js`、`src/utils/autoSchedule/scheduler.js`、`src/utils/autoSchedule/useAutoSchedule.js`、`src/components/Batch/AutoWeeklyPanel.vue` | 北京时间、锁、历史、批次；盐场取消，黑市下午综合处理 | `pnpm test:schedule` |
 | 日常/盐罐/挂机 | `src/utils/dailyTaskRunner.js`、`src/utils/batch/tasksHangUp.js`、`src/utils/batch/tasksBottle.js`、`src/utils/batch/bottleWorkflow.js`、`src/utils/batch/hangUpWorkflow.js` | 领罐前置、共享结果去重；未知码不推断成功 | `test/bottleConnectionFix.test.js`、`test/dailyNormalResponses.test.js` |
 | 日常结果分类 | `src/utils/batch/dailyErrorPolicy.js`、`src/utils/batch/taskResult.js` | 错误规则按命令/参数限定，保留待核验 | `test/dailyNormalResponses.test.js`、`test/batchTerminalRuntime.test.js` |
+| 一键答题与领奖 | `src/stores/events/study.ts`、`src/utils/studyQuestionsFromJSON.js`、`src/components/cards/StudyChallengeCard.vue` | 服务器 `questionList` 驱动；严格文本匹配；未知题不提交；合并 `taskComplete` 增量后只领取 `yes`；不切换题库/皮肤 | `node scripts/maintenance/test.mjs study` |
 | 页面日志/推送 | `src/utils/batch/logUtils.js`、`src/utils/pushPlusNotifier.js`、`src/views/BatchDailyTasks.vue` | 控制台详细、PushPlus摘要；版本标签和诊断导出见待办 | `test/batchConsole20261023.test.js`、`test/batchTable20261023.test.js` |
 | 盐场参与一次 | `src/utils/saltField/`、`src/utils/batch/tasksSaltOnce.js` | 目标、执行、会话、诊断分层；实服行军待验证 | `pnpm test:salt` |
 | 盐场地图 | `src/views/LegionWar.vue`、`src/utils/legionWar.js` | 与参与一次任务分开，静态地图不能证明可达 | `pnpm test:salt` + 活动期验证 |
@@ -39,6 +40,7 @@
 | 科技联动/重建 | `docs/genie-technology-integration-20261028.md`、`docs/genie-tech-rebuild-afternoon-20261028.md` | 联动、101–108重建和下午计划演进 |
 | 宠物/玩具 | `docs/genie-pet-toy-20261028.md` | hp字段、库存、power及实测限制 |
 | 日常/领罐 | `docs/daily-normal-responses-20261025.md`、`docs/daily-bottle-order-20261026.md` | 分类规则、顺序和证据 |
+| 一键答题 | `docs/study-answer-20261030.md` | 题库数据审计、抓包事实、领奖门槛和待实服验证 |
 | 盐场 | `docs/salt-dynamic-evidence-20261024.md`、`docs/salt-once.md` | 动态证据与任务边界；旧导航见 `docs/salt-once-navigation-v2.md` |
 | 旧灯神版本 | `docs/genie-challenge-20261026.md`、`docs/genie-challenge-20261027.md`、`docs/genie-day-fix-20261027.md` | 历史原因，不覆盖当前默认值 |
 | 维护历史 | `docs/MAINTENANCE_VALIDATION.md`、`docs/history/` | 当时测试/安装记录，不当作新补丁验收 |

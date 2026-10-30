@@ -28,7 +28,9 @@
     "render-backend/server.js",
     "src/utils/batch/tasksGenieChallenge.js",
     "src/utils/batch/genieChallengePolicy.js",
-    "src/components/Batch/GenieChallengeModal.vue"
+    "src/components/Batch/GenieChallengeModal.vue",
+    "src/stores/events/study.ts",
+    "src/utils/studyQuestionsFromJSON.js"
   ],
   "groups": {
     "salt": [
@@ -53,6 +55,9 @@
     "genie": [
       "test/genieChallenge.test.js",
       "test/genieTransport.test.js"
+    ],
+    "study": [
+      "test/studyFlow.test.js"
     ]
   }
 }

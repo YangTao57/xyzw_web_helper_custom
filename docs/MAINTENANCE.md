@@ -13,7 +13,7 @@
 | `PROJECT_INDEX_AND_CHANGELOG.txt` | 可检索的简短历史台账 | 每次交付时 |
 | `docs/history/`、专题文档 | 历史方案和当时验证依据 | 归档保留，不覆盖当前状态页 |
 
-`maintenance/modules.json` 是维护检查读取的索引，不是业务注册表；尚未覆盖全部新模块。人工索引本轮已补全；机器索引和注册统一见TODO-007，本轮不改JSON或脚本。
+`maintenance/modules.json` 是维护检查读取的索引，不是业务注册表；尚未覆盖全部新模块。2026-10-29文档维护仅补全人工模块表；本次 `STUDY_ANSWER_20261030` 新增study源码入口与专项测试组登记，不代表业务任务接入自动日常或自动周计划。
 
 ## 一次修改的流程
 
@@ -37,6 +37,7 @@
 | `pnpm test:dream` | 梦境、重试、开放条件回归 |
 | `pnpm test:boxes` | 积分开箱回归 |
 | `node --test test/jianghuMarket.test.js` | 江湖黑市专项离线回归 |
+| `node scripts/maintenance/test.mjs study` | 一键答题与领奖专项离线回归 |
 | `pnpm lint:check [路径]` | 只读静态检查；原 `pnpm lint` 带自动修复 |
 | `pnpm verify` | 维护检查 + 全部离线回归 + 现有生产构建 |
 
@@ -78,3 +79,22 @@ python patch_docs_maintenance_20261029.py --restore "patch_backups/安装器打�
 移除token、BIN、登录签名和带凭据URL；完整迁移备份与诊断资料分开保存。结果未知时保留未决记录，不靠清除记录或盲目重发诊断。
 
 旧维护基础补丁说明已归档：[2026-10-25维护基础](history/maintenance-foundation-before-docs-20261029.md)。不要为本次文档维护重新运行旧补丁。
+
+
+## 原始Git版本的一键完整安装
+
+文件：patch_study_answer_full_20261030.py；标记：STUDY_ANSWER_FULL_20261030。
+适用输入：Git d4583244ced5b6c65d0240143ae35e116c4e2a63 的未应用答题补丁版本。
+包含原STUDY_ANSWER_20261030全部功能、专项测试和实测记录，并同步两份旧测试，共13个文件。不需要先执行旧答题补丁或实测记录补丁。
+运行代码与已完成三BIN实测的版本逐字节相同；本轮仅整合安装路径，没有重新执行游戏操作。
+
+```powershell
+python .\patch_study_answer_full_20261030.py --check
+python .\patch_study_answer_full_20261030.py --apply
+pnpm verify
+```
+
+脚本默认执行应用，支持--root指定项目目录；冲突停止，应用前备份，重复应用零写入。
+恢复使用脚本打印的--restore命令；恢复到本次应用前的原始代码，保护应用后的编辑。
+旧py文件可保留在项目目录，它们不会造成预检失败。已应用旧答题补丁的工作区不属于本完整包的输入，不能强行覆盖。
+本包修改业务源码，开发环境应刷新页面；部署版本需重新构建并由用户自行部署。脚本不会推送或部署。
