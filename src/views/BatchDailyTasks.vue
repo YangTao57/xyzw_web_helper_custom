@@ -501,12 +501,23 @@
                     一键竞猜({{ footballPickLabel }})
                   </n-button>
                 </n-popselect>
+                <n-input-number
+                  v-model:value="apexScheduleId"
+                  size="small"
+                  :min="1"
+                  :precision="0"
+                  :show-button="false"
+                  placeholder="当前赛程ID（如153）"
+                  title="填写当前活动请求中核实的 scheduleId；留空时只补领奖，不提交新竞猜"
+                  style="width: 170px"
+                  :disabled="(isRunning || autoExecutionActive || scheduledExecutionActive)"
+                />
                 <n-button
                   size="small"
                   :disabled="(isRunning || autoExecutionActive || scheduledExecutionActive) || selectedTokens.length === 0"
                   @click="batchApexGuess(apexScheduleId)"
                 >
-                  逐鹿盐山竞猜
+                  逐鹿盐山竞猜/补领奖
                 </n-button>
               </n-space>
             </n-tab-pane>
@@ -7045,7 +7056,7 @@ const tasksApex = createTasksApex(createTaskDeps());
 const { batchApexGuess } = tasksApex;
 
 // 逐鹿盐山竞猜配置
-const apexScheduleId = ref(46);
+const apexScheduleId = ref(null);
 
 // 盐杯竞猜 pick 选择
 const footballPick = ref(3);

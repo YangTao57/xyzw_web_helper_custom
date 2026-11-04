@@ -30,7 +30,8 @@
     "src/utils/batch/genieChallengePolicy.js",
     "src/components/Batch/GenieChallengeModal.vue",
     "src/stores/events/study.ts",
-    "src/utils/studyQuestionsFromJSON.js"
+    "src/utils/studyQuestionsFromJSON.js",
+    "src/utils/batch/tasksApex.js"
   ],
   "groups": {
     "salt": [
@@ -58,6 +59,9 @@
     ],
     "study": [
       "test/studyFlow.test.js"
+    ],
+    "apex": [
+      "test/apexGuess.test.js"
     ]
   }
 }

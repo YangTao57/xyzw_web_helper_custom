@@ -1,9 +1,17 @@
 ﻿xyzw_web_helper_custom 维护导航与历史台账
-最近整理：2026-10-30（北京时间） | STUDY_ANSWER_FULL_20261030
-业务输入：GitHub main / d4583244ced5b6c65d0240143ae35e116c4e2a63。
+最近整理：2026-11-03（北京时间） | APEX_GUESS_20261103
+业务输入：GitHub main / 94b1bd0dfedd88f98a228bb3a796df3d0f6d12ff。
 沿用既有江湖黑市、普通灯神和日常边界；本轮仅维护一键答题与领奖，不推断其他模块重新验收。
 本轮补丁修改答题事件、答案匹配工具、维护测试索引、专项回归及CURRENT_STATE/MODULE_MAP/MAINTENANCE/TODO/TXT；不改定时、周计划、其他日常任务或通用WebSocket。
 查现状：docs/CURRENT_STATE.md；查代码：docs/MODULE_MAP.md；查未做事项：docs/TODO.md；查流程：docs/MAINTENANCE.md。
+
+[2026-11-03] APEX_GUESS_20261103
+基线：GitHub main / 94b1bd0dfedd88f98a228bb3a796df3d0f6d12ff；本地补丁，未提交/推送/部署。
+修改：src/utils/batch/tasksApex.js（历史正确奖励补领、cheerCnt多数选择、任一方已竞猜跳过、请求后回读确认、last分页终止）；src/utils/xyzwWebSocket.js（注册apex_guessclaim及响应映射）；src/views/BatchDailyTasks.vue（移除固定46，改为填写当期scheduleId）。
+测试/维护：新增test/apexGuess.test.js、docs/apex-guess-validation-20261103.md；更新CURRENT_STATE、MODULE_MAP、TODO、maintenance/modules.json和本TXT。
+真实验证依据：501/502/503各4次竞猜与4次领奖均回读确认；16002道具58→74，金砖变化0，剩余可领0。原始记录为apex_bin_validation_20261103.md。
+边界：未来scheduleId通用自动发现尚未验证，当前输入框需填写当期已核实ID；留空只补领奖，不提交竞猜。浏览器UI/定时调度全链路未验收，见TODO-016。
+
 第一份抓包10道题均匹配并完成领奖；其他题目集合覆盖与题库选择机制仍待实服验证。3100060/400340不作全局忽略。
 2026-10-30补验：三个BIN真实答题/领奖均通过；题库切换仍未验证。旧段落为历史记录，最新证据见docs/study-live-validation-20261030.md。
 

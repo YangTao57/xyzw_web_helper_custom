@@ -1,10 +1,10 @@
 # 当前维护状态
 
-更新：2026-10-30（北京时间）。本页记录当前行为；旧结论和当时验证记录见 [历史快照](history/current-state-before-docs-20261029.md)。
+更新：2026-11-03（北京时间）。本页记录当前行为；本轮输入为 GitHub main/94b1bd0dfedd88f98a228bb3a796df3d0f6d12ff，未提交的本地改进标记为 APEX_GUESS_20261103。
 
 ## 输入版本与本轮范围
 
-- GitHub代码基线：`main` / `d4583244ced5b6c65d0240143ae35e116c4e2a63`；本轮按该提交的实际文件blob生成补丁。
+- GitHub代码基线：`main` / `94b1bd0dfedd88f98a228bb3a796df3d0f6d12ff`；逐鹿盐山补丁按该提交的实际文件blob生成。
 - 业务输入：沿用当前main中的江湖黑市、普通灯神、日常等既有实现；本轮只修改一键答题/领奖，不扩展其他模块。
 - 用户材料：两份JSON网络抓包。第一份包含10条有效答题请求及1至10号奖励成功响应；第二份包含4次 `study_setskin` 状态切换。
 - 完整安装包标记：`STUDY_ANSWER_FULL_20261030`。从上述原始Git版本一次安装答题修复、专项测试和实测记录；业务代码与已实测的 `STUDY_ANSWER_20261030` 相同。
@@ -54,6 +54,14 @@
 - 合并启动回包、逐题响应和 `role_getroleinfo` 中的 `taskComplete` 增量，只领取状态为 `yes` 的奖励；领奖失败停止后续请求，最终回读确认状态，不自动重试。
 - 抓包中的空数组 `study_answer` 请求不由当前插件生成，来源待核实。`quizSkin` 和 `study_setskin/useSkinID` 的抓包变化尚不能证明题目集合变化；本模块不主动切换它们。`3100060`、`400340` 不作全局忽略。
 - 三个BIN实测已完成：当前皮肤0下各10题判对、10项奖励回读claimed；不据此推断皮肤切换影响题库或全部题库覆盖。
+
+### 逐鹿盐山竞猜与补领奖
+
+- 手动入口：`src/views/BatchDailyTasks.vue`；执行器：`src/utils/batch/tasksApex.js`；协议注册：`src/utils/xyzwWebSocket.js`。
+- 先读取 `apex_getroleinfo`，遍历所有历史 `guessClaimMap`：普通 `teamId:false` 才领取；`teamId:true` 跳过；`_teamId:false` 视为失败竞猜并跳过。每次 `apex_guessclaim` 后回读 `guessClaimMap` 确认 `false→true`，结果未知不自动重发。
+- 当前赛程 ID 不再默认46。因未来活动 ID 的通用自动发现尚未取得协议证据，页面改为显式填写当期 `scheduleId`；留空时只补领奖、不提交新竞猜。2026-11-03实测的153只代表当次活动，不硬编码为永久值，见 [逐鹿盐山验证记录](apex-guess-validation-20261103.md) 与 TODO-016。
+- `apex_getguesslist` 使用 `cheerCnt` 计算支持占比；不以对阵图 `voteCnt` 替代。任一方已出现在当前期 `guessMap` 即跳过整场。提交 `apex_guess` 后回读 `guessMap` 确认；请求超时或状态不明不盲目重发。分页在 `last=true` 或空页停止。
+- 2026-11-03三个BIN（501/502/503）分别完成4次竞猜、4次领奖并逐项回读；16002道具各增加16，金砖不变。该实测使用独立临时程序，不等于浏览器批量按钮、自动调度和未来赛程发现已验收。
 
 ## 验证记录与边界
 

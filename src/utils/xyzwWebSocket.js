@@ -527,6 +527,7 @@ export function registerDefaultCommands(reg) {
     .register("apex_getroleinfo")
     .register("apex_getguesslist", { scheduleId: 0, idx: 0 })
     .register("apex_guess", { teamId: "" })
+    .register("apex_guessclaim", { scheduleId: 0, teamId: "" })
     .register("apex_get64oppomap", { scheduleId: 0, groupId: 0 });
   registry.commands.set(
     "fight_startareaarena",
@@ -1244,6 +1245,7 @@ export class XyzwWebSocketClient {
       apex_getroleinforesp: "apex_getroleinfo",
       apex_getguesslistresp: "apex_getguesslist",
       apex_guessresp: "apex_guess",
+      apex_guessclaimresp: "apex_guessclaim",
       apex_get64oppomapresp: "apex_get64oppomap",
       hero_recruitresp: "hero_recruit",
       hero_calcpowerbyteamresp: "hero_calcpowerbyteam",
