@@ -1,9 +1,17 @@
 ﻿xyzw_web_helper_custom 维护导航与历史台账
-最近整理：2026-11-03（北京时间） | APEX_GUESS_20261103
-业务输入：GitHub main / 94b1bd0dfedd88f98a228bb3a796df3d0f6d12ff。
-沿用既有江湖黑市、普通灯神和日常边界；本轮仅维护一键答题与领奖，不推断其他模块重新验收。
-本轮补丁修改答题事件、答案匹配工具、维护测试索引、专项回归及CURRENT_STATE/MODULE_MAP/MAINTENANCE/TODO/TXT；不改定时、周计划、其他日常任务或通用WebSocket。
+最近整理：2026-11-05（北京时间） | BATCH_ENTRY_TOKEN_20261105
+业务输入：GitHub main / 3dc6824d410545b3f03ca817fdcd6f1b24f15290（已经包含上一版逐鹿盐山补丁）。
 查现状：docs/CURRENT_STATE.md；查代码：docs/MODULE_MAP.md；查未做事项：docs/TODO.md；查流程：docs/MAINTENANCE.md。
+
+[2026-11-05] BATCH_ENTRY_TOKEN_20261105
+修改：BatchDailyTasks.vue将逐鹿盐山ID移入内部弹窗，打开/取消不执行；日常新增“刷新Token”，仅处理当前勾选账号，独立启动重置上次停止标志。
+周刷新：batchResolver.js只取启用A/B/C绑定分组的有效账号并集；排队后按最新配置解析，空组跳过、不回退全部本地。重叠账号刷新一次；其他游戏任务保留重复账号跳过。
+兼容：weeklyPlan.js只更新标签；周一北京时间00:10、TOKENS执行键、锁/历史/中断不重跑策略不变；AutoWeeklyPanel.vue同步提示。日常链与自建定时不变。
+测试/管理：tokenRefreshRuntime.test.js补充范围/排队变更/停止/互斥回归；maintenance/modules.json登记Token回归和相关入口；CURRENT_STATE/MODULE_MAP/MAINTENANCE/TODO/TXT及交付记录同步。
+验证和剩余限制：见docs/batch-entry-token-20261105.md；没有真实游戏/认证请求，浏览器及周一现场验收仍待TODO-018。逐鹿盐山赛程自动发现、异常终态及未决持久化仍见TODO-016/017。
+交付：patch_batch_entry_token_20261105.py，预检/备份/恢复；未提交、推送或部署。
+
+以下是保留的历史交付记录，其旧基线和“未提交”仅指当时状态。
 
 [2026-11-03] APEX_GUESS_20261103
 基线：GitHub main / 94b1bd0dfedd88f98a228bb3a796df3d0f6d12ff；本地补丁，未提交/推送/部署。

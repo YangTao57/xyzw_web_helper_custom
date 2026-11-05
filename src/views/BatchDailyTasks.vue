@@ -318,6 +318,13 @@
           <n-tabs type="line" animated>
             <n-tab-pane name="daily" tab="日常">
               <n-space>
+                <n-button
+                  size="small"
+                  :disabled="isRunning || autoExecutionActive || scheduledExecutionActive || selectedTokens.length === 0"
+                  @click="handleRefreshTokens"
+                >
+                  刷新Token
+                </n-button>
                 <n-button size="small" :disabled="isRunning || autoExecutionActive || scheduledExecutionActive" @click="showJianghuMarket = true">一键江湖黑市</n-button>
                 <n-button
                   size="small"
@@ -501,21 +508,10 @@
                     一键竞猜({{ footballPickLabel }})
                   </n-button>
                 </n-popselect>
-                <n-input-number
-                  v-model:value="apexScheduleId"
-                  size="small"
-                  :min="1"
-                  :precision="0"
-                  :show-button="false"
-                  placeholder="当前赛程ID（如153）"
-                  title="填写当前活动请求中核实的 scheduleId；留空时只补领奖，不提交新竞猜"
-                  style="width: 170px"
-                  :disabled="(isRunning || autoExecutionActive || scheduledExecutionActive)"
-                />
                 <n-button
                   size="small"
                   :disabled="(isRunning || autoExecutionActive || scheduledExecutionActive) || selectedTokens.length === 0"
-                  @click="batchApexGuess(apexScheduleId)"
+                  @click="showApexGuessModal = true"
                 >
                   逐鹿盐山竞猜/补领奖
                 </n-button>
@@ -1678,6 +1674,33 @@
         >
           保存并下发到所选账号
         </n-button>
+      </n-space>
+    </n-modal>
+
+    <n-modal v-model:show="showApexGuessModal" preset="card" title="逐鹿盐山竞猜/补领奖" style="width: 94%; max-width: 480px">
+      <n-space vertical :size="16">
+        <n-text>已选择 {{ selectedTokens.length }} 个账号。先补领历史奖励，再处理所填赛程的竞猜。</n-text>
+        <n-form-item label="当前赛程ID（可留空）" :show-feedback="false">
+          <n-input-number
+            v-model:value="apexScheduleId"
+            :min="1"
+            :max="Number.MAX_SAFE_INTEGER"
+            :precision="0"
+            :show-button="false"
+            placeholder="填写当期已核实的赛程ID"
+            :disabled="isRunning || autoExecutionActive || scheduledExecutionActive"
+            style="width: 100%"
+          />
+        </n-form-item>
+        <n-text depth="3">请填写当前活动已核实的赛程ID；留空时只补领奖。</n-text>
+        <n-space justify="end">
+          <n-button @click="showApexGuessModal = false">取消</n-button>
+          <n-button
+            type="primary"
+            :disabled="isRunning || autoExecutionActive || scheduledExecutionActive || selectedTokens.length === 0"
+            @click="handleApexGuessStart"
+          >{{ apexScheduleId == null ? "仅补领奖" : "开始竞猜并补领奖" }}</n-button>
+        </n-space>
       </n-space>
     </n-modal>
 
@@ -6991,6 +7014,12 @@ const handleJianghuStart=async()=>{
 
 // 初始化任务模块
 const { batchRefreshTokens } = createTasksToken(createTaskDeps());
+const handleRefreshTokens = async () => {
+  if (isRunning.value || autoExecutionActive.value || scheduledExecutionActive.value || !selectedTokens.value.length) return;
+  // Reset at the manual entry only; scheduled chains keep their existing stop state.
+  shouldStop.value = false;
+  return batchRefreshTokens();
+};
 const tasksHangUp = createTasksHangUp(createTaskDeps());
 const {
   claimHangUpRewards,
@@ -7056,7 +7085,13 @@ const tasksApex = createTasksApex(createTaskDeps());
 const { batchApexGuess } = tasksApex;
 
 // 逐鹿盐山竞猜配置
+const showApexGuessModal = ref(false);
 const apexScheduleId = ref(null);
+const handleApexGuessStart = async () => {
+  if (isRunning.value || autoExecutionActive.value || scheduledExecutionActive.value || !selectedTokens.value.length) return;
+  showApexGuessModal.value = false;
+  return batchApexGuess(apexScheduleId.value);
+};
 
 // 盐杯竞猜 pick 选择
 const footballPick = ref(3);

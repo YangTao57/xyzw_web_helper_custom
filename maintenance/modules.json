@@ -31,7 +31,11 @@
     "src/components/Batch/GenieChallengeModal.vue",
     "src/stores/events/study.ts",
     "src/utils/studyQuestionsFromJSON.js",
-    "src/utils/batch/tasksApex.js"
+    "src/utils/batch/tasksApex.js",
+    "src/utils/autoSchedule/batchResolver.js",
+    "src/utils/autoSchedule/weeklyPlan.js",
+    "src/components/Batch/AutoWeeklyPanel.vue",
+    "src/utils/batch/tasksToken.js"
   ],
   "groups": {
     "salt": [
@@ -43,7 +47,8 @@
     ],
     "schedule": [
       "test/autoSchedule.test.js",
-      "test/autoScheduleRuntime.test.js"
+      "test/autoScheduleRuntime.test.js",
+      "test/tokenRefreshRuntime.test.js"
     ],
     "dream": [
       "test/dreamTeam.test.js",

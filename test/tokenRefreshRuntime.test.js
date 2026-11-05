@@ -27,10 +27,23 @@ test('exactly one Monday Beijing 00:10 refresh plan and no other days',()=>{
  assert.equal(getDueState(p,null,gameTimestamp('2026-10-19',9)),null);assert.equal(getDueState(p,null,p.scheduledAt),'queued');assert.equal(getDueState(p,null,gameTimestamp('2026-10-19',16)),'missed');
  for(const date of ['2026-10-18','2026-10-20','2026-10-21','2026-10-22','2026-10-23','2026-10-24'])assert.equal(generateDayPlan(date).filter(p=>p.scheduleId==='tokenRefresh').length,0);
 });
-test('global refresh deduplicates all imported accounts independent of ABC groups',()=>{
- const cfg={batches:{A:{groupId:'g'},B:{groupId:'g'}}},groups=[{id:'g',tokenIds:['a']}],tokens=[{id:'a'},{id:'b'},{id:'a'}];
- assert.deepEqual(resolvePlanTokens({scheduleId:'tokenRefresh',batchId:'TOKENS'},cfg,groups,tokens).tokenIds,['a','b']);
- assert.equal(resolvePlanTokens({scheduleId:'daily',batchId:'A'},cfg,groups,tokens).status,'skipped');
+test('weekly refresh uses only enabled bound groups, filters deleted IDs and deduplicates overlap', () => {
+ const plan = { scheduleId: 'tokenRefresh', batchId: 'TOKENS' };
+ const cfg = { batches: { A: { groupId: 'ga' }, B: { groupId: 'gb' }, C: { groupId: 'gc', enabled: false } } };
+ const groups = [{ id: 'ga', tokenIds: ['a', 'a', 'deleted'] }, { id: 'gb', tokenIds: ['a', 'b'] }, { id: 'gc', tokenIds: ['c'] }, { id: 'unused', tokenIds: ['outside'] }];
+ const tokens = ['a', 'b', 'c', 'outside', 'ungrouped'].map(id => ({ id }));
+ assert.deepEqual(resolvePlanTokens(plan, cfg, groups, tokens), { status: 'ready', reason: '', tokenIds: ['a', 'b'] });
+ // Ordinary game tasks retain the overlap guard.
+ assert.equal(resolvePlanTokens({ scheduleId: 'daily', batchId: 'A' }, cfg, groups, tokens).status, 'skipped');
+ cfg.batches.C.enabled = true;
+ assert.deepEqual(resolvePlanTokens(plan, cfg, groups, tokens).tokenIds, ['a', 'b', 'c']);
+});
+test('empty, unbound, missing or disabled weekly groups never fall back to local accounts', () => {
+ const plan = { scheduleId: 'tokenRefresh', batchId: 'TOKENS' };
+ for (const cfg of [{}, { batches: { A: { groupId: 'missing' } } }, { batches: { A: { groupId: 'g', enabled: false } } }, { batches: { A: { groupId: 'empty' } } }]) {
+  const r = resolvePlanTokens(plan, cfg, [{ id: 'g', tokenIds: ['a'] }, { id: 'empty', tokenIds: ['deleted'] }], [{ id: 'a' }]);
+  assert.equal(r.status, 'skipped'); assert.deepEqual(r.tokenIds, []); assert.match(r.reason, /已启用分组中没有可用账号/);
+ }
 });
 for(const method of ['url','bin','wxQrcode'])test(method+' refresh persists credentials without reconnecting',async()=>{
  const h=refreshHarness(method);const result=await h.refreshTokenForSchedule('a');assert.equal(result.status,'completed');assert.equal(h.data.value[0].token,'new');assert.equal(h.reconnects,0);assert.equal(method==='url'?h.limited:h.auth,1);assert.doesNotMatch(JSON.stringify(h.logs),/https:\/\/fixture|old|new/);
@@ -66,11 +79,93 @@ function memory(){const m=new Map();return{getItem:k=>m.get(k)??null,setItem:(k,
 function locks(){const held=new Set();return{async request(name,opts,fn){if(held.has(name))return fn(null);held.add(name);try{return await fn({name});}finally{held.delete(name);}}};}
 const flush=()=>new Promise(r=>setImmediate(r));
 test('two tabs and reload execute Monday refresh once; manual retry cannot duplicate it',async()=>{
- const storage=createScheduleStorage(memory());storage.saveConfig({enabled:true});const lock=locks();let calls=0;const jobs=[];
- const make=()=>createAutoScheduler({storage,locks:lock,now:()=>gameTimestamp('2026-10-19',10),getGroups:()=>[],getTokens:()=>[{id:'a'}],enqueue:(p,k,run)=>{const job=run();jobs.push(job);return job;},execute:async()=>{calls++;return{status:'completed'};}});
+ const storage=createScheduleStorage(memory());storage.saveConfig({enabled:true,batches:{A:{groupId:'g'}}});const lock=locks();let calls=0;const jobs=[];
+ const make=()=>createAutoScheduler({storage,locks:lock,now:()=>gameTimestamp('2026-10-19',10),getGroups:()=>[{id:'g',tokenIds:['a']}],getTokens:()=>[{id:'a'},{id:'outside'}],enqueue:(p,k,run)=>{const job=run();jobs.push(job);return job;},execute:async task=>{assert.deepEqual(task.selectedTokens,['a']);calls++;return{status:'completed'};}});
  const a=make(),b=make();a.poll();b.poll();await Promise.all(jobs);assert.equal(calls,1);const r=storage.list()[0];assert.equal(canRetry({...r,status:'failed'},[]),false);a.dispose();b.dispose();await flush();const c=make();c.poll();await Promise.all(jobs);assert.equal(calls,1);c.dispose();
 });
 test('interrupted refresh record becomes unverified and is never replayed',async()=>{
  const storage=createScheduleStorage(memory());storage.saveConfig({enabled:true});const p=generateDayPlan('2026-10-19').find(p=>p.scheduleId==='tokenRefresh');storage.put(p.executionKey,{...p,status:'running'});let calls=0;
  const r=createAutoScheduler({storage,locks:locks(),now:()=>p.scheduledAt,getGroups:()=>[],getTokens:()=>[{id:'a'}],enqueue:(p,k,run)=>run(),execute:async()=>{calls++;return{status:'completed'};}});r.poll();await flush();assert.equal(calls,0);assert.equal(storage.get(p.executionKey).status,'warning');r.dispose();
+});
+
+test('queued weekly refresh resolves group membership and batch enablement at execution time', async () => {
+ const storage = createScheduleStorage(memory());
+ storage.saveConfig({ enabled: true, batches: { A: { groupId: 'old' }, B: { groupId: 'disabled-later' } } });
+ let groups = [{ id: 'old', tokenIds: ['a'] }, { id: 'disabled-later', tokenIds: ['b'] }];
+ const queued = [], calls = [];
+ const scheduler = createAutoScheduler({ storage, locks: locks(), now: () => gameTimestamp('2026-10-19', 10),
+  getGroups: () => groups, getTokens: () => ['a', 'b', 'c', 'outside'].map(id => ({ id })),
+  enqueue: (plan, key, run) => new Promise(resolve => queued.push(async () => { await run(); resolve(); })),
+  execute: async task => { calls.push(task); return { status: 'completed' }; },
+ });
+ scheduler.poll(); await flush(); assert.equal(queued.length, 1);
+ storage.saveConfig({ enabled: true, batches: { A: { groupId: 'new' }, B: { groupId: 'disabled-later', enabled: false } } });
+ groups = [{ id: 'new', tokenIds: ['c', 'deleted'] }, { id: 'disabled-later', tokenIds: ['b'] }];
+ await queued[0]();
+ assert.deepEqual(calls.map(task => task.selectedTokens), [['c']]);
+ assert.deepEqual(calls[0].selectedTasks, ['batchRefreshTokens']);
+ assert.equal(storage.list()[0].tokenCount, 1);
+ scheduler.dispose(); await flush();
+});
+test('weekly refresh skips empty groups and a switch disabled while queued', async () => {
+ for (const disable of [false, true]) {
+  const storage = createScheduleStorage(memory());
+  storage.saveConfig({ enabled: true, batches: disable ? { A: { groupId: 'g' } } : {} });
+  const queued = []; let calls = 0;
+  const scheduler = createAutoScheduler({ storage, locks: locks(), now: () => gameTimestamp('2026-10-19', 10),
+   getGroups: () => [{ id: 'g', tokenIds: ['a'] }], getTokens: () => [{ id: 'a' }],
+   enqueue: (plan, key, run) => new Promise(resolve => queued.push(async () => { await run(); resolve(); })),
+   execute: async () => { calls++; return { status: 'completed' }; },
+  });
+  scheduler.poll(); await flush(); assert.equal(queued.length, 1);
+  if (disable) storage.saveConfig({ ...storage.loadConfig(), enabled: false });
+  await queued[0](); assert.equal(calls, 0);
+  assert.equal(storage.list()[0].status, 'skipped');
+  assert.match(storage.list()[0].reason, disable ? /已关闭/ : /已启用分组中没有可用账号/);
+  scheduler.dispose(); await flush();
+ }
+});
+
+const viewSource = readFileSync(new URL('../src/views/BatchDailyTasks.vue', import.meta.url), 'utf8');
+function manualRefreshHarness(refresh) {
+ const refs = { selectedTokens: { value: ['selected'] }, tokenStatus: { value: {} }, shouldStop: { value: true },
+  isRunning: { value: false }, autoExecutionActive: { value: false }, scheduledExecutionActive: { value: false } };
+ const called = [];
+ const { batchRefreshTokens } = createTasksToken({ ...refs, addLog() {}, tokenStore: { refreshTokenForSchedule: async id => {
+  called.push(id); return refresh ? refresh(id, refs) : { status: 'completed', reason: 'done' };
+ } } });
+ const handler = viewSource.slice(viewSource.indexOf('const handleRefreshTokens ='), viewSource.indexOf('const tasksHangUp ='));
+ const injected = { ...refs, batchRefreshTokens };
+ const run = new Function(...Object.keys(injected), handler + '; return handleRefreshTokens;')(...Object.values(injected));
+ return { refs, called, run };
+}
+test('daily refresh runs selected accounts only and clears the previous manual stop', async () => {
+ const h = manualRefreshHarness();
+ h.refs.selectedTokens.value = ['selected', 'another', 'selected'];
+ const results = await h.run();
+ assert.deepEqual(h.called, ['selected', 'another']);
+ assert.deepEqual(results.map(r => r.status), ['completed', 'completed']);
+ assert.equal(h.refs.shouldStop.value, false); assert.equal(h.refs.isRunning.value, false);
+});
+test('daily refresh respects stop during a run and a new manual run can start afterwards', async () => {
+ const h = manualRefreshHarness(async (id, refs) => { refs.shouldStop.value = true; return { status: 'completed', reason: 'done' }; });
+ h.refs.selectedTokens.value = ['first', 'second'];
+ const results = await h.run();
+ assert.deepEqual(h.called, ['first']); assert.deepEqual(results.map(r => r.status), ['completed', 'stopped']);
+ h.refs.selectedTokens.value = ['second']; await h.run(); assert.deepEqual(h.called, ['first', 'second']);
+});
+test('daily refresh does not interrupt active manual, weekly or scheduled tasks', async () => {
+ for (const flag of ['isRunning', 'autoExecutionActive', 'scheduledExecutionActive']) {
+  const h = manualRefreshHarness(); h.refs[flag].value = true; await h.run();
+  assert.deepEqual(h.called, []); assert.equal(h.refs.shouldStop.value, true);
+ }
+ const h = manualRefreshHarness(); h.refs.selectedTokens.value = []; await h.run(); assert.deepEqual(h.called, []);
+});
+test('rapid daily refresh clicks cannot overlap and selection changes do not extend an in-flight batch', async () => {
+ let finish; const gate = new Promise(resolve => { finish = resolve; });
+ const h = manualRefreshHarness(async () => { await gate; return { status: 'completed', reason: 'done' }; });
+ const first = h.run(); assert.equal(h.refs.isRunning.value, true);
+ h.refs.selectedTokens.value = ['unselected-before']; await h.run();
+ finish(); await first;
+ assert.deepEqual(h.called, ['selected']); assert.equal(h.refs.isRunning.value, false);
 });

@@ -1,6 +1,6 @@
 # 功能定位与回归入口
 
-更新：2026-11-03。基于GitHub main提交94b1bd0dfedd88f98a228bb3a796df3d0f6d12ff及本地 APEX_GUESS_20261103 补丁；路径均相对于项目根目录。
+更新：2026-11-05。基于 GitHub main / 3dc6824d410545b3f03ca817fdcd6f1b24f15290 加本轮 BATCH_ENTRY_TOKEN_20261105；路径相对于项目根目录。
 
 本页为人工定位表。`maintenance/modules.json` 仅校验其中已登记的路径/测试组，不能保证整份Markdown自动同步；机器索引补齐见TODO-007。全部离线测试由 `pnpm test:unit` 自动枚举。
 
@@ -13,9 +13,10 @@
 | 普通灯神计划/执行 | `src/utils/batch/genieChallengePlan.js`、`src/utils/batch/genieChallengePolicy.js`、`src/utils/batch/tasksGenieChallenge.js`、`src/components/Batch/GenieChallengeModal.vue` | 四国2/2/2/4、共享10次、首战核验；不改扫荡/深海/调度 | `pnpm test:unit`，关注 `test/geniePlan.test.js`、`test/genieChallenge.test.js` |
 | 灯神科技 | `src/utils/batch/genieTechnology.js` | 职业映射、置换、多套重建101–108、持久化恢复；不同于回退原多职业等级 | `test/genieTechnology.test.js` |
 | 灯神玩具 | `src/utils/batch/genieWeapon.js` | 库存ID与0，服务器power比较；不枚举不存在ID | `test/genieWeapon.test.js`、`test/genieTransport.test.js` |
-| 自动周计划 | `src/utils/autoSchedule/weeklyPlan.js`、`src/utils/autoSchedule/planGenerator.js`、`src/utils/autoSchedule/activityCycle.js`、`src/utils/autoSchedule/scheduler.js`、`src/utils/autoSchedule/useAutoSchedule.js`、`src/components/Batch/AutoWeeklyPanel.vue` | 北京时间、锁、历史、批次；盐场取消，黑市下午综合处理 | `pnpm test:schedule` |
+| 自动周计划 | `src/utils/autoSchedule/weeklyPlan.js`、`src/utils/autoSchedule/planGenerator.js`、`src/utils/autoSchedule/batchResolver.js`、`src/utils/autoSchedule/activityCycle.js`、`src/utils/autoSchedule/scheduler.js`、`src/utils/autoSchedule/useAutoSchedule.js`、`src/components/Batch/AutoWeeklyPanel.vue` | 北京时间、锁、历史、批次；盐场取消，黑市下午综合处理；周刷新仅启用分组并集 | `pnpm test:schedule` |
+| Token刷新 | `src/utils/batch/tasksToken.js`、`src/stores/tokenStore.ts`、`src/utils/autoSchedule/batchResolver.js`、`src/views/BatchDailyTasks.vue` | 周一仅启用A/B/C分组并集；日常按钮仅当前勾选；自建定时保留；不进日常链 | `test/tokenRefreshRuntime.test.js`（已纳入 `pnpm test:schedule`） |
 | 日常/盐罐/挂机 | `src/utils/dailyTaskRunner.js`、`src/utils/batch/tasksHangUp.js`、`src/utils/batch/tasksBottle.js`、`src/utils/batch/bottleWorkflow.js`、`src/utils/batch/hangUpWorkflow.js` | 领罐前置、共享结果去重；未知码不推断成功 | `test/bottleConnectionFix.test.js`、`test/dailyNormalResponses.test.js` |
-| 逐鹿盐山竞猜/补领奖 | `src/utils/batch/tasksApex.js`、`src/utils/xyzwWebSocket.js`、`src/views/BatchDailyTasks.vue` | 历史正确竞猜补领；cheerCnt多数选择；任一方已竞猜即跳过；赛程ID目前显式填写，未来自动发现待TODO-016 | `node scripts/maintenance/test.mjs apex`；真实BIN记录见 `docs/apex-guess-validation-20261103.md` |
+| 逐鹿盐山竞猜/补领奖 | `src/utils/batch/tasksApex.js`、`src/utils/xyzwWebSocket.js`、`src/views/BatchDailyTasks.vue` | 历史正确竞猜补领；cheerCnt多数选择；任一方已竞猜即跳过；赛程ID在内部弹窗显式填写；打开/取消不执行；未来自动发现待TODO-016 | `node scripts/maintenance/test.mjs apex`；真实BIN记录见 `docs/apex-guess-validation-20261103.md` |
 | 日常结果分类 | `src/utils/batch/dailyErrorPolicy.js`、`src/utils/batch/taskResult.js` | 错误规则按命令/参数限定，保留待核验 | `test/dailyNormalResponses.test.js`、`test/batchTerminalRuntime.test.js` |
 | 一键答题与领奖 | `src/stores/events/study.ts`、`src/utils/studyQuestionsFromJSON.js`、`src/components/cards/StudyChallengeCard.vue` | 服务器 `questionList` 驱动；严格文本匹配；未知题不提交；合并 `taskComplete` 增量后只领取 `yes`；不切换题库/皮肤 | `node scripts/maintenance/test.mjs study` |
 | 页面日志/推送 | `src/utils/batch/logUtils.js`、`src/utils/pushPlusNotifier.js`、`src/views/BatchDailyTasks.vue` | 控制台详细、PushPlus摘要；版本标签和诊断导出见待办 | `test/batchConsole20261023.test.js`、`test/batchTable20261023.test.js` |
@@ -35,6 +36,7 @@
 
 | 范围 | 文档 | 使用方式 |
 |---|---|---|
+| 日常入口与周刷新 | `docs/batch-entry-token-20261105.md` | 本轮范围、安装、离线验证与待实测项 |
 | 江湖黑市 | `docs/jianghu-market-20261029.md` | 商品、协议、原始验证与安装说明；最新用户反馈见CURRENT_STATE |
 | 灯神四国 | `docs/genie-four-nation-20261028.md` | 四国计划与当时战斗证据，科技说明以当前状态/后续专题为准 |
 | 科技协议 | `docs/genie-technology-analysis-20261028.md` | 协议调研；其中“仅分析”描述该文当时阶段 |

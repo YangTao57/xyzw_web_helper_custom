@@ -19,11 +19,13 @@ export function resolveBatches(config, groups, tokens) {
   return { batches, valid: duplicates.size === 0, duplicates: [...duplicates], allTokenIds: [...new Set(BATCH_IDS.flatMap((id) => batches[id].tokenIds))] };
 }
 export function resolvePlanTokens(plan, config, groups, tokens) {
-  if (plan.scheduleId === "tokenRefresh" && plan.batchId === "TOKENS") {
-    const tokenIds = [...new Set(tokens.map(t => t.id).filter(id => id != null))];
-    return { status: tokenIds.length ? "ready" : "skipped", reason: tokenIds.length ? "" : "本地没有已导入账号", tokenIds };
-  }
   const result = resolveBatches(config, groups, tokens);
+  if (plan.scheduleId === "tokenRefresh" && plan.batchId === "TOKENS") {
+    // Keep the existing execution key; refresh only the live union of enabled batches.
+    // Overlapping groups refresh an account once, while game tasks still reject overlap.
+    const tokenIds = result.allTokenIds;
+    return { status: tokenIds.length ? "ready" : "skipped", reason: tokenIds.length ? "" : "自动周计划已启用分组中没有可用账号", tokenIds };
+  }
   if (!result.valid)
     return { status: "skipped", reason: "自动计划批次存在重复账号", tokenIds: [] };
   const tokenIds = plan.batchId === "ALL" ? result.allTokenIds : result.batches[plan.batchId]?.tokenIds || [];

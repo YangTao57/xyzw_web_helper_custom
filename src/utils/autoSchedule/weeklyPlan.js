@@ -9,7 +9,7 @@ export const CHAINS = {
 };
 // Times are minutes after Beijing midnight; reserved duration is never a timeout.
 export const WEEKLY_RULES = [
-  { id: "tokenRefresh", days: [1], batches: ["TOKENS"], times: [10], chain: "tokenRefresh", label: "全部 Token 刷新", duration: 20, priority: 100 },
+  { id: "tokenRefresh", days: [1], batches: ["TOKENS"], times: [10], chain: "tokenRefresh", label: "周计划分组 Token 刷新", duration: 20, priority: 100 },
   { id: "nightLight", days: [0, 1, 2, 3, 4, 6], times: [30, 90, 150], chain: "light", label: "夜间基础", duration: 20, priority: 60 },
   { id: "nightTower", days: [0, 1, 2, 3, 4, 6], times: [50, 110, 170], chain: "tower", label: "塔任务", duration: 40, priority: 70 },
   { id: "fridayDaily", days: [5], times: [30, 90, 150], chain: "daily", label: "周五凌晨日常", duration: 60, priority: 80 },
