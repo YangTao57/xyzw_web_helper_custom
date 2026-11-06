@@ -1,6 +1,6 @@
 # 功能定位与回归入口
 
-更新：2026-11-05。基于 GitHub main / 3dc6824d410545b3f03ca817fdcd6f1b24f15290 加本轮 BATCH_ENTRY_TOKEN_20261105；路径相对于项目根目录。
+更新：2026-11-06。基于GitHub main / 33934aacb29f5810e08b9132f4dc884d4b8ccfc8 加本轮 BONFIRE_SIGNUP_20261106；路径相对于项目根目录。
 
 本页为人工定位表。`maintenance/modules.json` 仅校验其中已登记的路径/测试组，不能保证整份Markdown自动同步；机器索引补齐见TODO-007。全部离线测试由 `pnpm test:unit` 自动枚举。
 
@@ -25,6 +25,7 @@
 | 积分开箱 | `src/utils/batch/boxPointsRuntime.js`、`src/utils/batch/tasksItem.js` | 库存核验、积分领奖、有限循环 | `pnpm test:boxes` |
 | 怪异塔综合 | `src/utils/batch/tasksWeirdTowerIntegrated.js`、`src/utils/batch/tasksTower.js` | 钥匙/合成/领奖/免费道具，保留原入口 | `pnpm test:unit` + 活动期证据 |
 | 梦境及购买 | `src/utils/dreamTeam.js`、`src/utils/dreamStatePolicy.js`、`src/utils/batch/tasksDungeon.js`、`src/utils/batch/tasksStore.js` | 吕布阵容、进度、模板和购买边界 | `pnpm test:dream` |
+| 篝火报名 | `src/utils/batch/tasksBonfire.js`、`src/views/BatchDailyTasks.vue`、`src/utils/xyzwWebSocket.js` | 日常独立手动，周五至周日、团长/副团长、赛期回读和未决保护 | `node scripts/maintenance/test.mjs bonfire`；501真实报名与核心跳过 |
 | 营地/俱乐部 | `src/utils/batch/tasksCampChallenge.js`、`src/utils/batch/tasksLegionApply.js` | 空投保底/申请俱乐部独立任务 | `pnpm test:unit` + 对应真实反馈 |
 | Token/连接/协议 | `src/stores/tokenStore.ts`、`src/utils/xyzwWebSocket.js`、`src/utils/bonProtocol.js` | 共享层改动需跨模块回归，不能先猜BON | `pnpm test:unit`；通信待办001/002 |
 | 构建/代理 | `vite.config.js`、`worker.js` | 构建成功不等于生产代理/账号连接通过 | `pnpm build` |
@@ -36,6 +37,7 @@
 
 | 范围 | 文档 | 使用方式 |
 |---|---|---|
+| 篝火报名 | `docs/bonfire-signup-20261106.md` | 协议、501实测、安装和限制 |
 | 日常入口与周刷新 | `docs/batch-entry-token-20261105.md` | 本轮范围、安装、离线验证与待实测项 |
 | 江湖黑市 | `docs/jianghu-market-20261029.md` | 商品、协议、原始验证与安装说明；最新用户反馈见CURRENT_STATE |
 | 灯神四国 | `docs/genie-four-nation-20261028.md` | 四国计划与当时战斗证据，科技说明以当前状态/后续专题为准 |

@@ -35,7 +35,8 @@
     "src/utils/autoSchedule/batchResolver.js",
     "src/utils/autoSchedule/weeklyPlan.js",
     "src/components/Batch/AutoWeeklyPanel.vue",
-    "src/utils/batch/tasksToken.js"
+    "src/utils/batch/tasksToken.js",
+    "src/utils/batch/tasksBonfire.js"
   ],
   "groups": {
     "salt": [
@@ -67,6 +68,9 @@
     ],
     "apex": [
       "test/apexGuess.test.js"
+    ],
+    "bonfire": [
+      "test/bonfireSignup.test.js"
     ]
   }
 }

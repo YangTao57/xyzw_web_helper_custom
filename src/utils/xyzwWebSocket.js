@@ -399,6 +399,8 @@ export function registerDefaultCommands(reg) {
     .register("presetteam_saveteam", { teamId: 1 })
     // CAMP_STAGE1_V1: 只读营地命令
     .register("club_getinfo")
+    .register("club_getsignupcnt")
+    .register("club_signup")
     .register("club_gettargetteam")
     .register("club_getattackrecord")
     .register("club_getdefenserecord")
@@ -1330,6 +1332,8 @@ export class XyzwWebSocketClient {
       car_claimpartconsumerewardresp: "car_claimpartconsumereward",
       // CAMP_STAGE1_V1: 营地查询响应映射
       club_getinforesp: "club_getinfo",
+      club_getsignupcntresp: "club_getsignupcnt",
+      club_signupresp: "club_signup",
       club_gettargetteamresp: "club_gettargetteam",
       club_getattackrecordresp: "club_getattackrecord",
       club_getdefenserecordresp: "club_getdefenserecord",

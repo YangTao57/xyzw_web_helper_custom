@@ -1,7 +1,14 @@
 ﻿xyzw_web_helper_custom 维护导航与历史台账
-最近整理：2026-11-05（北京时间） | BATCH_ENTRY_TOKEN_20261105
-业务输入：GitHub main / 3dc6824d410545b3f03ca817fdcd6f1b24f15290（已经包含上一版逐鹿盐山补丁）。
+最近整理：2026-11-06（北京时间） | BONFIRE_SIGNUP_20261106
+业务输入：GitHub main / 33934aacb29f5810e08b9132f4dc884d4b8ccfc8（已含11月5日入口/Token改进）。
 查现状：docs/CURRENT_STATE.md；查代码：docs/MODULE_MAP.md；查未做事项：docs/TODO.md；查流程：docs/MAINTENANCE.md。
+
+[2026-11-06] BONFIRE_SIGNUP_20261106
+修改：日常独立篝火报名；tasksBonfire.js核对身份/职位，周五至周日、同俱乐部去重、动态赛期回读及未决保护。
+协议：xyzwWebSocket.js补club_getsignupcnt/club_signup注册和响应映射；消息测试可填命令+{}。不接自动任务，不领邮件。
+实测：501副团长真实报名一次，赛期261019→261109回读确认；实际任务核心重跑已报名跳过。人数20对应成员20人，报名后人数可空返回。
+测试/管理：bonfireSignup.test.js、脱敏fixture、maintenance/modules.json；CURRENT_STATE/MODULE_MAP/MAINTENANCE/TODO-019及专题同步。
+交付：patch_bonfire_signup_20261106.py，预检/备份/恢复；详情docs/bonfire-signup-20261106.md。未提交、推送或部署，浏览器按钮待现场验收。
 
 [2026-11-05] BATCH_ENTRY_TOKEN_20261105
 修改：BatchDailyTasks.vue将逐鹿盐山ID移入内部弹窗，打开/取消不执行；日常新增“刷新Token”，仅处理当前勾选账号，独立启动重置上次停止标志。

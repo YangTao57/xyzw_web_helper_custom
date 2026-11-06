@@ -325,6 +325,11 @@
                 >
                   刷新Token
                 </n-button>
+                <n-button size="small"
+                  :disabled="isRunning || autoExecutionActive || scheduledExecutionActive || selectedTokens.length === 0"
+                  @click="handleBonfireSignup"
+                  title="团长或副团长在北京时间周五至周日为俱乐部报名，已报名自动跳过"
+                >篝火报名</n-button>
                 <n-button size="small" :disabled="isRunning || autoExecutionActive || scheduledExecutionActive" @click="showJianghuMarket = true">一键江湖黑市</n-button>
                 <n-button
                   size="small"
@@ -3249,6 +3254,7 @@ import {
 } from "@/utils/batch";
 
 import { blackMarketItemCatalog, createBlackMarketPurchaseEntry, defaultBlackMarketPurchaseList, normalizeBlackMarketPurchaseList } from "@/utils/batch/blackMarketConfig.js";
+import { createTasksBonfire } from "@/utils/batch/tasksBonfire.js";
 import { createTasksFormationDispatch } from "@/utils/batch/tasksFormationDispatch.js";
 import { createDefaultFormationDispatchConfig, normalizeFormationDispatchConfig, validateFormationDispatchConfig } from "@/utils/batch/formationDispatchConfig.js";
 import { HERO_DICT } from "@/utils/HeroList.js";
@@ -7010,6 +7016,25 @@ const handleJianghuStart=async()=>{
   if(!lock){message.warning('其他标签页正在执行江湖黑市');return;}
   await batchJianghuMarket(JSON.parse(JSON.stringify(jianghuList.value)));
  });}catch{message.error('江湖黑市执行异常，请核对日志');}
+};
+
+// 篝火报名独立手动入口，复用现有连接清理和任务互斥。
+const { batchBonfireSignup } = createTasksBonfire({
+  ...createTaskDeps(), storage: localStorage,
+  isBusy: () => isRunning.value || autoExecutionActive.value || scheduledExecutionActive.value,
+  openReadOnly: openGenieReadOnly, closeReadOnly: closeGenieReadOnly,
+  acquireLease: () => acquireTaskPreemption({ name: "篝火报名" }, false),
+  releaseLease: lease => releasePreemptionLease(lease, "bonfire-finished"),
+});
+const handleBonfireSignup = async () => {
+  if (isRunning.value || autoExecutionActive.value || scheduledExecutionActive.value || !selectedTokens.value.length) return;
+  if (!navigator.locks?.request) { message.error("浏览器不支持跨标签互斥，未提交报名"); return; }
+  try {
+    await navigator.locks.request("xyzw-bonfire-signup-v1", { ifAvailable: true }, async lock => {
+      if (!lock) { message.warning("其他标签页正在执行篝火报名"); return; }
+      await batchBonfireSignup();
+    });
+  } catch { message.error("篝火报名未完成，请查看日志"); }
 };
 
 // 初始化任务模块
