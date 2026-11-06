@@ -37,7 +37,11 @@
     "src/components/Batch/AutoWeeklyPanel.vue",
     "src/utils/batch/tasksToken.js",
     "src/utils/batch/tasksBonfire.js",
-    "src/utils/tokenRefreshSource.js"
+    "src/utils/tokenRefreshSource.js",
+    "src/router/index.js",
+    "src/layout/DefaultLayout.vue",
+    "src/views/TokenImport/index.vue",
+    "src/components/Test/MessageTester.vue"
   ],
   "groups": {
     "salt": [
@@ -76,6 +80,9 @@
     "token-config": [
       "test/tokenConfigTransfer.test.js",
       "test/tokenRefreshRuntime.test.js"
+    ],
+    "box-benefit": [
+      "test/boxWeekBenefit.test.js"
     ]
   }
 }

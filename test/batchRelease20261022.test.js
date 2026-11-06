@@ -31,6 +31,7 @@ function harness({reject,context=createBottleTaskContext({dailyGoal:true})}={}) 
   const store={gameData:{},gameTokens:[{id:'A',name:'Account A'}],getWebSocketStatus:()=> 'connected',closeWebSocketConnection(){},
     sendGetRoleInfo:async()=>state,sendMessageWithPromise:async(id,cmd)=>{
       calls.push(cmd);const error=reject?.(cmd);if(error)throw error;
+      if(cmd === 'activity_get') return { activity: { activity: [] } };
       if(cmd==='role_getroleinfo')return state;
       if(cmd==='presetteam_getinfo')return{presetTeamInfo:{useTeamId:1}};
       return {};

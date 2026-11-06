@@ -88,6 +88,7 @@ function harness({ now = TUESDAY, reject, disconnect = false, batch = true, enab
     sendMessageWithPromise: async (id, cmd, params) => {
       calls.push({ cmd, params }); const error = reject?.(cmd, params);
       if (error) { if (disconnect) connected = false; throw error; }
+      if (cmd === 'activity_get') return { activity: { activity: [] } };
       if (cmd === 'role_getroleinfo') return state;
       if (cmd === 'presetteam_getinfo') return { presetTeamInfo: { useTeamId: 1 } };
       return {};
@@ -108,6 +109,8 @@ test('actual runner handles all listed scenarios normally without replay or losi
   const h = harness({ reject: allNormal }), r = await h.run();
   assert.equal(r.warningCount, 0); assert.equal(r.verificationCount, 0); assert.equal(r.failedCount, 0);
   assert.equal(r.aborted, false); assert.equal(r.unexecutedCount, 0);
+  assert.equal(h.calls.filter(c => c.cmd === 'activity_get').length, 1);
+  assert.equal(r.taskResults.find(t => t.name === '领取宝箱周免费福利').status, 'skipped');
   assert.equal(r.completedCount + r.skippedCount, r.totalTasks);
   assert.equal(h.waits.filter(ms => ms === 29).length, r.totalTasks);
   for (const cmd of ['task_claimdailyreward', 'task_claimweekreward', 'gacha_drawreward']) {

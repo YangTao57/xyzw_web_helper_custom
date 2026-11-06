@@ -74,7 +74,8 @@ function dailyHarness({context,complete=-1,failCommand,failError,disconnect=fals
  const calls=[],logs=[],state=role(complete);let connected=true;
  const tokenStore={gameTokens:[{id:'A',name:'A'}],getWebSocketStatus:()=>connected?'connected':'disconnected',sendGetRoleInfo:async()=>state,sendMessageWithPromise:async(id,cmd)=>{
  calls.push(cmd);if(cmd===failCommand||presetFailure&&cmd==='presetteam_getinfo'){if(disconnect)connected=false;throw failError||new Error('timeout');}
- if(cmd==='role_getroleinfo')return state;if(cmd==='presetteam_getinfo')return{presetTeamInfo:{useTeamId:1}};if(cmd==='bottlehelper_claim')state.role.dailyTask.complete[14]=-1;return{};
+ if(cmd === 'activity_get') return { activity: { activity: [] } };
+if(cmd==='role_getroleinfo')return state;if(cmd==='presetteam_getinfo')return{presetTeamInfo:{useTeamId:1}};if(cmd==='bottlehelper_claim')state.role.dailyTask.complete[14]=-1;return{};
  }};
  const runner=new Runner(tokenStore,{commandDelay:0,taskDelay:0},{classifyError:classifyBatchDailyError,bottleTaskContext:context});
  const settings={bossFormation:1,arenaFormation:1,bossTimes:2,claimBottle:true,freeGachaEnable:false,claimHangUp:false,arenaEnable:false,payRecruit:false,claimEmail:false,blackMarketPurchase:false};

@@ -236,6 +236,8 @@ const message = useMessage();
 
 const isMobileMenuOpen = ref(false);
 const cachedViewNames = computed(() => {
+  // /tokens previously left this layout; preserve task workspace disposal.
+  if (route.name === "TokenImport") return [];
   const isTaskWorkspace = ["BatchDailyTasks", "PushingLevels"].includes(
     String(route.name || ""),
   );

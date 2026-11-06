@@ -1,7 +1,13 @@
 ﻿xyzw_web_helper_custom 维护导航与历史台账
-最近整理：2026-11-06（北京时间） | TOKEN_LAYOUT_HELP_20261106
-业务输入：GitHub main / 81b2ce679d697b364c6a6d881252e5ee1a7f5290 + TOKEN_CONFIG_REFRESH_20261106本地补丁。
+最近整理：2026-11-07（北京时间） | UI_BOX_BENEFIT_20261107
+业务输入：GitHub main / 7f960ab76c76e3ceef8771e20560b531a5126721。
 查现状：docs/CURRENT_STATE.md；查代码：docs/MODULE_MAP.md；查未做事项：docs/TODO.md；查流程：docs/MAINTENANCE.md。
+
+[2026-11-07] UI_BOX_BENEFIT_20261107
+界面：TokenImport和MessageTester统一底色/标题/宽度；/tokens复用DefaultLayout，保留公开导入参数，进入Token页清除任务缓存以保持原退出行为。
+业务：DailyTaskRunner新增宝箱周免费福利；严格核验活动7商品0价格0/限1/奖励，已领跳过、成功回读、未决持久化，不修改常规周常任务领奖。
+验证：新增6项针对性检查；4个既有测试模拟活动未开放，保持原场景断言。501此前一次真实领取成功，本轮生产方法只读跳过。全量/构建/安装器结果见docs/ui-box-benefit-20261107.md。
+管理：CURRENT_STATE、MODULE_MAP、TODO-021、MAINTENANCE、modules.json和本台账同步。交付patch_ui_box_benefit_20261107.py，未提交/推送/部署。
 
 [2026-11-06] TOKEN_LAYOUT_HELP_20261106
 修改：BatchDailyTasks.vue配置迁移独立行、按钮换行、可展开验证说明；TokenImport/index.vue标题/操作分行，移除操作区横向滚动隐藏按钮。

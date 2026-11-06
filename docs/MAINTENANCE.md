@@ -15,6 +15,10 @@
 
 `maintenance/modules.json` 是维护检查读取的索引，不是业务注册表；尚未覆盖全部新模块。2026-10-29文档维护仅补全人工模块表；本次 `STUDY_ANSWER_20261030` 新增study源码入口与专项测试组登记，不代表业务任务接入自动日常或自动周计划。
 
+## 界面统一与宝箱周免费福利（2026-11-07）
+
+`patch_ui_box_benefit_20261107.py`基于main / `7f960ab76c76e3ceef8771e20560b531a5126721`，已含此前所有已上传补丁。先--check再--apply，自动备份并打印--restore命令；支持--root，冲突零写入。部署版本需重新构建；不自动推送。专题：[安装和验收](ui-box-benefit-20261107.md)。
+
 ## 工具栏布局与验证说明补丁（2026-11-06）
 
 `patch_token_layout_help_20261106.py`输入为81b2ce6加已交付TOKEN_CONFIG_REFRESH_20261106，必须先应用配置刷新补丁。先--check再--apply；按文件内容核对，Git SHA变化不单独阻止应用。支持--root、自动备份和--restore。仅调整两个页面模板/样式、帮助文字及管理文档；需要更新前端构建。见[说明与验收步骤](token-layout-help-20261106.md)。

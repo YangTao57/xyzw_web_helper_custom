@@ -1,6 +1,6 @@
 # 功能定位与回归入口
 
-更新：2026-11-06。基于GitHub main / 81b2ce679d697b364c6a6d881252e5ee1a7f5290 加 TOKEN_CONFIG_REFRESH_20261106、TOKEN_LAYOUT_HELP_20261106；路径相对于项目根目录。
+更新：2026-11-07。基于GitHub main / 7f960ab76c76e3ceef8771e20560b531a5126721 加本轮 UI_BOX_BENEFIT_20261107；路径相对于项目根目录。
 
 本页为人工定位表。`maintenance/modules.json` 仅校验其中已登记的路径/测试组，不能保证整份Markdown自动同步；机器索引补齐见TODO-007。全部离线测试由 `pnpm test:unit` 自动枚举。
 
@@ -8,6 +8,7 @@
 
 | 功能 | 主要入口 | 边界 | 验证入口 |
 |---|---|---|---|
+| 界面统一/宝箱周免费福利 | `src/router/index.js`、`src/layout/DefaultLayout.vue`、`src/views/TokenImport/index.vue`、`src/components/Test/MessageTester.vue`、`src/utils/dailyTaskRunner.js` | 活动7商品0严格免费核验；已有周常领奖接口不变；Token入口保留公共访问 | `test/boxWeekBenefit.test.js`；`docs/ui-box-benefit-20261107.md` |
 | Token与配置工具栏 | `src/views/TokenImport/index.vue`、`src/views/BatchDailyTasks.vue` | 按钮换行、迁移独立行、折叠验证说明 | `docs/token-layout-help-20261106.md`；浏览器待验收 |
 | 批量页面与登记 | `src/views/BatchDailyTasks.vue`、`src/utils/batch/index.js`、`src/utils/batch/constants.js` | 页面仍有执行映射；新增按钮不等于已接入定时 | `pnpm test:unit` |
 | 江湖黑市 | `src/utils/batch/jianghuMarket.js`、`src/utils/batch/tasksJianghuMarket.js`、`src/components/Batch/JianghuMarketModal.vue` | 活动9、整清单预算、本期目标份数、未决保护；手动专用 | `node --test test/jianghuMarket.test.js` |

@@ -1,6 +1,11 @@
 <template>
-  <div class="message-tester">
-    <n-card title="消息加解密测试" class="mb-4">
+  <div class="message-test-page">
+    <div class="message-tester">
+      <header class="page-header">
+        <h1>消息测试</h1>
+        <p>测试游戏消息、解析BIN文件与查看通信记录</p>
+      </header>
+    <n-card title="消息加解密测试" class="message-test-card mb-4">
       <div class="space-y-4">
         <!-- 选择Token -->
         <div>
@@ -385,6 +390,7 @@
         </div>
       </div>
     </n-card>
+  </div>
   </div>
 </template>
 
@@ -1132,9 +1138,49 @@ watch(
 </script>
 
 <style scoped>
+.message-test-page {
+  min-height: calc(100vh - 64px);
+  padding: var(--spacing-xl) var(--spacing-lg);
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+}
+
 .message-tester {
-  max-width: 800px;
+  width: 100%;
+  max-width: 1400px;
+  min-width: 0;
   margin: 0 auto;
+}
+
+.page-header {
+  margin-bottom: var(--spacing-lg);
+}
+
+.page-header h1 {
+  font-size: 24px;
+  font-weight: var(--font-weight-bold);
+  line-height: 1.4;
+  margin: 0 0 8px;
+}
+
+.page-header p {
+  margin: 0;
+  color: var(--text-secondary);
+}
+
+.message-test-card {
+  border-radius: var(--border-radius-xl);
+  box-shadow: var(--shadow-light);
+}
+
+.message-tester :deep(pre) {
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+@media (max-width: 768px) {
+  .message-test-page { padding: var(--spacing-md); }
+  .message-tester .grid-cols-2 { grid-template-columns: minmax(0, 1fr); }
 }
 
 .message-item {

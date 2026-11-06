@@ -106,6 +106,7 @@ function dailyHarness(stopOnCommand, rejectRewards = false) {
   const tokenStore = { gameTokens: [{ id: 'A' }], sendGetRoleInfo: async () => ({ role: { levelId: 1000, dailyTask: { complete: Object.fromEntries(Array.from({length:20},(_,i)=>[i,-1])) } } }),
     sendMessageWithPromise: async (id, cmd) => {
       commands.push(cmd); if (cmd === stopOnCommand) stopped = true;
+      if (cmd === 'activity_get') return { activity: { activity: [] } };
       if (cmd === 'role_getroleinfo') return { role: { dungeon: { beginTime: 0, battleTeam: {} } } };
       if (cmd === 'presetteam_getinfo') return { presetTeamInfo: { useTeamId: 1 } };
       if (rejectRewards && ['collection_claimfreereward','dungeon_selecthero'].includes(cmd)) throw new Error(`服务器错误: ${cmd === 'dungeon_selecthero' ? 2600040 : 12000116} - 测试`);
@@ -116,7 +117,8 @@ function dailyHarness(stopOnCommand, rejectRewards = false) {
 }
 test('three requested daily errors are skipped, not failed, and remaining rewards continue', async () => {
   const h = dailyHarness(null, true); const result = await h.run();
-  assert.equal(result.skippedCount, 3); assert.equal(result.failedCount, 0); assert.equal(result.warningCount, 0);
+  assert.equal(result.taskResults.filter(t => t.status === "skipped" && t.name !== "领取宝箱周免费福利").length, 3);
+  assert.equal(result.taskResults.find(t => t.name === "领取宝箱周免费福利").status, "skipped"); assert.equal(result.failedCount, 0); assert.equal(result.warningCount, 0);
   assert.ok(h.commands.includes('task_claimdailyreward')); assert.equal(h.logs.some(l => l.type === 'error'), false);
 });
 test('daily runner stops at next command boundary and only reads/restores team for cleanup', async () => {

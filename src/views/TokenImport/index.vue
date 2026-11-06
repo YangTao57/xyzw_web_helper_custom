@@ -1,17 +1,10 @@
 <template>
   <div class="token-import-page">
     <div class="container">
-      <!-- 页面头部 -->
-      <div class="page-header">
-        <div class="header-content">
-          <div class="header-top">
-            <img src="/icons/xiaoyugan.png" alt="XYZW" class="brand-logo" />
-            <!-- 主题切换按钮 -->
-            <ThemeToggle />
-          </div>
-          <h1>游戏Token管理</h1>
-        </div>
-      </div>
+      <header class="page-header">
+        <h1>Token管理</h1>
+        <p>管理账号、导入Token与刷新登录信息</p>
+      </header>
 
       <!-- 限流等待提示 -->
       <n-alert
@@ -1921,73 +1914,32 @@ onUnmounted(() => {
 
 <style scoped lang="scss">
 .token-import-page {
-  min-height: 100vh;
-  background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
-  padding: var(--spacing-xl) 0;
-}
-
-/* 深色主题下的页面背景 */
-[data-theme="dark"] .token-import-page {
-  background: linear-gradient(135deg, #0f172a 0%, #1f2937 100%);
+  min-height: calc(100vh - 64px);
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  padding: var(--spacing-xl) var(--spacing-lg);
 }
 
 .container {
-  max-width: 1200px;
+  width: 100%;
+  max-width: 1400px;
   margin: 0 auto;
-  padding: 0 var(--spacing-lg);
 }
 
 .page-header {
-  text-align: center;
-  margin-bottom: var(--spacing-2xl);
+  margin-bottom: var(--spacing-lg);
 }
 
-.header-content {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: var(--spacing-md);
-  color: white;
-  text-shadow: 0 2px 4px rgba(0, 0, 0, 0.3);
-}
-
-.header-top {
-  display: flex;
-  align-items: center;
-  gap: var(--spacing-md);
-  position: relative;
-  width: 100%;
-  justify-content: center;
-}
-
-.theme-toggle {
-  position: absolute;
-  right: 0;
-  background: rgba(255, 255, 255, 0.2);
-  backdrop-filter: blur(10px);
-  border: 1px solid rgba(255, 255, 255, 0.3);
-}
-
-.brand-logo {
-  width: 64px;
-  height: 64px;
-  border-radius: var(--border-radius-medium);
-  filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.2));
-}
-
-.header-content h1 {
-  font-size: var(--font-size-3xl);
+.page-header h1 {
+  font-size: 24px;
   font-weight: var(--font-weight-bold);
-  margin: 0;
-  color: #ffffff;
-  text-shadow: 0 2px 8px rgba(0, 0, 0, 0.5);
+  line-height: 1.4;
+  margin: 0 0 8px;
 }
 
-.header-content p {
-  font-size: var(--font-size-lg);
+.page-header p {
+  color: var(--text-secondary);
   margin: 0;
-  color: rgba(255, 255, 255, 0.95);
-  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.4);
 }
 
 .import-section {
@@ -2133,7 +2085,7 @@ onUnmounted(() => {
   box-shadow: var(--shadow-medium);
   display: flex;
   flex-direction: column;
-  max-height: calc(100vh - var(--spacing-2xl) * 4);
+  max-height: max(320px, calc(100vh - 220px));
 }
 
 /* 深色主题下的列表区域背景 */
@@ -2543,8 +2495,8 @@ onUnmounted(() => {
 }
 
 @media (max-width: 768px) {
-  .container {
-    padding: 0 var(--spacing-md);
+  .token-import-page {
+    padding: var(--spacing-md);
   }
 
   .tokens-grid {
@@ -2597,10 +2549,10 @@ onUnmounted(() => {
 }
 
 :global([data-theme="dark"] .token-import-modal .arco-modal) {
-  background: linear-gradient(135deg, #667eea 0%, #764ba2 100%) !important;
+  background: var(--bg-primary) !important;
 }
 
 [data-theme="dark"] .token-card {
-  background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+  background: var(--bg-primary);
 }
 </style>
