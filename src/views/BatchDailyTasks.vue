@@ -25,74 +25,9 @@
         />
 
         <!-- Header -->
-        <div
-          class="page-header"
-          style="
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            flex-wrap: wrap;
-            gap: 12px;
-          "
-        >
-          <div style="display: flex; align-items: center; gap: 16px">
-            <h2>批量日常任务</h2>
-            <div
-              style="
-                display: flex;
-                align-items: center;
-                gap: 12px;
-                padding: 8px 12px;
-                background-color: #f8f9fa;
-                border-radius: 8px;
-                border: 1px solid #e9ecef;
-              "
-            >
-              <div style="font-size: 14px; color: #495057">
-                共 {{ scheduledTasks.length }} 个定时任务
-              </div>
-              <div
-                v-if="shortestCountdownTask"
-                style="font-size: 14px; font-weight: 500; color: #1677ff"
-              >
-                即将执行：{{ shortestCountdownTask.task.name }} ({{
-                  shortestCountdownTask.countdown.formatted
-                }})
-              </div>
-              <div v-else style="font-size: 14px; color: #6c757d">
-                暂无定时任务
-              </div>
-              <div style="display: flex; gap: 8px">
-                <n-button type="primary" size="small" @click="openTaskModal">
-                  新增定时任务
-                </n-button>
-                <n-button size="small" @click="showTasksModal = true">
-                  查看定时任务
-                </n-button>
-                <n-button size="small" @click="exportConfig">
-                  导出配置
-                </n-button>
-                <n-upload
-                  :show-file-list="false"
-                  accept=".json"
-                  :custom-request="importConfig"
-                >
-                  <n-button size="small">导入配置</n-button>
-                </n-upload>
-              </div>
-            </div>
-          </div>
-          <div
-            style="
-              display: flex;
-              align-items: center;
-              gap: 12px;
-              padding: 8px 12px;
-              background-color: #f8f9fa;
-              border-radius: 8px;
-              border: 1px solid #e9ecef;
-            "
-          >
+        <div class="page-header">
+          <h2>批量日常任务</h2>
+          <div class="batch-header-actions">
             <n-button
               type="primary"
               @click="startBatch"
@@ -125,6 +60,43 @@
               设置
             </n-button>
           </div>
+        </div>
+
+        <div class="batch-tools">
+          <div class="batch-tools-row">
+            <span>共 {{ scheduledTasks.length }} 个定时任务</span>
+            <span v-if="shortestCountdownTask" class="schedule-countdown">
+              即将执行：{{ shortestCountdownTask.task.name }} ({{ shortestCountdownTask.countdown.formatted }})
+            </span>
+            <span v-else class="batch-tools-hint">暂无定时任务</span>
+            <div class="batch-tools-buttons">
+              <n-button type="primary" size="small" @click="openTaskModal">新增定时任务</n-button>
+              <n-button size="small" @click="showTasksModal = true">查看定时任务</n-button>
+            </div>
+          </div>
+          <div class="batch-tools-row config-transfer-row">
+            <span class="batch-tools-label">配置迁移</span>
+            <n-checkbox class="config-bin-option" v-model:checked="includeConfigBin" :disabled="configTransferBusy">
+              包含原始BIN（跨设备刷新）
+            </n-checkbox>
+            <div class="batch-tools-buttons">
+              <n-button size="small" :disabled="configTransferBusy" @click="exportConfig">导出配置</n-button>
+              <n-upload class="config-upload" :show-file-list="false" :disabled="configTransferBusy" accept=".json" :custom-request="importConfig">
+                <n-button size="small" :disabled="configTransferBusy">导入配置</n-button>
+              </n-upload>
+            </div>
+          </div>
+          <details class="feature-verification">
+            <summary>验证说明：配置迁移、刷新Token与篝火报名</summary>
+            <ol>
+              <li><strong>本机刷新：</strong>在下方账号列表只勾选一个账号，打开“日常”并点击“刷新Token”。查看执行日志中该账号的刷新结果；仅显示“导入成功”不代表刷新成功。</li>
+              <li><strong>跨设备迁移：</strong>在存有原始BIN的设备勾选“包含原始BIN”并导出配置，核对导出提示中的BIN数量；在目标浏览器导入，核对新增账号、修复来源和恢复BIN数量，再按上一步刷新一个账号。URL来源账号无需BIN，但来源URL必须仍有效。</li>
+              <li><strong>检查绑定：</strong>对照导入前后的账号、分组和定时任务，确认没有重复账号或丢失关联。旧配置没有BIN且本机也没有原始数据时，需要回原设备重新导出或补导原BIN。</li>
+              <li><strong>周刷新范围：</strong>在上方启用要参与的A/B/C批次并绑定分组，点“查看本周计划”核对周一00:10刷新计划；实际只刷新已启用分组的账号并集。“日常→刷新Token”仅刷新当前勾选账号，不能代替周一自动触发验收。</li>
+              <li><strong>篝火报名：</strong>北京时间周五至周日，勾选一个团长或副团长账号，在“日常”点击“篝火报名”。以日志回读确认报名赛期为准，再到游戏内核对；已报名会跳过。结果不明时先核对游戏状态，不反复点击报名。</li>
+            </ol>
+            <p>遇到失败可提供账号别名、操作时间、导入提示和该次执行日志；无需公开Token、原始BIN或完整配置。</p>
+          </details>
         </div>
 
         <!-- Token Selection -->
@@ -3187,6 +3159,8 @@ import {
 } from "@/utils/pushPlusNotifier";
 import { preloadQuestions } from "@/utils/studyQuestionsFromJSON.js";
 import { useMessage } from "naive-ui";
+import useIndexedDB from "@/hooks/useIndexedDB";
+import { createTokenBinAccess, exportTokenRecords, importTokenRecords, remapTokenIds } from "@/utils/tokenRefreshSource.js";
 import { Settings } from "@vicons/ionicons5";
 import { DEFAULT_WEIRD_TOWER_MAX_CLIMB } from "@/utils/towerClimbLimit.js";
 
@@ -4291,8 +4265,14 @@ const deselectAllTasks = () => {
 // ======================
 
 // Export all tokens and scheduled tasks configuration
-const exportConfig = () => {
+const includeConfigBin = ref(true);
+const configTransferBusy = ref(false);
+const configBinAccess = createTokenBinAccess(useIndexedDB());
+const exportConfig = async () => {
+  if (configTransferBusy.value) return;
+  configTransferBusy.value = true;
   try {
+    const exported = await exportTokenRecords(tokens.value, configBinAccess, includeConfigBin.value);
     // Get all valid token IDs
     const validTokenIds = new Set(tokens.value.map((t) => t.id));
 
@@ -4324,21 +4304,9 @@ const exportConfig = () => {
     });
 
     const exportData = {
-      version: "1.1",
+      version: "1.2",
       exportTime: new Date().toISOString(),
-      tokens: tokens.value.map((t) => ({
-        id: t.id,
-        name: t.name,
-        token: t.token,
-        server: t.server,
-        wsUrl: t.wsUrl,
-        remark: t.remark,
-        importMethod: t.importMethod,
-        sourceUrl: t.sourceUrl,
-        upgradedToPermanent: true,
-        upgradedAt: t.upgradedAt,
-        updatedAt: t.updatedAt,
-      })),
+      tokens: exported.records,
       scheduledTasks: filteredScheduledTasks,
       autoWeeklySchedule: autoConfig.value,
       tokenGroups: tokenGroups.value.map((group) => ({ ...group, tokenIds: [...group.tokenIds] })),
@@ -4389,73 +4357,50 @@ const exportConfig = () => {
     URL.revokeObjectURL(url);
 
     message.success(
-      `导出成功: ${exportData.tokens.length} 个账号, ${exportData.scheduledTasks.length} 个定时任务`,
+      `导出成功: ${exportData.tokens.length} 个账号, ${exportData.scheduledTasks.length} 个定时任务，含 ${exported.included} 份原始BIN`,
     );
-  } catch (error) {
-    console.error("Export failed:", error);
-    message.error("导出失败: " + error.message);
-  }
+    if (exported.missing) message.warning(`${exported.missing} 个账号缺少原始BIN；目标设备仍需补导BIN`);
+  } catch {
+    message.error("导出失败：无法读取账号原始数据，请刷新页面后重试");
+  } finally { configTransferBusy.value = false; }
 };
 
 // Import tokens and scheduled tasks configuration
 const importConfig = async ({ file }) => {
+  if (configTransferBusy.value) return;
+  configTransferBusy.value = true;
   try {
     const reader = new FileReader();
-    reader.onload = (e) => {
+    reader.onload = async (e) => {
       try {
         const importData = JSON.parse(e.target.result);
 
         // Validate structure
         if (
           !importData.version ||
-          !importData.tokens ||
-          !importData.scheduledTasks
+          !Array.isArray(importData.tokens) ||
+          !Array.isArray(importData.scheduledTasks)
         ) {
           message.error("无效的配置文件格式");
           return;
         }
 
-        let importedTokens = 0;
+        const originalTokens = gameTokens.value;
+        const originalSnapshot = JSON.stringify(originalTokens);
+        const restored = await importTokenRecords(importData.tokens, originalTokens, configBinAccess);
+        if (JSON.stringify(gameTokens.value) !== originalSnapshot) throw new Error("导入期间账号列表变化，请重试");
+        gameTokens.value = restored.tokens;
+        const importedTokens = restored.added;
+        const mapIds = ids => remapTokenIds(ids, restored.idMap);
         let importedTasks = 0;
-
-        // Import tokens
-        if (Array.isArray(importData.tokens)) {
-          importData.tokens.forEach((token) => {
-            // Check if token already exists
-            const exists = gameTokens.value.some(
-              (t) => t.token === token.token || t.id === token.id,
-            );
-            if (!exists && token.token) {
-              // Add new token directly to gameTokens (useLocalStorage)
-              gameTokens.value.push({
-                id:
-                  token.id ||
-                  "token_" + Date.now() + Math.random().toString(36).slice(2),
-                name: token.name || "",
-                token: token.token,
-                server: token.server || "",
-                wsUrl: token.wsUrl || null,
-                remark: token.remark || "",
-                importMethod: "import",
-                sourceUrl: token.sourceUrl || null,
-                upgradedToPermanent: true,
-                upgradedAt: token.upgradedAt || null,
-                updatedAt: token.updatedAt || new Date().toISOString(),
-                createdAt: new Date().toISOString(),
-                lastUsed: new Date().toISOString(),
-              });
-              importedTokens++;
-            }
-          });
-        }
 
         // Import scheduled tasks
         if (Array.isArray(importData.scheduledTasks)) {
           importData.scheduledTasks.forEach((task) => {
-            // Check if task already exists
-            const exists = scheduledTasks.value.some((t) => t.id === task.id);
-            if (!exists && task.id) {
-              scheduledTasks.value.push(task);
+            const existing = scheduledTasks.value.find((t) => t.id === task.id);
+            if (existing) existing.selectedTokens = mapIds(existing.selectedTokens);
+            if (!existing && task.id) {
+              scheduledTasks.value.push({ ...task, selectedTokens: mapIds(task.selectedTokens) });
               importedTasks++;
             }
           });
@@ -4466,10 +4411,12 @@ const importConfig = async ({ file }) => {
         if (Array.isArray(importData.tokenGroups)) {
           const validIds = new Set(gameTokens.value.map((token) => token.id));
           importData.tokenGroups.forEach((group) => {
+            const existing = tokenGroups.value.find(item => item.id === group?.id);
+            if (existing) existing.tokenIds = mapIds(existing.tokenIds).filter(id => validIds.has(id));
             if (typeof group?.id === "string" && typeof group.name === "string" && Array.isArray(group.tokenIds)
               && !tokenGroups.value.some((item) => item.id === group.id)) {
               tokenGroups.value.push({ id: group.id, name: group.name, color: group.color || "#1677ff",
-                tokenIds: [...new Set(group.tokenIds)].filter((id) => validIds.has(id)) });
+                tokenIds: mapIds(group.tokenIds).filter((id) => validIds.has(id)) });
             }
           });
         }
@@ -4489,7 +4436,7 @@ const importConfig = async ({ file }) => {
           importData.tokenSettings.forEach((item) => {
             if (item.tokenId && item.settings) {
               localStorage.setItem(
-                `daily-settings:${item.tokenId}`,
+                `daily-settings:${restored.idMap.get(item.tokenId) || item.tokenId}`,
                 JSON.stringify(item.settings),
               );
             }
@@ -4497,17 +4444,19 @@ const importConfig = async ({ file }) => {
         }
 
         message.success(
-          `导入成功: ${importedTokens} 个新账号, ${importedTasks} 个新定时任务`,
+          `导入成功: ${importedTokens} 个新账号，修复 ${restored.repaired} 个已有账号，恢复 ${restored.restoredBins} 份BIN，${importedTasks} 个新定时任务`,
         );
-      } catch (parseError) {
-        console.error("Parse error:", parseError);
-        message.error("解析配置文件失败");
-      }
+        if (restored.missing) message.warning(`${restored.missing} 个账号缺少原始BIN，可保留配置；刷新前需补导BIN`);
+      } catch (error) {
+        // 不打印原配置或解析异常对象，避免带出认证数据。
+        message.error(error instanceof SyntaxError ? "配置JSON格式无效" : (error.message || "配置导入失败"));
+      } finally { configTransferBusy.value = false; }
     };
+    reader.onerror = () => { configTransferBusy.value = false; message.error("配置文件读取失败"); };
     reader.readAsText(file.file);
-  } catch (error) {
-    console.error("Import failed:", error);
-    message.error("导入失败: " + error.message);
+  } catch {
+    configTransferBusy.value = false;
+    message.error("配置文件读取失败");
   }
 };
 
@@ -7431,7 +7380,98 @@ const retryAutoPlan = (plan) => {
   display: flex;
   justify-content: space-between;
   align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.page-header h2 {
+  margin: 0;
+}
+
+.batch-header-actions,
+.batch-tools-row,
+.batch-tools-buttons {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  min-width: 0;
+}
+
+.batch-header-actions,
+.batch-tools {
+  padding: 12px;
+  background: var(--bg-primary, #f8f9fa);
+  color: var(--text-primary, #333);
+  border: 1px solid var(--border-light, #e9ecef);
+  border-radius: 8px;
+}
+
+.batch-tools {
   margin-bottom: 20px;
+  font-size: 14px;
+}
+
+.batch-tools-row > span {
+  overflow-wrap: anywhere;
+}
+
+.config-transfer-row {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border-light, #e9ecef);
+}
+
+.batch-tools-label {
+  font-weight: 600;
+}
+
+.batch-tools-hint {
+  color: var(--text-secondary, #6c757d);
+}
+
+.schedule-countdown {
+  color: #1677ff;
+}
+
+.config-bin-option {
+  flex: 0 0 auto;
+  max-width: 100%;
+}
+
+.batch-header-actions > *,
+.batch-tools-buttons > * {
+  flex: 0 0 auto;
+}
+
+.config-upload {
+  width: auto;
+}
+
+.feature-verification {
+  margin-top: 12px;
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+}
+
+.feature-verification summary {
+  cursor: pointer;
+  color: var(--text-primary, #333);
+}
+
+.feature-verification ol {
+  padding-left: 24px;
+  margin: 8px 0;
+}
+
+.feature-verification li + li {
+  margin-top: 6px;
+}
+
+.feature-verification p {
+  margin: 8px 0 0;
+  color: var(--text-secondary, #6c757d);
 }
 
 .token-item {

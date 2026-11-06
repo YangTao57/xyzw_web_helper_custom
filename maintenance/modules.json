@@ -36,7 +36,8 @@
     "src/utils/autoSchedule/weeklyPlan.js",
     "src/components/Batch/AutoWeeklyPanel.vue",
     "src/utils/batch/tasksToken.js",
-    "src/utils/batch/tasksBonfire.js"
+    "src/utils/batch/tasksBonfire.js",
+    "src/utils/tokenRefreshSource.js"
   ],
   "groups": {
     "salt": [
@@ -71,6 +72,10 @@
     ],
     "bonfire": [
       "test/bonfireSignup.test.js"
+    ],
+    "token-config": [
+      "test/tokenConfigTransfer.test.js",
+      "test/tokenRefreshRuntime.test.js"
     ]
   }
 }

@@ -84,7 +84,7 @@
       <!-- Token列表 -->
       <div v-if="tokenStore.hasTokens" class="tokens-section">
         <div class="section-header">
-          <n-space align="center">
+          <n-space class="token-list-heading" align="center">
             <h2>我的Token列表 ({{ tokenStore.gameTokens.length }}个)</h2>
             <n-radio-group v-model:value="viewMode" size="small">
               <n-radio-button value="list">列表</n-radio-button>
@@ -2150,8 +2150,11 @@ onUnmounted(() => {
 
 .section-header {
   display: flex;
-  justify-content: space-between;
-  align-items: center;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--spacing-md);
+  flex-shrink: 0;
+  min-width: 0;
   margin-bottom: var(--spacing-xl);
   position: sticky;
   top: 0;
@@ -2173,9 +2176,21 @@ onUnmounted(() => {
   display: flex;
   gap: var(--spacing-md);
   max-width: 100%;
-  overflow-x: auto;
-  -webkit-overflow-scrolling: touch;
-  flex-wrap: nowrap;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.header-actions > * {
+  flex: 0 0 auto;
+}
+
+.token-list-heading {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.token-list-heading :deep(.n-button-group) {
+  flex-wrap: wrap;
 }
 
 .tokens-grid {

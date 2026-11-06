@@ -1,3 +1,4 @@
+import { importTokenRecords, remapTokenIds } from '../src/utils/tokenRefreshSource.js';
 import { getVerificationMetadata } from "../src/utils/batch/taskResult.js";
 import { createBottleTaskContext, runBottleAction } from "../src/utils/batch/bottleWorkflow.js";
 import { dailyConnectionFailure, markDailyConnectionError } from "../src/utils/batch/dailyConnectionPolicy.js";
@@ -243,9 +244,11 @@ test("实际共享队列将人工定时与自动任务串行，前序失败不�
 });
 test("实际旧配置导入保留已有计划，新增配置导入只合并缺失分组", async () => {
   const start = vue.indexOf("const importConfig ="); const code = vue.slice(start, vue.indexOf("// Scheduled Tasks Countdown", start));
-  let content; const saved = [], errors = [];
+  let content, reading; const saved = [], errors = [];
   const deps = {
-    FileReader: class { readAsText() { this.onload({ target: { result: JSON.stringify(content) } }); } },
+    FileReader: class { readAsText() { reading = this.onload({ target: { result: JSON.stringify(content) } }); } },
+    configTransferBusy: { value: false }, importTokenRecords, remapTokenIds,
+    configBinAccess: { read: async () => null, write: async () => {}, remove: async () => {} },
     gameTokens: { value: [{ id: "1", token: "offline" }] }, scheduledTasks: { value: [{ id: "old" }] },
     tokenGroups: { value: [{ id: "a", name: "existing", tokenIds: ["1"] }] }, batchSettings: {},
     normalizeExtrasSettings: () => {}, saveBatchSettings: () => {}, saveScheduledTasks: () => {},
@@ -253,9 +256,9 @@ test("实际旧配置导入保留已有计划，新增配置导入只合并缺�
   };
   const run = new Function(...Object.keys(deps), `${code}; return importConfig;`)(...Object.values(deps));
   content = { version: "1.1", tokens: [], scheduledTasks: [{ id: "new", runType: "cron" }] };
-  await run({ file: { file: {} } }); assert.deepEqual(saved, []); assert.deepEqual(deps.scheduledTasks.value.map((t) => t.id), ["old", "new"]);
+  await run({ file: { file: {} } }); await reading; assert.deepEqual(saved, []); assert.deepEqual(deps.scheduledTasks.value.map((t) => t.id), ["old", "new"]);
   content = { ...content, autoWeeklySchedule: { enabled: false }, tokenGroups: [{ id: "a", name: "overwrite", tokenIds: [] }, { id: "b", name: "new", tokenIds: ["1", "missing"] }] };
-  await run({ file: { file: {} } }); assert.equal(saved.length, 1); assert.deepEqual(deps.tokenGroups.value[0].tokenIds, ["1"]); assert.deepEqual(deps.tokenGroups.value[1].tokenIds, ["1"]); assert.deepEqual(errors, []);
+  await run({ file: { file: {} } }); await reading; assert.equal(saved.length, 1); assert.deepEqual(deps.tokenGroups.value[0].tokenIds, ["1"]); assert.deepEqual(deps.tokenGroups.value[1].tokenIds, ["1"]); assert.deepEqual(errors, []);
 });
 test("历史明细压缩保留executionKey/状态/重试，运行中不压缩", () => {
   const storage = createScheduleStorage(memoryStorage());

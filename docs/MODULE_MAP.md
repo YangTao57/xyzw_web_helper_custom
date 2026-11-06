@@ -1,6 +1,6 @@
 # 功能定位与回归入口
 
-更新：2026-11-06。基于GitHub main / 33934aacb29f5810e08b9132f4dc884d4b8ccfc8 加本轮 BONFIRE_SIGNUP_20261106；路径相对于项目根目录。
+更新：2026-11-06。基于GitHub main / 81b2ce679d697b364c6a6d881252e5ee1a7f5290 加 TOKEN_CONFIG_REFRESH_20261106、TOKEN_LAYOUT_HELP_20261106；路径相对于项目根目录。
 
 本页为人工定位表。`maintenance/modules.json` 仅校验其中已登记的路径/测试组，不能保证整份Markdown自动同步；机器索引补齐见TODO-007。全部离线测试由 `pnpm test:unit` 自动枚举。
 
@@ -8,12 +8,14 @@
 
 | 功能 | 主要入口 | 边界 | 验证入口 |
 |---|---|---|---|
+| Token与配置工具栏 | `src/views/TokenImport/index.vue`、`src/views/BatchDailyTasks.vue` | 按钮换行、迁移独立行、折叠验证说明 | `docs/token-layout-help-20261106.md`；浏览器待验收 |
 | 批量页面与登记 | `src/views/BatchDailyTasks.vue`、`src/utils/batch/index.js`、`src/utils/batch/constants.js` | 页面仍有执行映射；新增按钮不等于已接入定时 | `pnpm test:unit` |
 | 江湖黑市 | `src/utils/batch/jianghuMarket.js`、`src/utils/batch/tasksJianghuMarket.js`、`src/components/Batch/JianghuMarketModal.vue` | 活动9、整清单预算、本期目标份数、未决保护；手动专用 | `node --test test/jianghuMarket.test.js` |
 | 普通灯神计划/执行 | `src/utils/batch/genieChallengePlan.js`、`src/utils/batch/genieChallengePolicy.js`、`src/utils/batch/tasksGenieChallenge.js`、`src/components/Batch/GenieChallengeModal.vue` | 四国2/2/2/4、共享10次、首战核验；不改扫荡/深海/调度 | `pnpm test:unit`，关注 `test/geniePlan.test.js`、`test/genieChallenge.test.js` |
 | 灯神科技 | `src/utils/batch/genieTechnology.js` | 职业映射、置换、多套重建101–108、持久化恢复；不同于回退原多职业等级 | `test/genieTechnology.test.js` |
 | 灯神玩具 | `src/utils/batch/genieWeapon.js` | 库存ID与0，服务器power比较；不枚举不存在ID | `test/genieWeapon.test.js`、`test/genieTransport.test.js` |
 | 自动周计划 | `src/utils/autoSchedule/weeklyPlan.js`、`src/utils/autoSchedule/planGenerator.js`、`src/utils/autoSchedule/batchResolver.js`、`src/utils/autoSchedule/activityCycle.js`、`src/utils/autoSchedule/scheduler.js`、`src/utils/autoSchedule/useAutoSchedule.js`、`src/components/Batch/AutoWeeklyPanel.vue` | 北京时间、锁、历史、批次；盐场取消，黑市下午综合处理；周刷新仅启用分组并集 | `pnpm test:schedule` |
+| 配置迁移与来源恢复 | `src/utils/tokenRefreshSource.js`、`src/stores/tokenStore.ts`、`src/views/BatchDailyTasks.vue` | 日常配置可携带BIN，旧import恢复来源，保留ID/绑定 | `node scripts/maintenance/test.mjs token-config` |
 | Token刷新 | `src/utils/batch/tasksToken.js`、`src/stores/tokenStore.ts`、`src/utils/autoSchedule/batchResolver.js`、`src/views/BatchDailyTasks.vue` | 周一仅启用A/B/C分组并集；日常按钮仅当前勾选；自建定时保留；不进日常链 | `test/tokenRefreshRuntime.test.js`（已纳入 `pnpm test:schedule`） |
 | 日常/盐罐/挂机 | `src/utils/dailyTaskRunner.js`、`src/utils/batch/tasksHangUp.js`、`src/utils/batch/tasksBottle.js`、`src/utils/batch/bottleWorkflow.js`、`src/utils/batch/hangUpWorkflow.js` | 领罐前置、共享结果去重；未知码不推断成功 | `test/bottleConnectionFix.test.js`、`test/dailyNormalResponses.test.js` |
 | 逐鹿盐山竞猜/补领奖 | `src/utils/batch/tasksApex.js`、`src/utils/xyzwWebSocket.js`、`src/views/BatchDailyTasks.vue` | 历史正确竞猜补领；cheerCnt多数选择；任一方已竞猜即跳过；赛程ID在内部弹窗显式填写；打开/取消不执行；未来自动发现待TODO-016 | `node scripts/maintenance/test.mjs apex`；真实BIN记录见 `docs/apex-guess-validation-20261103.md` |
@@ -37,6 +39,7 @@
 
 | 范围 | 文档 | 使用方式 |
 |---|---|---|
+| 配置迁移与来源恢复 | `docs/token-config-refresh-20261106.md` | 修复范围、迁移说明、测试和安装 |
 | 篝火报名 | `docs/bonfire-signup-20261106.md` | 协议、501实测、安装和限制 |
 | 日常入口与周刷新 | `docs/batch-entry-token-20261105.md` | 本轮范围、安装、离线验证与待实测项 |
 | 江湖黑市 | `docs/jianghu-market-20261029.md` | 商品、协议、原始验证与安装说明；最新用户反馈见CURRENT_STATE |

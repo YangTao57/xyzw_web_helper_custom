@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { resolveTokenRefreshSource } from '../src/utils/tokenRefreshSource.js';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import ts from 'typescript';
@@ -19,6 +20,8 @@ function refreshHarness(method='url',overrides={}) {
   updateToken:(id,patch)=>{const t=data.value.find(t=>t.id===id);if(!t)return false;Object.assign(t,patch);return true;},scheduleAuthUserRequest:async fn=>{limited++;return fn();},
   fetch:async()=>({ok:true,status:200,json:async()=>({token:'new'})}),getArrayBuffer:async key=>{keys.push(key);return new ArrayBuffer(2);},
   transformToken:async()=>{auth++;return 'new';},storeArrayBuffer:async()=>true,deleteArrayBuffer:async()=>{},AbortSignal,globalThis:{},navigator:{},...overrides};
+ injected.resolveTokenRefreshSource=resolveTokenRefreshSource;
+ injected.tokenBinAccess={read:key=>injected.getArrayBuffer(key)};
  const methods=new Function(...Object.keys(injected),code+';return {attemptTokenRefresh,refreshTokenForSchedule};')(...Object.values(injected));
  return {...methods,data,logs,keys,injected,get auth(){return auth;},get reconnects(){return reconnects;},get limited(){return limited;}};
 }
@@ -168,4 +171,16 @@ test('rapid daily refresh clicks cannot overlap and selection changes do not ext
  h.refs.selectedTokens.value = ['unselected-before']; await h.run();
  finish(); await first;
  assert.deepEqual(h.called, ['selected']); assert.equal(h.refs.isRunning.value, false);
+});
+
+test('legacy configuration imports recover URL/BIN refresh without losing account ID', async () => {
+ for (const type of ['url', 'bin', 'missing']) {
+  const h=refreshHarness('import', type==='missing'?{getArrayBuffer:async()=>null}:{});
+  if(type!=='url')h.data.value[0].sourceUrl=null;
+  const r=await h.refreshTokenForSchedule('a');
+  assert.equal(r.status,type==='missing'?'skipped':'completed');
+  assert.equal(h.data.value[0].id,'a');
+  if(type!=='missing')assert.equal(h.data.value[0].importMethod,type);
+  else {assert.match(r.reason,/缺少原始 BIN/);assert.equal(h.auth,0);}
+ }
 });

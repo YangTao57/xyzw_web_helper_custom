@@ -1,7 +1,20 @@
 ﻿xyzw_web_helper_custom 维护导航与历史台账
-最近整理：2026-11-06（北京时间） | BONFIRE_SIGNUP_20261106
-业务输入：GitHub main / 33934aacb29f5810e08b9132f4dc884d4b8ccfc8（已含11月5日入口/Token改进）。
+最近整理：2026-11-06（北京时间） | TOKEN_LAYOUT_HELP_20261106
+业务输入：GitHub main / 81b2ce679d697b364c6a6d881252e5ee1a7f5290 + TOKEN_CONFIG_REFRESH_20261106本地补丁。
 查现状：docs/CURRENT_STATE.md；查代码：docs/MODULE_MAP.md；查未做事项：docs/TODO.md；查流程：docs/MAINTENANCE.md。
+
+[2026-11-06] TOKEN_LAYOUT_HELP_20261106
+修改：BatchDailyTasks.vue配置迁移独立行、按钮换行、可展开验证说明；TokenImport/index.vue标题/操作分行，移除操作区横向滚动隐藏按钮。
+边界：页面script完全不变，不改业务执行；无新增测试。更新CURRENT_STATE/MODULE_MAP/MAINTENANCE/TODO-020及专题。
+验证和限制：见docs/token-layout-help-20261106.md；浏览器启动受限，真实页面及迁移刷新待用户验收。
+交付：patch_token_layout_help_20261106.py，基于81b2ce6加上一版配置刷新补丁，预检/备份/恢复；未推送或部署。
+
+[2026-11-06] TOKEN_CONFIG_REFRESH_20261106
+修复：日常配置保留来源类型/URL，可选携带BIN，恢复并核验原始字节；旧import账号刷新自动识别URL或已有BIN。
+保留：已有账号ID与当前Token，仅补刷新来源；任务/分组/日常设置引用映射，不需删号重建。缺BIN明确提示，不能从现有Token反推。
+源码：tokenRefreshSource.js、tokenStore.ts、BatchDailyTasks.vue；测试tokenConfigTransfer.test.js、tokenRefreshRuntime.test.js；维护索引/状态/模块表/流程/TODO-020/专题同步。
+验证：针对性29项（新增8项）；全量和安装器结果见docs/token-config-refresh-20261106.md。无真实认证请求，浏览器迁移待用户验收。
+交付：patch_token_config_refresh_20261106.py，预检/备份/恢复；未提交、推送或部署。
 
 [2026-11-06] BONFIRE_SIGNUP_20261106
 修改：日常独立篝火报名；tasksBonfire.js核对身份/职位，周五至周日、同俱乐部去重、动态赛期回读及未决保护。

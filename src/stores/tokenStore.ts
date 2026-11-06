@@ -7,6 +7,7 @@ import { gameLogger, tokenLogger, wsLogger } from "@/utils/logger";
 import { XyzwWebSocketClient } from "@/utils/xyzwWebSocket";
 
 import useIndexedDB from "@/hooks/useIndexedDB";
+import { createTokenBinAccess, resolveTokenRefreshSource } from "@/utils/tokenRefreshSource.js";
 import { generateRandomSeed } from "@/utils/randomSeed";
 import {
   transformToken,
@@ -16,8 +17,9 @@ import {
 import { emitPlus, $emit } from "./events/index.js";
 import router from "@/router";
 
-const { getArrayBuffer, storeArrayBuffer, deleteArrayBuffer, clearAll } =
-  useIndexedDB();
+const tokenBinStorage = useIndexedDB();
+const tokenBinAccess = createTokenBinAccess(tokenBinStorage);
+const { getArrayBuffer, storeArrayBuffer, deleteArrayBuffer, clearAll } = tokenBinStorage;
 
 declare interface TokenData {
   id: string;
@@ -26,7 +28,7 @@ declare interface TokenData {
   wsUrl: string | null; // 可选的自定义WebSocket URL
   server: string;
   remark?: string; // 备注信息
-  importMethod?: "manual" | "bin" | "url" | "wxQrcode"; // 导入方式：manual（手动）、bin文件或url链接
+  importMethod?: "manual" | "bin" | "url" | "wxQrcode" | "import"; // 导入方式：manual（手动）、bin文件或url链接
   sourceUrl?: string; // 当importMethod为url时，存储url链接
   avatar?: string; // 用户头像URL
   upgradedToPermanent?: boolean; // 是否升级为长期有效
@@ -379,11 +381,14 @@ export const useTokenStore = defineStore("tokens", () => {
     let refreshSuccess = false;
     let failureStatus = "failed", failureReason = "认证请求失败";
 
+    let refreshSourceMethod = gameToken.importMethod;
     try {
-      if (gameToken.importMethod === "url" && gameToken.sourceUrl) {
+      const source = await resolveTokenRefreshSource(gameToken, tokenBinAccess.read, gameTokens.value);
+      refreshSourceMethod = source.method || gameToken.importMethod;
+      if (source.method === "url") {
         // URL形式token刷新
         const token = await scheduleAuthUserRequest(async () => {
-          const response = await fetch(gameToken.sourceUrl!, { signal: AbortSignal.timeout(30000) });
+          const response = await fetch(source.sourceUrl, { signal: AbortSignal.timeout(30000) });
           failureReason = `来源 URL 请求失败（HTTP ${response.status}）`;
           if (response.ok) {
             const data = await response.json();
@@ -395,29 +400,17 @@ export const useTokenStore = defineStore("tokens", () => {
           return null;
         });
         if (token) {
-          if (!updateToken(tokenId, { token })) { report("unavailable", "刷新期间账号已被移除"); return false; }
+          if (!updateToken(tokenId, { token, importMethod: "url", sourceUrl: source.sourceUrl })) { report("unavailable", "刷新期间账号已被移除"); return false; }
           wsLogger.info(`从URL获取token成功: ${gameToken.name}`);
           refreshSuccess = true;
         }
-      } else if (
-        gameToken.importMethod === "bin" ||
-        gameToken.importMethod === "wxQrcode"
-      ) {
-        // Bin形式token刷新
-        let userToken: ArrayBuffer | null = await getArrayBuffer(tokenId);
-        let usedOldKey = false;
-
-        if (!userToken) {
-          const tokenByName = await getArrayBuffer(gameToken.name);
-          if (tokenByName) {
-            userToken = tokenByName;
-            usedOldKey = true;
-          }
-        }
+      } else if (source.method === "bin" || source.method === "wxQrcode") {
+        const userToken = source.data;
+        const usedOldKey = source.oldKey;
 
         if (userToken) {
           const token = await transformToken(userToken);
-          if (!updateToken(tokenId, { token })) { report("unavailable", "刷新期间账号已被移除"); return false; }
+          if (!updateToken(tokenId, { token, importMethod: source.method })) { report("unavailable", "刷新期间账号已被移除"); return false; }
           if (usedOldKey) {
             const saved = await storeArrayBuffer(tokenId, userToken);
             if (saved) {
@@ -430,11 +423,11 @@ export const useTokenStore = defineStore("tokens", () => {
         }
       } else {
         failureStatus = "skipped";
-        failureReason = gameToken.importMethod === "url" ? "缺少来源 URL" : "此导入方式不支持自动刷新";
+        failureReason = source.reason || "缺少可用的刷新来源";
       }
     } catch (error: any) {
       const code = Number(error?.response?.status ?? error?.code);
-      failureReason = `${gameToken.importMethod === "url" ? "来源 URL 请求或解析失败" : "BIN 读取或认证请求失败"}${Number.isFinite(code) ? `（代码 ${code}）` : ""}`;
+      failureReason = `${refreshSourceMethod === "url" ? "来源 URL 请求或解析失败" : "BIN 读取或认证请求失败"}${Number.isFinite(code) ? `（代码 ${code}）` : ""}`;
       // Axios error objects may contain original BIN data; never log them.
       wsLogger.error(`Token刷新失败 [${tokenId}]：${failureReason}`);
     }
