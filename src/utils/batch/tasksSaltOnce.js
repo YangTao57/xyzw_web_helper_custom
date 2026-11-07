@@ -2,6 +2,7 @@ import { createRecordStore, LABELS, pick } from '../saltField/model.js';
 import { openSaltSession } from '../saltField/session.js';
 import { SaltOnceRunner, runSaltBatch, wait } from '../saltField/runner.js';
 import { saltDebug } from '../saltField/debug.js';
+import { startSaltDiagnostic } from '../saltField/diagnostics.js';
 
 // SALT_ONCE_DIAGNOSTICS_V3
 
@@ -9,6 +10,9 @@ export function createTasksSaltOnce(deps) {
   const { selectedTokens, tokens, tokenStore, tokenStatus, isRunning, shouldStop,
     connectionQueue, batchSettings, releaseConnectionSlot, addLog } = deps;
   let controller = null;
+  let diagnostic = null;
+  let accountDiagnostics = new Map();
+  let sessionNumber = 0;
   const saltOnceRows = deps.saltOnceRows;
   const log = (id, text, type = 'info') => addLog({ time: new Date().toLocaleTimeString(), type,
     message: `[盐场一次][${tokens.value.find(t => t.id === id)?.name || id}] ${text}` });
@@ -16,6 +20,8 @@ export function createTasksSaltOnce(deps) {
   const isSaltOnceRunning = () => controller !== null;
   async function connect(tokenId, signal) {
     let ownedMain = false, slot = false, session = null;
+    const trace = accountDiagnostics.get(tokenId)?.scope({ sessionId: ++sessionNumber });
+    trace?.record('account.connect.start', {});
     const cleanup = () => {
       session?.close();
       if (ownedMain) { tokenStore.closeWebSocketConnection(tokenId); ownedMain = false; }
@@ -39,6 +45,7 @@ export function createTasksSaltOnce(deps) {
       if (signal.aborted) throw new Error('任务已停止');
       const response = await tokenStore.sendMessageWithPromise(tokenId, 'legion_getbattlefield', {}, 10000);
       const info = pick(response, 'info');
+      trace?.record('main.entry.response', { battlefieldId: info?.battlefieldId, hasSid: info?.sid != null });
       saltDebug('main.entry.response', {
         hasResponse: Boolean(response), hasInfo: Boolean(info),
         battlefieldId: info?.battlefieldId ?? null, hasSid: info?.sid != null,
@@ -48,13 +55,14 @@ export function createTasksSaltOnce(deps) {
       if (!account?.token) throw new Error('账号凭据不可用');
       // Release the main connection created by this task; leave borrowed connections intact.
       if (ownedMain) { tokenStore.closeWebSocketConnection(tokenId); ownedMain = false; }
-      session = await openSaltSession({ token: account.token, info, signal });
+      session = await openSaltSession({ token: account.token, info, signal, diagnostic: trace });
       const active = session;
       return { send: active.send, refresh: active.refresh, roleCodeId: active.roleCodeId,
         battlefieldId: active.battlefieldId,
         get role() { return active.role; }, get snapshot() { return active.snapshot; },
         close: cleanup };
     } catch (error) {
+      trace?.record('account.connect.failed', { message: error?.message, code: error?.code });
       saltDebug('account.connect.failed', {
         message: error?.message || String(error),
         code: error?.code ?? null,
@@ -93,6 +101,14 @@ export function createTasksSaltOnce(deps) {
         controller = new AbortController();
         const activeController = controller;
         const signal = activeController.signal;
+        const accounts = ids.map((id, index) => ({ accountRef: index + 1,
+          accountName: tokens.value.find(t => t.id === id)?.name || `账号${index + 1}` }));
+        diagnostic = startSaltDiagnostic(accounts, {
+          maxActive: batchSettings.maxActive, connectionTimeout: batchSettings.connectionTimeout,
+          execution: 'sequential-prepare-then-attack', minMarchMs: 120000, maxAttempts: 3,
+        });
+        accountDiagnostics = new Map(ids.map((id, index) => [id, diagnostic.scope(accounts[index])]));
+        sessionNumber = 0;
         let timer = null;
         let batchError = '';
         shouldStop.value = false; isRunning.value = true;
@@ -116,7 +132,7 @@ export function createTasksSaltOnce(deps) {
             }
           };
           timer = setInterval(() => { if (shouldStop.value) activeController.abort(); }, 100);
-          const runners = ids.map(tokenId => new SaltOnceRunner({ tokenId, records, connect, signal, onUpdate: update }));
+          const runners = ids.map(tokenId => new SaltOnceRunner({ tokenId, records, connect, signal, onUpdate: update, diagnostic: accountDiagnostics.get(tokenId) }));
           await runSaltBatch(runners, signal);
         } catch (error) {
           batchError = error?.message || String(error);
@@ -139,6 +155,7 @@ export function createTasksSaltOnce(deps) {
               stopped: saltOnceRows.value.filter(row => row.state === 'stopped').length,
               aborted: signal.aborted,
             });
+            diagnostic.finish(saltOnceRows.value.map((row, index) => ({ ...row, ...accounts[index] })));
             log('批次', `结束：已确认完成 ${done}/${ids.length}；其余账号请查看状态和日志`);
           } finally {
             activeController.abort(); controller = null; isRunning.value = false;

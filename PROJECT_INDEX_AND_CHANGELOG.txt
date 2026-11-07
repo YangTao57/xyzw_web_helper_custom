@@ -1,7 +1,14 @@
 ﻿xyzw_web_helper_custom 维护导航与历史台账
-最近整理：2026-11-07（北京时间） | UI_BOX_BENEFIT_20261107
-业务输入：GitHub main / 7f960ab76c76e3ceef8771e20560b531a5126721。
+最近整理：2026-11-07（北京时间） | SALT_JSON_DIAGNOSTICS_20261107
+业务输入：GitHub main / 22350ec0924b4dee1985caac44b585addbfe73fe。
 查现状：docs/CURRENT_STATE.md；查代码：docs/MODULE_MAP.md；查未做事项：docs/TODO.md；查流程：docs/MAINTENANCE.md。
+
+[2026-11-07] SALT_JSON_DIAGNOSTICS_20261107
+修改：盐场自动采集账号/会话、旧记录、地图变化、选点排除原因、请求回包及终态；批量日常增加JSON导出卡片，持久化最近3批。
+边界：不改行军/攻击/重试/120秒等待/未决保护，不清空执行历史；每批12MiB事件/30000条，超限和存储失败明确提示；凭据脱敏。
+源码：新增saltField/diagnostics.js及SaltDiagnosticsPanel.vue；runner/session/tasksSaltOnce接入，BatchDailyTasks增加卡片；通用WebSocket不变。
+验证：新增6项针对性检查，含15账号命令等价、地图推送、脱敏、保存失败/容量限制；完整验证结果见docs/salt-json-diagnostics-20261107.md。没有活动期实测，不使用非活动期旧日志。
+交付：patch_salt_json_diagnostics_20261107.py；管理状态/模块/TODO/维护说明同步，未提交/推送/部署。
 
 [2026-11-07] UI_BOX_BENEFIT_20261107
 界面：TokenImport和MessageTester统一底色/标题/宽度；/tokens复用DefaultLayout，保留公开导入参数，进入Token页清除任务缓存以保持原退出行为。

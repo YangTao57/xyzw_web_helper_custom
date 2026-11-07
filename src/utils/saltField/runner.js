@@ -1,6 +1,7 @@
 import { MIN_MARCH_MS, MAX_ATTEMPTS, TEAM, arrived, counters, nearestTarget,
   settlementEvidence, targetLegal, navigationMap, navigationEvidence, NAVIGATION_VERSION, canRecoverLegacyTargetFailure } from './model.js';
 import { saltDebug } from './debug.js';
+import { battlefieldEvidence, explainSaltNavigation } from './diagnostics.js';
 
 // SALT_ONCE_DIAGNOSTICS_V4
 
@@ -14,16 +15,18 @@ export function wait(ms, signal) {
   });
 }
 export class SaltOnceRunner {
-  constructor({ tokenId, records, connect, signal, onUpdate = () => {}, now = Date.now, sleep = wait }) {
-    Object.assign(this, { tokenId, records, connect, signal, onUpdate, now, sleep });
+  constructor({ tokenId, records, connect, signal, onUpdate = () => {}, now = Date.now, sleep = wait, diagnostic = null }) {
+    Object.assign(this, { tokenId, records, connect, signal, onUpdate, now, sleep, diagnostic });
     this.record = null;
     this.entryFailures = 0;
   }
+  debug(event, detail) { saltDebug(event, detail); this.diagnostic?.record(event, detail); }
   check() { if (this.signal.aborted) throw abortError(); }
   save(changes) {
     Object.assign(this.record, changes, { updatedAt: this.now() });
     this.records.save(this.record);
     this.onUpdate({ ...this.record });
+    this.diagnostic?.record('record.updated', { phase: this.activePhase, record: this.record });
   }
   async open() {
     this.check();
@@ -40,6 +43,7 @@ export class SaltOnceRunner {
           state: 'pending', attempts: 1 + this.entryFailures, excluded: [], createdAt: this.now(), navigationVersion: NAVIGATION_VERSION,
         };
         // Persistent role-based key also prevents the same account imported under a different token ID from attacking again.
+        this.diagnostic?.record('record.loaded', { record: this.record });
         this.record.tokenId = this.tokenId;
         if (canRecoverLegacyTargetFailure(this.record, session.role)) {
           // One-time recovery of the pre-march v1 defect, after a fresh server
@@ -64,7 +68,7 @@ export class SaltOnceRunner {
   }
   async prepare(session) {
     let role = await this.fresh(session);
-    saltDebug('runner.prepare.snapshot', {
+    this.debug('runner.prepare.snapshot', {
       battlefieldId: session.battlefieldId,
       roleCodeId: session.roleCodeId,
       role: role ? {
@@ -102,7 +106,7 @@ export class SaltOnceRunner {
             // Match the reference salt runner's settle delay between the two team commands.
             await this.sleep(800, this.signal);
           } else {
-            saltDebug('team.select.skipped', {
+            this.debug('team.select.skipped', {
               battlefieldId: session.battlefieldId, roleCodeId: session.roleCodeId,
               reason: 'teamSelected was already confirmed; retrying only war_setbattleteam',
             });
@@ -112,7 +116,7 @@ export class SaltOnceRunner {
             this.save({ teamApplied: true });
           }
         } catch (error) {
-          saltDebug('team.command.failed', {
+          this.debug('team.command.failed', {
             battlefieldId: session.battlefieldId,
             roleCodeId: session.roleCodeId,
             command: this.record.teamSelected && !this.record.teamApplied
@@ -129,7 +133,7 @@ export class SaltOnceRunner {
       }
       role = await this.until(session, r => r?.state === 'idle' && r.position, 15000);
       this.save({ teamReady: true });
-      saltDebug('team.ready', {
+      this.debug('team.ready', {
         battlefieldId: session.battlefieldId, roleCodeId: session.roleCodeId,
         role: { state: role.state, position: role.position, legionID: role.legionID },
       });
@@ -139,16 +143,22 @@ export class SaltOnceRunner {
     // Clear display-only leftovers before a new selection, preserving history.
     this.save({ state: 'targeting', target: null, error: null });
     const excludedBefore = [...this.record.excluded];
+    this.diagnostic?.record('navigation.snapshot', {
+      battlefieldId: session.battlefieldId, roleCodeId: session.roleCodeId,
+      battlefield: battlefieldEvidence(session.snapshot, session.roleCodeId),
+      excluded: excludedBefore,
+      analysis: explainSaltNavigation(role, session.snapshot.buildingData, excludedBefore),
+    });
     let evidence;
     let target;
     try {
       evidence = navigationEvidence(role, session.snapshot.buildingData, session.snapshot, excludedBefore);
-      saltDebug('navigation.evidence', { ...evidence,
+      this.debug('navigation.evidence', { ...evidence,
         battlefieldId: session.battlefieldId, roleCodeId: session.roleCodeId });
       target = nearestTarget(role, session.snapshot.buildingData, this.record.excluded);
       const map = navigationMap(role, session.snapshot.buildingData);
       const tile = map[target.buildingId];
-      saltDebug('navigation.target.selected', {
+      this.debug('navigation.target.selected', {
         battlefieldId: session.battlefieldId, roleCodeId: session.roleCodeId,
         role: { state: role.state, position: role.position, legionID: role.legionID },
         target,
@@ -165,7 +175,7 @@ export class SaltOnceRunner {
         if (rejected.length) error.message += `；此前已拒绝：${rejected.join('、')}`;
         this.save({ target: null, navigationDiagnostic: evidence ?? null });
       }
-      saltDebug('navigation.target.failed', {
+      this.debug('navigation.target.failed', {
         battlefieldId: session.battlefieldId, roleCodeId: session.roleCodeId,
         role: role ? { state: role.state, position: role.position, legionID: role.legionID } : null,
         excluded: excludedBefore,
@@ -175,7 +185,7 @@ export class SaltOnceRunner {
       throw error;
     }
     this.save({ target, state: 'submitting', marchIntentAt: this.now(), error: null, navigationVersion: NAVIGATION_VERSION });
-    saltDebug('march.intent.saved', {
+    this.debug('march.intent.saved', {
       battlefieldId: session.battlefieldId, roleCodeId: session.roleCodeId,
       target, marchIntentAt: this.record.marchIntentAt,
     });
@@ -183,12 +193,12 @@ export class SaltOnceRunner {
     try {
       await session.send('war_startmarch', { target: { x: target.x, y: target.y } });
       this.save({ state: 'marching', marchStartedAt: this.now(), marchAccepted: true });
-      saltDebug('march.accepted', {
+      this.debug('march.accepted', {
         battlefieldId: session.battlefieldId, roleCodeId: session.roleCodeId,
         target, marchStartedAt: this.record.marchStartedAt,
       });
     } catch (error) {
-      saltDebug('march.rejected-or-unknown', {
+      this.debug('march.rejected-or-unknown', {
         battlefieldId: session.battlefieldId, roleCodeId: session.roleCodeId,
         target, code: error?.code ?? null, serverRejected: Boolean(error?.serverRejected),
         message: error?.message || String(error), serverResponse: error?.serverResponse ?? null,
@@ -233,7 +243,7 @@ export class SaltOnceRunner {
     const role = await this.until(session, r => arrived(r, this.record.target), 60000);
     const currentTile = navigationMap(role, session.snapshot.buildingData)[this.record.target.buildingId];
     const isLegalTarget = targetLegal(currentTile, role.legionID);
-    saltDebug('attack.target.recheck', {
+    this.debug('attack.target.recheck', {
       battlefieldId: session.battlefieldId, roleCodeId: session.roleCodeId,
       role: { state: role.state, position: role.position, legionID: role.legionID },
       target: this.record.target,
@@ -269,6 +279,8 @@ export class SaltOnceRunner {
     await this.verifyBattle(session);
   }
   async phase(name) {
+    this.activePhase = name;
+    this.diagnostic?.record('phase.start', { phase: name });
     while (true) {
       let session;
       try {
@@ -296,7 +308,7 @@ export class SaltOnceRunner {
           return;
         }
         const attempts = this.record?.attempts ?? ++this.entryFailures;
-        saltDebug('runner.error', {
+        this.debug('runner.error', {
           phase: name,
           battlefieldId: this.record?.battlefieldId ?? null,
           roleCodeId: this.record?.roleCodeId ?? null,

@@ -16,6 +16,7 @@
           <n-button size="small" :disabled="!isSaltOnceRunning()" @click="stopSaltOnce">停止盐场任务</n-button>
         </n-card>
 
+        <SaltDiagnosticsPanel />
         <AutoWeeklyPanel
           :config="autoConfig" :now="autoNow" :activity="autoActivity"
           :batches="autoBatches" :groups="tokenGroups" :today="autoToday" :week="autoWeek"
@@ -3140,6 +3141,7 @@ import {
   h,
 } from "vue";
 import AutoWeeklyPanel from "@/components/Batch/AutoWeeklyPanel.vue";
+import SaltDiagnosticsPanel from "@/components/Batch/SaltDiagnosticsPanel.vue";
 import { getActivityCycle, getGameNow, isAutoTaskOpen } from "@/utils/autoSchedule/activityCycle.js";
 import { getVerificationMetadata } from "@/utils/batch/taskResult.js";
 import { summarizeEntries } from "@/utils/autoSchedule/scheduleGuard.js";

@@ -15,6 +15,10 @@
 
 `maintenance/modules.json` 是维护检查读取的索引，不是业务注册表；尚未覆盖全部新模块。2026-10-29文档维护仅补全人工模块表；本次 `STUDY_ANSWER_20261030` 新增study源码入口与专项测试组登记，不代表业务任务接入自动日常或自动周计划。
 
+## 盐场诊断JSON（2026-11-07）
+
+`patch_salt_json_diagnostics_20261107.py`基于main / `22350ec0924b4dee1985caac44b585addbfe73fe`。先--check再--apply；自动备份和--restore；部署需重建。运行盐场自动采集，批量日常卡片导出，无需控制台开关。记录不改变游戏请求及防重放规则。专题：[交付与验收](salt-json-diagnostics-20261107.md)。
+
 ## 界面统一与宝箱周免费福利（2026-11-07）
 
 `patch_ui_box_benefit_20261107.py`基于main / `7f960ab76c76e3ceef8771e20560b531a5126721`，已含此前所有已上传补丁。先--check再--apply，自动备份并打印--restore命令；支持--root，冲突零写入。部署版本需重新构建；不自动推送。专题：[安装和验收](ui-box-benefit-20261107.md)。

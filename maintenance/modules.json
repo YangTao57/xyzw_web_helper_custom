@@ -41,7 +41,9 @@
     "src/router/index.js",
     "src/layout/DefaultLayout.vue",
     "src/views/TokenImport/index.vue",
-    "src/components/Test/MessageTester.vue"
+    "src/components/Test/MessageTester.vue",
+    "src/utils/saltField/diagnostics.js",
+    "src/components/Batch/SaltDiagnosticsPanel.vue"
   ],
   "groups": {
     "salt": [
@@ -49,7 +51,8 @@
       "test/saltNavigation.test.js",
       "test/saltOnce.test.js",
       "test/saltOnceDiagnostics.test.js",
-      "test/saltOnceTransport.test.js"
+      "test/saltOnceTransport.test.js",
+      "test/saltJsonDiagnostics.test.js"
     ],
     "schedule": [
       "test/autoSchedule.test.js",

@@ -23,7 +23,7 @@
 | 日常结果分类 | `src/utils/batch/dailyErrorPolicy.js`、`src/utils/batch/taskResult.js` | 错误规则按命令/参数限定，保留待核验 | `test/dailyNormalResponses.test.js`、`test/batchTerminalRuntime.test.js` |
 | 一键答题与领奖 | `src/stores/events/study.ts`、`src/utils/studyQuestionsFromJSON.js`、`src/components/cards/StudyChallengeCard.vue` | 服务器 `questionList` 驱动；严格文本匹配；未知题不提交；合并 `taskComplete` 增量后只领取 `yes`；不切换题库/皮肤 | `node scripts/maintenance/test.mjs study` |
 | 页面日志/推送 | `src/utils/batch/logUtils.js`、`src/utils/pushPlusNotifier.js`、`src/views/BatchDailyTasks.vue` | 控制台详细、PushPlus摘要；版本标签和诊断导出见待办 | `test/batchConsole20261023.test.js`、`test/batchTable20261023.test.js` |
-| 盐场参与一次 | `src/utils/saltField/`、`src/utils/batch/tasksSaltOnce.js` | 目标、执行、会话、诊断分层；实服行军待验证 | `pnpm test:salt` |
+| 盐场参与一次 | `src/utils/saltField/`、`src/utils/batch/tasksSaltOnce.js`、`src/components/Batch/SaltDiagnosticsPanel.vue` | 自动诊断JSON、最近3批；目标/执行策略保留，实服行军待验证 | `pnpm test:salt`（含saltJsonDiagnostics） |
 | 盐场地图 | `src/views/LegionWar.vue`、`src/utils/legionWar.js` | 与参与一次任务分开，静态地图不能证明可达 | `pnpm test:salt` + 活动期验证 |
 | 积分开箱 | `src/utils/batch/boxPointsRuntime.js`、`src/utils/batch/tasksItem.js` | 库存核验、积分领奖、有限循环 | `pnpm test:boxes` |
 | 怪异塔综合 | `src/utils/batch/tasksWeirdTowerIntegrated.js`、`src/utils/batch/tasksTower.js` | 钥匙/合成/领奖/免费道具，保留原入口 | `pnpm test:unit` + 活动期证据 |
@@ -60,3 +60,5 @@
 
 先查上表入口和对应测试。排除 `patch_backups/`、`_patch_backups/`、`xyzw_web_helper-main/`，它们不是运行真值。
 只有协议争议时才按明确文件读取 `source/`、`src/xyzw/`、`public/game/`。不要重写生成的声明或大型游戏bundle来完成普通业务修改。
+
+盐场JSON交付与使用：`docs/salt-json-diagnostics-20261107.md`。

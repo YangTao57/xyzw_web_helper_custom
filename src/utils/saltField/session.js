@@ -1,6 +1,7 @@
 import { XyzwLegionWarWebSocketClient } from '../xyzwLegionWarWebSocket.js';
 import { mergeBattlefield, pick } from './model.js';
 import { saltDebug, summarizeSaltResponse } from './debug.js';
+import { battlefieldEvidence } from './diagnostics.js';
 
 // SALT_ONCE_DIAGNOSTICS_V4
 
@@ -12,10 +13,12 @@ const COMMANDS = ['war_enterbattlefield', 'war_getbattlefieldinfo', 'war_teamset
 export class SaltOnceClient extends XyzwLegionWarWebSocketClient {
   constructor(options) {
     super(options);
+    this.diagnostic = options.diagnostic;
     for (const cmd of COMMANDS) this.registry.register(cmd);
     this.closed = false;
     this.heartbeatStart = null;
   }
+  trace(event, detail) { saltDebug(event, detail); this.diagnostic?.record(event, detail); }
   send(cmd, params = {}, options = {}) {
     if (this.closed || !this.connected) throw new Error('盐场连接已断开');
     return super.send(cmd, params, options);
@@ -24,10 +27,12 @@ export class SaltOnceClient extends XyzwLegionWarWebSocketClient {
   sendWithPromise(cmd, params = {}, timeoutMs = 10000) {
     if (this.closed || !this.connected) return Promise.reject(new Error('盐场连接已断开'));
     const seq = ++this.seq;
+    this.diagnostic?.record('transport.request', { cmd, seq, body: params, timeoutMs });
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         delete this.promises[seq];
         this.sendQueue = this.sendQueue.filter(item => item.seq !== seq);
+        this.diagnostic?.record('transport.timeout', { cmd, seq, timeoutMs });
         reject(new Error(`盐场请求超时：${cmd}`));
       }, timeoutMs);
       this.promises[seq] = { resolve, reject, timer, originalCmd: cmd };
@@ -42,7 +47,7 @@ export class SaltOnceClient extends XyzwLegionWarWebSocketClient {
     let id = resp;
     if (resp != null && Number(resp) !== 0) {
       if (!this.promises[id]) {
-        saltDebug('response.unmatched', {
+        this.trace('response.unmatched', {
           cmd, resp, code: packet.code ?? raw.code ?? null,
           pending: Object.entries(this.promises).map(([seq, item]) => ({ seq, command: item.originalCmd })),
         });
@@ -51,7 +56,7 @@ export class SaltOnceClient extends XyzwLegionWarWebSocketClient {
     } else {
       const matches = Object.entries(this.promises).filter(([, p]) => cmd === `${p.originalCmd}resp`);
       if (matches.length !== 1) {
-        saltDebug('response.without-unique-command-match', {
+        this.trace('response.without-unique-command-match', {
           cmd, resp, code: packet.code ?? raw.code ?? null,
           pending: Object.entries(this.promises).map(([seq, item]) => ({ seq, command: item.originalCmd })),
         });
@@ -62,7 +67,7 @@ export class SaltOnceClient extends XyzwLegionWarWebSocketClient {
     const pending = this.promises[id];
     if (!pending) return;
     if (cmd && cmd !== pending.originalCmd && cmd !== `${pending.originalCmd}resp` && !Number(raw.code)) {
-      saltDebug('response.command-mismatch', {
+      this.trace('response.command-mismatch', {
         requested: pending.originalCmd, received: cmd, resp, code: packet.code ?? raw.code ?? null,
       });
       return;
@@ -70,16 +75,20 @@ export class SaltOnceClient extends XyzwLegionWarWebSocketClient {
     delete this.promises[id];
     clearTimeout(pending.timer);
     const code = Number(packet.code ?? raw.code ?? 0);
+    const diagnosticBody = packet.rawData ?? packet.decodedBody ?? raw.decodedBody ?? packet.body ?? raw.body;
+    this.diagnostic?.record('transport.response.matched', { command: pending.originalCmd, requestSeq: Number(id),
+      cmd, seq: packet.seq ?? raw.seq, resp, code,
+      body: pick(diagnosticBody, 'battlefield') ? '[战场内容见battlefield.packet]' : diagnosticBody });
     const responseDetails = summarizeSaltResponse(packet, raw);
     if (!Number.isFinite(code) || code !== 0) {
       const error = new Error(`盐场服务器错误 ${code}（${pending.originalCmd}）`);
       error.serverRejected = Number.isFinite(code) && code !== 0;
       error.code = code;
       error.serverResponse = responseDetails;
-      saltDebug('response.rejected', { command: pending.originalCmd, response: responseDetails });
+      this.trace('response.rejected', { command: pending.originalCmd, response: responseDetails });
       pending.reject(error);
     } else {
-      saltDebug('response.accepted', { command: pending.originalCmd, response: responseDetails });
+      this.trace('response.accepted', { command: pending.originalCmd, response: responseDetails });
       pending.resolve(packet.rawData ?? packet.decodedBody ?? raw.decodedBody ?? packet.body ?? raw.body ?? {});
     }
   }
@@ -93,6 +102,7 @@ export class SaltOnceClient extends XyzwLegionWarWebSocketClient {
     clearTimeout(this.heartbeatStart);
     this.sendQueue = [];
     for (const [id, pending] of Object.entries(this.promises)) {
+      this.diagnostic?.record('transport.closed.pending', { seq: Number(id), cmd: pending.originalCmd });
       clearTimeout(pending.timer);
       delete this.promises[id];
       pending.reject(new Error('盐场连接已断开；请求结果可能不明'));
@@ -105,18 +115,36 @@ export class SaltOnceClient extends XyzwLegionWarWebSocketClient {
   }
 }
 
-export async function openSaltSession({ token, info, signal, Client = SaltOnceClient }) {
+export async function openSaltSession({ token, info, signal, Client = SaltOnceClient, diagnostic = null }) {
+  const trace = (event, detail) => { saltDebug(event, detail); diagnostic?.record(event, detail); };
   if (signal.aborted) throw new Error('任务已停止');
   const url = 'wss://xxz-xyzw-new.hortorgames.com/agent'
     + `?p=${encodeURIComponent(token)}&e=x&sid2=${encodeURIComponent(info.sid)}&lang=chinese&sid2=${encodeURIComponent(info.sid)}`;
-  const ws = new Client({ url, hint: info.battlefieldId, heartbeatMs: 5000 });
+  const ws = new Client({ url, hint: info.battlefieldId, heartbeatMs: 5000, diagnostic });
   let snapshot = { roles: {}, buildingData: {}, marches: {} }, roleCodeId;
   let revision = 0;
-  const merge = data => {
+  let lastMapEvidence = null;
+  const merge = (data, source = 'push-or-response') => {
     const bf = pick(data, 'battlefield');
+    if (diagnostic) try {
+      const incomingRole = roleCodeId ?? pick(data, 'roleCodeId');
+      const raw = data?._raw || data;
+      const evidence = battlefieldEvidence(bf, incomingRole);
+      // Keep every packet header and role state; avoid duplicating identical maps.
+      if (evidence?.buildingData) {
+        const signature = JSON.stringify(evidence.buildingData);
+        if (signature === lastMapEvidence) evidence.buildingData = { $unchangedFromPreviousMap: true };
+        else lastMapEvidence = signature;
+      }
+      diagnostic.record('battlefield.packet', { source, roleCodeId: incomingRole,
+        cmd: data?.cmd ?? raw?.cmd, seq: data?.seq ?? raw?.seq, resp: data?.resp ?? raw?.resp,
+        code: data?.code ?? raw?.code, revisionBefore: revision, battlefield: evidence,
+        bodyKeys: data && typeof data === 'object' ? Object.keys(data) : [],
+      });
+    } catch { diagnostic.record('diagnostic.packet.failed', { source, revisionBefore: revision }); }
     if (bf) { mergeBattlefield(snapshot, bf); revision++; }
   };
-  ws.setMessageListener(merge);
+  ws.setMessageListener(data => merge(data, 'socket'));
   const abort = () => ws.disconnect();
   signal.addEventListener('abort', abort, { once: true });
   const close = () => { signal.removeEventListener('abort', abort); ws.disconnect(); };
@@ -130,18 +158,18 @@ export async function openSaltSession({ token, info, signal, Client = SaltOnceCl
       }
       signal.addEventListener('abort', onAbort, { once: true });
       ws.onConnect = () => {
-        saltDebug('websocket.connected', { battlefieldId: info.battlefieldId });
+        trace('websocket.connected', { battlefieldId: info.battlefieldId });
         finish();
       };
       ws.onError = error => {
-        saltDebug('websocket.error', {
+        trace('websocket.error', {
           battlefieldId: info.battlefieldId,
           message: error?.message || 'WebSocket error',
         });
         finish(new Error('盐场连接失败'));
       };
       ws.onDisconnect = event => {
-        saltDebug('websocket.closed', {
+        trace('websocket.closed', {
           battlefieldId: info.battlefieldId,
           code: event?.code ?? null,
           reason: event?.reason ?? '',
@@ -153,11 +181,12 @@ export async function openSaltSession({ token, info, signal, Client = SaltOnceCl
     const send = async (cmd, body = {}) => {
       if (signal.aborted) throw new Error('任务已停止');
       const requestBody = { battlefieldId: info.battlefieldId, ...body };
-      saltDebug('command.request', { cmd, body: requestBody, roleCodeId: roleCodeId ?? null });
+      trace('command.request', { cmd, body: requestBody, roleCodeId: roleCodeId ?? null });
       try {
         const result = await ws.sendWithPromise(cmd, requestBody, 10000);
-        merge(result);
-        saltDebug('command.resolved', {
+        merge(result, 'resolved-body');
+        if (!pick(result, 'battlefield')) diagnostic?.record('command.result.body', { cmd, body: result });
+        trace('command.resolved', {
           cmd,
           roleCodeId: roleCodeId ?? pick(result, 'roleCodeId') ?? null,
           response: summarizeSaltResponse({ cmd: `${cmd}resp`, rawData: result }),
@@ -166,7 +195,7 @@ export async function openSaltSession({ token, info, signal, Client = SaltOnceCl
         });
         return result;
       } catch (error) {
-        saltDebug('command.failed', {
+        trace('command.failed', {
           cmd,
           message: error?.message || String(error),
           code: error?.code ?? null,
@@ -179,7 +208,7 @@ export async function openSaltSession({ token, info, signal, Client = SaltOnceCl
     const entered = await send('war_enterbattlefield', { useGzip: true });
     roleCodeId = pick(entered, 'roleCodeId');
     if (roleCodeId == null || !String(roleCodeId)) throw new Error('进场响应缺少 roleCodeId');
-    saltDebug('session.entered', {
+    trace('session.entered', {
       battlefieldId: info.battlefieldId,
       roleCodeId: String(roleCodeId),
       mapIdentity: { confId: snapshot.confId, legionWarMap: snapshot.legionWarMap,
@@ -209,7 +238,7 @@ export async function openSaltSession({ token, info, signal, Client = SaltOnceCl
       snapshot.roles[String(roleCodeId)] = bf.roles[String(roleCodeId)] == null
         ? null : { ...bf.roles[String(roleCodeId)] };
       const current = snapshot.roles[String(roleCodeId)];
-      saltDebug('battlefield.refresh', {
+      trace('battlefield.refresh', {
         battlefieldId: info.battlefieldId,
         roleCodeId: String(roleCodeId),
         mapIdentity: { confId: snapshot.confId, legionWarMap: snapshot.legionWarMap,
@@ -229,7 +258,7 @@ export async function openSaltSession({ token, info, signal, Client = SaltOnceCl
       get role() { return snapshot.roles[String(roleCodeId)]; },
       get snapshot() { return snapshot; }, get revision() { return revision; } };
   } catch (error) {
-    saltDebug('session.open.failed', {
+    trace('session.open.failed', {
       battlefieldId: info.battlefieldId,
       message: error?.message || String(error),
       code: error?.code ?? null,
