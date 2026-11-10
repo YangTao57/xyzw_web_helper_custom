@@ -1657,27 +1657,36 @@
 
     <n-modal v-model:show="showApexGuessModal" preset="card" title="逐鹿盐山竞猜/补领奖" style="width: 94%; max-width: 480px">
       <n-space vertical :size="16">
-        <n-text>已选择 {{ selectedTokens.length }} 个账号。先补领历史奖励，再处理所填赛程的竞猜。</n-text>
-        <n-form-item label="当前赛程ID（可留空）" :show-feedback="false">
+        <n-text>已选择 {{ selectedTokens.length }} 个账号。默认使用第一赛季配置表自动识别赛程，仅处理当前竞猜期的前一期奖励。</n-text>
+        <n-form-item label="手动指定赛程ID（默认关闭）" :show-feedback="false">
+          <n-space align="center">
+            <n-switch
+              v-model:value="apexUseManualScheduleId"
+              :disabled="isRunning || autoExecutionActive || scheduledExecutionActive"
+            />
+            <n-text>{{ apexUseManualScheduleId ? "手动ID已启用：优先使用下方输入值" : "自动识别已启用：忽略下方手动ID" }}</n-text>
+          </n-space>
+        </n-form-item>
+        <n-form-item label="手动赛程ID" :show-feedback="false">
           <n-input-number
             v-model:value="apexScheduleId"
             :min="1"
             :max="Number.MAX_SAFE_INTEGER"
             :precision="0"
             :show-button="false"
-            placeholder="填写当期已核实的赛程ID"
-            :disabled="isRunning || autoExecutionActive || scheduledExecutionActive"
+            placeholder="仅在开启手动ID时填写"
+            :disabled="!apexUseManualScheduleId || isRunning || autoExecutionActive || scheduledExecutionActive"
             style="width: 100%"
           />
         </n-form-item>
-        <n-text depth="3">请填写当前活动已核实的赛程ID；留空时只补领奖。</n-text>
+        <n-text depth="3">自动模式仅识别第一赛季64强至决赛的唯一开放赛程。若没有唯一开放赛程，程序停止新竞猜；手动模式开启但ID无效时也不会回退自动识别。</n-text>
         <n-space justify="end">
           <n-button @click="showApexGuessModal = false">取消</n-button>
           <n-button
             type="primary"
-            :disabled="isRunning || autoExecutionActive || scheduledExecutionActive || selectedTokens.length === 0"
+            :disabled="isRunning || autoExecutionActive || scheduledExecutionActive || selectedTokens.length === 0 || (apexUseManualScheduleId && apexScheduleId == null)"
             @click="handleApexGuessStart"
-          >{{ apexScheduleId == null ? "仅补领奖" : "开始竞猜并补领奖" }}</n-button>
+          >{{ apexUseManualScheduleId ? "使用手动ID开始" : "自动识别并开始" }}</n-button>
         </n-space>
       </n-space>
     </n-modal>
@@ -7060,13 +7069,18 @@ const { batchFootballBet } = tasksFootball;
 const tasksApex = createTasksApex(createTaskDeps());
 const { batchApexGuess } = tasksApex;
 
-// 逐鹿盐山竞猜配置
+// 逐鹿盐山竞猜配置：默认自动识别；手动ID开关默认关闭
 const showApexGuessModal = ref(false);
 const apexScheduleId = ref(null);
+const apexUseManualScheduleId = ref(false);
 const handleApexGuessStart = async () => {
   if (isRunning.value || autoExecutionActive.value || scheduledExecutionActive.value || !selectedTokens.value.length) return;
+  if (apexUseManualScheduleId.value && apexScheduleId.value == null) return;
   showApexGuessModal.value = false;
-  return batchApexGuess(apexScheduleId.value);
+  return batchApexGuess({
+    useManualScheduleId: apexUseManualScheduleId.value,
+    manualScheduleId: apexScheduleId.value,
+  });
 };
 
 // 盐杯竞猜 pick 选择

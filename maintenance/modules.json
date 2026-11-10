@@ -43,7 +43,9 @@
     "src/views/TokenImport/index.vue",
     "src/components/Test/MessageTester.vue",
     "src/utils/saltField/diagnostics.js",
-    "src/components/Batch/SaltDiagnosticsPanel.vue"
+    "src/components/Batch/SaltDiagnosticsPanel.vue",
+    "src/utils/apexStageMap.js",
+    "src/utils/apexRules.js"
   ],
   "groups": {
     "salt": [
@@ -75,7 +77,8 @@
       "test/studyFlow.test.js"
     ],
     "apex": [
-      "test/apexGuess.test.js"
+      "test/apexGuess.test.js",
+      "test/apexRules.test.js"
     ],
     "bonfire": [
       "test/bonfireSignup.test.js"
