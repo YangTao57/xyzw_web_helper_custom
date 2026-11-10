@@ -9,6 +9,7 @@ import {
   ApexScheduleStatus,
   getApexScheduleConf,
   getApexScheduleIdsForRound,
+  getApexClaimScheduleIds,
   getAutoApexSchedule,
   getBeijingDateZeroTime,
   getPreviousRoundScheduleIds,
@@ -103,4 +104,21 @@ test("previous-round claim scope is based on round, not scheduleId minus one", (
   );
   assert.equal(getApexScheduleConf(153).round, 6);
   assert.deepEqual(getApexScheduleIdsForRound(5), [124, 125, 126, 127, 128, 129, 130]);
+});
+
+test("claim scope includes the latest configured rounds, including current round", () => {
+  assert.deepEqual(getApexClaimScheduleIds(156, 1), [
+    150, 151, 152, 153, 154, 155, 156,
+    124, 125, 126, 127, 128, 129, 130,
+  ]);
+  assert.deepEqual(getApexClaimScheduleIds(156, 5), [
+    150, 151, 152, 153, 154, 155, 156,
+    124, 125, 126, 127, 128, 129, 130,
+    98, 99, 100, 101, 102, 103, 104,
+    72, 73, 74, 75, 76, 77, 78,
+    46, 47, 48, 49, 50, 51, 52,
+    20, 21, 22, 23, 24, 25, 26,
+  ]);
+  assert.deepEqual(getApexClaimScheduleIds(156, 0), [150, 151, 152, 153, 154, 155, 156]);
+  assert.deepEqual(getApexClaimScheduleIds(156, -1), []);
 });

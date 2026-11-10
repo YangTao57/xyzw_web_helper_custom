@@ -114,11 +114,29 @@ export function getApexScheduleIdsForRound(round) {
     .map((conf) => conf.id);
 }
 
-/** 当前赛程所属期数的前一期，仅返回前一期 stage 4~10 的领奖ID。 */
+/** 当前赛程所属期数的前一期，仅返回前一期 stage 4~10 的赛程ID。 */
 export function getPreviousRoundScheduleIds(scheduleId) {
   const conf = getApexScheduleConf(scheduleId);
   if (!conf || Number(conf.round) <= 1) return [];
   return getApexScheduleIdsForRound(Number(conf.round) - 1);
+}
+
+/**
+ * 返回当前期及之前historyRoundCount期的可领取奖励赛程ID。
+ * historyRoundCount=1：当前期+上一期（最终范围）；historyRoundCount=5：当前期+前五期（测试范围）。
+ * 按当前期优先排列，避免较早历史期的错误阻断当前/上一期领奖。
+ */
+export function getApexClaimScheduleIds(scheduleId, historyRoundCount = 1) {
+  const conf = getApexScheduleConf(scheduleId);
+  const count = Number(historyRoundCount);
+  if (!conf || !Number.isInteger(count) || count < 0 || count > 12) return [];
+  const currentRound = Number(conf.round);
+  const oldestRound = Math.max(1, currentRound - count);
+  const ids = [];
+  for (let round = currentRound; round >= oldestRound; round -= 1) {
+    ids.push(...getApexScheduleIdsForRound(round));
+  }
+  return ids;
 }
 
 /**

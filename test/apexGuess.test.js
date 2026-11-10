@@ -164,7 +164,7 @@ test("manual mode takes priority and invalid manual ID never falls back to auto"
   assert.match(invalid.error, /不会回退/);
 });
 
-test("claims only previous round rewards, then guesses the majority team", async () => {
+test("claims within current-and-previous round scope, then guesses the majority team", async () => {
   const h = makeHarness({
     guessClaimMap: {
       "127": { A10000409: false, _A10000182: false, A10000157: true },
@@ -383,4 +383,47 @@ test("a repeated run skips already claimed rewards and already guessed matches",
   assert.equal(firstGuessCount, 1);
   assert.equal(h.calls.filter((call) => call.cmd === "apex_guessclaim").length, 1);
   assert.equal(h.calls.filter((call) => call.cmd === "apex_guess").length, 1);
+});
+
+test("claim scope includes current period before previous period", async () => {
+  const h = makeHarness({
+    guessClaimMap: {
+      "153": { CURRENT_TEAM: false },
+      "127": { PREVIOUS_TEAM: false },
+      "46": { TOO_OLD: false },
+    },
+    pages: {
+      0: { apexGuessList: [[team("A", 1), team("B", 9)]], last: true },
+    },
+  });
+  await createTasksApex(h.deps).batchApexGuess({
+    useManualScheduleId: true,
+    manualScheduleId: 153,
+  });
+  const claims = h.calls.filter((call) => call.cmd === "apex_guessclaim");
+  assert.deepEqual(claims.map((call) => call.params), [
+    { scheduleId: 153, teamId: "CURRENT_TEAM" },
+    { scheduleId: 127, teamId: "PREVIOUS_TEAM" },
+  ]);
+  assert.equal(h.state.guessClaimMap["153"].CURRENT_TEAM, true);
+  assert.equal(h.state.guessClaimMap["127"].PREVIOUS_TEAM, true);
+});
+
+test("server error 200020 is reported distinctly and stops later claim requests", async () => {
+  const h = makeHarness({
+    guessClaimMap: {
+      "153": { CURRENT_TEAM: false },
+      "127": { PREVIOUS_TEAM: false },
+    },
+    claimErrors: { "153/CURRENT_TEAM": "服务器错误:200020 - 领奖暂不可用" },
+    pages: {
+      0: { apexGuessList: [[team("A", 1), team("B", 9)]], last: true },
+    },
+  });
+  await createTasksApex(h.deps).batchApexGuess({
+    useManualScheduleId: true,
+    manualScheduleId: 153,
+  });
+  assert.equal(h.calls.filter((call) => call.cmd === "apex_guessclaim").length, 1);
+  assert.equal(h.logs.some((entry) => /服务器错误 200020/.test(entry.message)), true);
 });

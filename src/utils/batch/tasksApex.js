@@ -13,12 +13,13 @@ import {
   ApexScheduleStatus,
   getApexScheduleConf,
   getAutoApexSchedule,
-  getPreviousRoundScheduleIds,
+  getApexClaimScheduleIds,
   getScheduleStatus,
 } from "../apexRules.js";
 
 const DEFAULT_DELAY_MS = 500;
 const MAX_GUESS_PAGES = 64;
+const APEX_CLAIM_HISTORY_ROUNDS = 1; // PATCH_APEX_CLAIM_HISTORY_ROUNDS
 const APEX_MIN_CMD_GAP_MS = 200;
 const APEX_GAP_MARGIN_MS = 200;
 const APEX_GAP_CEIL_MS = 15000;
@@ -51,14 +52,15 @@ export function normalizeApexScheduleId(value) {
  */
 export function getApexPendingClaims(guessClaimMap = {}, allowedScheduleIds = null) {
   if (!guessClaimMap || typeof guessClaimMap !== "object") return [];
-  const allowed = allowedScheduleIds === null || allowedScheduleIds === undefined
+  const allowedOrder = allowedScheduleIds === null || allowedScheduleIds === undefined
     ? null
-    : new Set(
+    : new Map(
       [...allowedScheduleIds]
         .map(normalizeApexScheduleId)
         .filter(Boolean)
-        .map(String),
+        .map((id, index) => [String(id), index]),
     );
+  const allowed = allowedOrder ? new Set(allowedOrder.keys()) : null;
   const claims = [];
   for (const [scheduleKey, teamMap] of Object.entries(guessClaimMap)) {
     const scheduleId = normalizeApexScheduleId(scheduleKey);
@@ -69,9 +71,13 @@ export function getApexPendingClaims(guessClaimMap = {}, allowedScheduleIds = nu
       claims.push({ scheduleId, teamId });
     }
   }
-  return claims.sort(
-    (a, b) => a.scheduleId - b.scheduleId || a.teamId.localeCompare(b.teamId),
-  );
+  return claims.sort((a, b) => {
+    if (allowedOrder) {
+      const diff = allowedOrder.get(String(a.scheduleId)) - allowedOrder.get(String(b.scheduleId));
+      if (diff) return diff;
+    }
+    return a.scheduleId - b.scheduleId || a.teamId.localeCompare(b.teamId);
+  });
 }
 
 /** cheerCnt 是竞猜列表中的支持计数；voteCnt 属于对阵图，不能互相替代。 */
@@ -337,12 +343,17 @@ export function createTasksApex(deps) {
       }
 
       const scheduleId = selection.scheduleId;
-      const previousRoundScheduleIds = selection.conf
-        ? getPreviousRoundScheduleIds(scheduleId)
+      const claimScheduleIds = selection.conf
+        ? getApexClaimScheduleIds(scheduleId, APEX_CLAIM_HISTORY_ROUNDS)
         : [];
-      const previousRound = selection.conf
-        ? Number(selection.conf.round) - 1
-        : null;
+      const currentRound = selection.conf ? Number(selection.conf.round) : null;
+      const claimRoundCount = selection.conf
+        ? Math.min(APEX_CLAIM_HISTORY_ROUNDS + 1, currentRound)
+        : 0;
+      const claimRoundNumbers = Array.from(
+        { length: claimRoundCount },
+        (_, index) => currentRound - index,
+      );
       const scheduleName = selection.conf?.stageName || "手动指定赛程";
       const selectionLabel = selection.source === "manual"
         ? `手动ID ${scheduleId}`
@@ -351,12 +362,12 @@ export function createTasksApex(deps) {
       log(
         `本轮采用${selectionLabel}${selection.conf ? `（第${selection.conf.round}期·${scheduleName}）` : "（ID不在第一赛季配置快照中）"}`,
       );
-      if (previousRoundScheduleIds.length) {
+      if (claimScheduleIds.length) {
         log(
-          `领奖范围限制为前一期第${previousRound}期，仅检查赛程ID：${previousRoundScheduleIds.join(",")}`,
+          `领奖范围：最近${claimRoundNumbers.length}期（${claimRoundNumbers.map((round) => `第${round}期`).join("、")}），仅检查赛程ID：${claimScheduleIds.join(",")}`,
         );
       } else {
-        log("当前赛程无法从第一赛季配置表确定前一期；跳过历史领奖，不扫描全部历史记录", "warning");
+        log("当前赛程无法从第一赛季配置表确定领奖范围；跳过领奖，不扫描历史记录", "warning");
       }
 
       const taskPromises = selectedIds.map(async (tokenId) => {
@@ -399,10 +410,10 @@ export function createTasksApex(deps) {
           }
           const initialPendingClaims = getApexPendingClaims(
             apexInfo.guessClaimMap,
-            previousRoundScheduleIds,
+            claimScheduleIds,
           );
 
-          // 只领取当前竞猜所属 round 的前一期；首次遇到未确认时停止后续领奖请求。
+          // 按配置范围领取当前期及指定历史期；首次遇到未确认时停止后续领奖请求。
           for (const claim of initialPendingClaims) {
             if (shouldStop.value) break;
             if (
@@ -441,8 +452,9 @@ export function createTasksApex(deps) {
               readClaimState(apexInfo, claim.scheduleId, claim.teamId) === true;
             if (confirmed) {
               claimSuccess += 1;
+              const claimRound = getApexScheduleConf(claim.scheduleId)?.round;
               log(
-                `${tokenName} 已确认领取前一期奖励 ${claim.scheduleId}/${claim.teamId}${claimError ? "（请求异常后由回读确认）" : ""} ✓`,
+                `${tokenName} 已确认领取第${claimRound ?? "未知"}期奖励 ${claim.scheduleId}/${claim.teamId}${claimError ? "（请求异常后由回读确认）" : ""} ✓`,
                 "success",
               );
               await wait(DEFAULT_DELAY_MS);
@@ -452,9 +464,10 @@ export function createTasksApex(deps) {
             claimUnconfirmed += 1;
             tokenHadWarning = true;
             const errorText = claimError?.message || "服务器状态仍未变为 true";
-            if (/20020/.test(errorText)) {
+            const errorCodeMatch = errorText.match(/(?:^|[^0-9])(200020|20020)(?:$|[^0-9])/);
+            if (errorCodeMatch) {
               log(
-                `${tokenName} 领奖未确认 ${claim.scheduleId}/${claim.teamId}：服务器错误 20020；停止本账号后续领奖请求，不重试`,
+                `${tokenName} 领奖未确认 ${claim.scheduleId}/${claim.teamId}：服务器错误 ${errorCodeMatch[1]}；停止本账号后续领奖请求，不重试`,
                 "warning",
               );
             } else {
@@ -482,7 +495,7 @@ export function createTasksApex(deps) {
 
           const pendingAfterClaims = getApexPendingClaims(
             apexInfo.guessClaimMap,
-            previousRoundScheduleIds,
+            claimScheduleIds,
           ).length;
           if (pendingAfterClaims > 0) {
             tokenHadWarning = true;
@@ -703,7 +716,7 @@ export function createTasksApex(deps) {
 
           const finalPendingClaims = getApexPendingClaims(
             apexInfo.guessClaimMap,
-            previousRoundScheduleIds,
+            claimScheduleIds,
           ).length;
           tokenStatus.value[tokenId] = tokenHadFailure ? "failed" : "completed";
           log(
