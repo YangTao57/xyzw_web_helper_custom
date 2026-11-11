@@ -1,6 +1,7 @@
 import { runHangUpAddTime, runHangUpLegacy, createHangUpTaskContext } from "./hangUpWorkflow.js";
+import { runStudy } from "../../stores/events/study.ts";
 import { dailyConnectionFailure } from "./dailyConnectionPolicy.js";
-import { recordTaskResult, taskErrorResult, TERMINAL_STATUSES } from "./taskResult.js";
+import { recordTaskResult, taskErrorResult } from "./taskResult.js";
 import {
   LEGACY_HANGUP_UNLOCK_AFTER_LEVEL,
   getMainStageLevel,
@@ -35,7 +36,7 @@ export function createTasksHangUp(deps) {
 
   const report = (id, status, detail, warnings = []) => {
     recordTaskResult(tokenStatus, id, status, [detail], warnings);
-    addLog({ time: new Date().toLocaleTimeString(), message: `[${id}] ${detail}`,
+    addLog({ time: new Date().toLocaleTimeString(), message: detail,
       type: ["failed", "partial"].includes(status) ? "error" : ["warning", "stopped"].includes(status) ? "warning" : "info" });
   };
 
@@ -149,39 +150,29 @@ export function createTasksHangUp(deps) {
     isRunning.value = true;
     shouldStop.value = false;
     ids.forEach(id => { tokenStatus.value[id] = "waiting"; });
-    const states = tokenStore.gameData.studyStatuses ||= {};
     try {
-      const { preloadQuestions } = await import("@/utils/studyQuestionsFromJSON.js");
-      await preloadQuestions();
       await Promise.all(ids.map(async tokenId => {
         if (shouldStop.value) return report(tokenId, "stopped", "手动停止");
-        if (!tokens.value.some(t => t.id === tokenId)) return report(tokenId, "unavailable", "账号已移除");
+        const token = tokens.value.find(item => item.id === tokenId);
+        if (!token) return report(tokenId, "unavailable", "账号已移除");
         tokenStatus.value[tokenId] = "running";
-        states[tokenId] = { status: "waiting", cancelled: false, errors: [], warnings: [] };
+        const label = `[一键答题][${token.name || "当前账号"}]`;
         try {
-          await ensureConnection(tokenId);
-          if (shouldStop.value) return report(tokenId, "stopped", "手动停止");
-          await tokenStore.sendMessageWithPromise(tokenId, "study_startgame", {}, 5000);
-          for (let remaining = 90; remaining > 0 && !shouldStop.value; remaining--) {
-            const state = states[tokenId];
-            if (state && TERMINAL_STATUSES.has(state.status)) {
-              return report(tokenId, state.status, state.detail || "答题终态未附详细原因", state.warnings || []);
-            }
-            await new Promise(r => setTimeout(r, 1000));
-          }
-          report(tokenId, shouldStop.value ? "stopped" : "warning", shouldStop.value ? "手动停止" : "答题结果待核验：90 秒内未收到终态，未自动重试");
+          const result = await runStudy(tokenStore, tokenId, {
+            open: () => ensureConnection(tokenId),
+            close: async () => {
+              try { await tokenStore.closeWebSocketConnection(tokenId); }
+              finally { releaseConnectionSlot(tokenId); }
+            },
+            stopped: () => shouldStop.value,
+            log: detail => addLog({ time: new Date().toLocaleTimeString(), message: `${label} ${detail}`, type: "info" }),
+          });
+          report(tokenId, result.status, `${label} ${result.detail}`, result.warnings);
         } catch (error) {
           const result = taskErrorResult(error);
-          report(tokenId, result.status, `答题启动/等待终态：${result.detail}；命令=${/^[a-z_]{1,60}$/i.test(error?.requestCmd || "") ? error.requestCmd : "study_startgame"}；连接=${tokenStore.getWebSocketStatus?.(tokenId) || "未知"}；未自动重试`);
-        } finally {
-          if (states[tokenId]) states[tokenId].cancelled = true;
-          delete states[tokenId];
-          tokenStore.closeWebSocketConnection(tokenId);
-          releaseConnectionSlot(tokenId);
+          report(tokenId, result.status, `${label} ${result.detail}`);
         }
       }));
-    } catch (error) {
-      ids.filter(id => !TERMINAL_STATUSES.has(tokenStatus.value[id])).forEach(id => report(id, "failed", `题库加载失败：${error?.message || error}`));
     } finally {
       isRunning.value = false;
       currentRunningTokenId.value = null;

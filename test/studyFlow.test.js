@@ -1,8 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import * as ts from "typescript";
-import { taskErrorResult } from "../src/utils/batch/taskResult.js";
+import { harness, marked } from "./helpers/studyHarness.js";
+
 
 const answerRows = JSON.parse(readFileSync(new URL("../public/answer.json", import.meta.url), "utf8"));
 const originalFetch = globalThis.fetch;
@@ -14,21 +14,6 @@ globalThis.fetch = async () => ({
 const questionsModule = await import("../src/utils/studyQuestionsFromJSON.js?study-flow-test");
 await questionsModule.loadQuestionsData();
 globalThis.fetch = originalFetch;
-
-const studySource = readFileSync(new URL("../src/stores/events/study.ts", import.meta.url), "utf8")
-  .replace(/^import\s[\s\S]*?from\s*["'][^"']+["'];\s*/gm, "")
-  .replace("export const StudyPlugin", "const StudyPlugin");
-const transpiledStudy = ts.transpileModule(studySource, {
-  compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None },
-}).outputText;
-const createStudyPlugin = new Function(
-  "isInCurrentWeek",
-  "sleep",
-  "gameLogger",
-  "findAnswer",
-  "taskErrorResult",
-  `${transpiledStudy}\nreturn StudyPlugin;`,
-);
 
 const captureQuestions = [
   "《咸鱼之王》中，「咸王梦境」玩法在通关1000关后开放？",
@@ -44,9 +29,9 @@ const captureQuestions = [
 ];
 const captureAnswers = [1, 1, 2, 1, 1, 1, 2, 1, 2, 1];
 
-test("answer.json contains 581 usable unique questions and matches the supplied 10-question capture", async () => {
-  assert.equal(answerRows.length, 583);
-  assert.equal(await questionsModule.getQuestionCount(), 581);
+test("answer.json contains 582 usable unique questions and matches the supplied 10-question capture", async () => {
+  assert.equal(answerRows.length, 584);
+  assert.equal(await questionsModule.getQuestionCount(), 582);
   for (let index = 0; index < captureQuestions.length; index++) {
     assert.equal(await questionsModule.findAnswer(captureQuestions[index]), captureAnswers[index], `question ${index + 1}`);
   }
@@ -67,176 +52,178 @@ test("answer matching is exact after NFKC/whitespace normalization and rejects a
   assert.equal(findAnswerInQuestions("题目A？", [{ name: "题目A？", value: 0 }]), null);
 });
 
-function createHarness({
-  findAnswer = async (question) => question.includes("unknown") ? null : 1,
-  answerFailureAt = null,
-  claimFailureAt = null,
-  omitTaskComplete = false,
-  partialReadback = true,
-} = {}) {
-  const questions = Array.from({ length: 10 }, (_, index) => ({
-    id: index + 1,
-    question: `question-${index + 1}`,
-  }));
-  const taskComplete = Object.fromEntries(Array.from({ length: 10 }, (_, index) => [String(index + 1), "not"]));
-  const questionStates = questions.map((question) => ({ id: question.id, state: "init" }));
-  const calls = [];
-  const handlers = new Map();
-  const pending = [];
-  let correct = 0;
-
-  const snapshot = (taskCompleteData = { ...taskComplete }) => ({
-    id: 1,
-    beginTime: 1793324629,
-    maxCorrectNum: correct,
-    totRightNum: correct,
-    totCplTaskNum: correct,
-    question: questionStates.map((question) => ({ ...question })),
-    ...(omitTaskComplete ? {} : { taskComplete: taskCompleteData }),
+test("T01/T14 all ten claimed: no start, answer, claim or redundant role read", async () => {
+  const h = harness({ initial: marked(10) });
+  assert.equal((await h.run()).status, "skipped");
+  assert.deepEqual(h.calls, []);
+});
+test("T02 current best ten: claim exactly yes keys, final independent read", async () => {
+  const h = harness({ initial: marked(10, 7) });
+  assert.match((await h.run()).detail, /最终回读确认已领10\/10/);
+  assert.deepEqual(h.calls.map(c => c.cmd), [...Array(3).fill("study_claimreward"), "role_getroleinfo"]);
+  assert.deepEqual(h.of("study_claimreward").map(c => c.params.rewardId), [8, 9, 10]);
+});
+for (const [name, best] of [["T03", 9], ["T04", 3]]) {
+  test(name + " partial weekly best, cumulative 18: start and submit full round", async () => {
+    const h = harness({ initial: marked(best) });
+    assert.equal((await h.run()).status, "completed");
+    assert.equal(h.of("study_startgame").length, 1);
+    assert.equal(h.of("study_answer").length, 10);
+    assert.equal(h.of("study_claimreward").length, 10 - best);
   });
-
-  const client = {
-    async sendWithPromise(cmd, params = {}) {
-      calls.push({ cmd, params: structuredClone(params) });
-      if (cmd === "study_answer") {
-        const questionId = params.questionId?.[0];
-        if (questionId === answerFailureAt) {
-          throw Object.assign(new Error("服务器错误: 400340 - 未知错误"), { code: 400340 });
-        }
-        const index = questions.findIndex((question) => question.id === questionId);
-        if (index >= 0) {
-          questionStates[index].state = "right";
-          taskComplete[String(index + 1)] = "yes";
-          correct++;
-        }
-        return { role: { study: snapshot({ [String(index + 1)]: "yes" }) } };
-      }
-      if (cmd === "role_getroleinfo") {
-        const key = String(questions.length);
-        const data = partialReadback ? { [key]: taskComplete[key] } : { ...taskComplete };
-        return { role: { study: snapshot(data) } };
-      }
-      if (cmd === "study_claimreward") {
-        const rewardId = params.rewardId;
-        if (rewardId === claimFailureAt) {
-          throw Object.assign(new Error("服务器错误: 3100060 - 未知错误"), { code: 3100060 });
-        }
-        taskComplete[String(rewardId)] = "claimed";
-        return { role: { study: snapshot({ [String(rewardId)]: "claimed" }) }, reward: [{ rewardId }] };
-      }
-      throw new Error(`unexpected command: ${cmd}`);
-    },
-  };
-
-  const onSome = (events, listener) => {
-    for (const event of events) {
-      const list = handlers.get(event) || [];
-      list.push(listener);
-      handlers.set(event, list);
-    }
-  };
-  const $emit = {
-    emit(event, data) {
-      const list = handlers.get(event) || [];
-      for (const listener of list) {
-        const result = listener(data);
-        if (result && typeof result.then === "function") pending.push(result);
-      }
-      return list.length > 0;
-    },
-  };
-  const gameData = { value: {} };
-  const data = {
-    body: {
-      questionList: questions.map((question) => ({ ...question })),
-      role: { study: {
-        id: 1,
-        beginTime: 1793324629,
-        ...(omitTaskComplete ? {} : { taskComplete: { ...taskComplete } }),
-      } },
-    },
-    gameData,
-    client,
-    tokenId: "TEST",
-  };
-  const plugin = createStudyPlugin(
-    () => true,
-    async () => {},
-    { info() {} },
-    findAnswer,
-    taskErrorResult,
-  );
-  plugin({ onSome, $emit });
-
-  return {
-    calls,
-    data,
-    async run() {
-      await handlers.get("studyresp")[0](data);
-      while (pending.length) await Promise.all(pending.splice(0));
-      return gameData.value.studyStatuses.TEST;
-    },
-  };
 }
-
-test("normal flow answers and claims only server-marked eligible rewards", async () => {
-  const harness = createHarness();
-  const state = await harness.run();
-  assert.equal(state.status, "completed");
-  assert.equal(state.answeredCount, 10);
-  assert.equal(state.correctCount, 10);
-  assert.equal(state.claimAttempts, 10);
-  assert.equal(state.claimed, 10);
-  assert.equal(state.confirmedClaimed.length, 10);
-  assert.equal(state.claimableRewardIds.length, 10);
-  const answerCalls = harness.calls.filter((call) => call.cmd === "study_answer");
-  assert.equal(answerCalls.length, 10);
-  assert.equal(answerCalls.every((call) => call.params.questionId?.length === 1 && call.params.option?.length === 1), true);
-  assert.equal(harness.calls.filter((call) => call.cmd === "study_claimreward").length, 10);
-  assert.equal(harness.calls.some((call) => call.cmd === "study_setskin" || call.cmd === "system_custom"), false);
+test("T05 old week never skips; T06 missing/invalid/future state never writes", async () => {
+  const h = harness({ initial: { ...marked(10), beginTime: Math.floor(Date.now()/1000) - 8 * 86400 } });
+  await h.run();
+  assert.equal(h.of("study_startgame").length, 1);
+  for (const study of [null, {}, { beginTime: Math.floor(Date.now()/1000) + 100000 }, {beginTime: 0}]) {
+    const missing = harness({ cache: false, read: () => ({ role: { study } }) });
+    assert.equal((await missing.run()).status, "warning");
+    assert.deepEqual(missing.calls.map(c => c.cmd), ["role_getroleinfo"]);
+  }
 });
-
-test("unknown questions are not submitted with a default option; only yes rewards are claimed", async () => {
-  const harness = createHarness({
-    findAnswer: async (question) => question === "question-10" ? null : 1,
-  });
-  const state = await harness.run();
-  assert.equal(state.status, "warning");
-  assert.equal(state.answeredCount, 9);
-  assert.equal(state.unknownCount, 1);
-  assert.equal(harness.calls.filter((call) => call.cmd === "study_answer").length, 9);
-  const claimedIds = harness.calls.filter((call) => call.cmd === "study_claimreward").map((call) => call.params.rewardId);
-  assert.deepEqual(claimedIds, [1, 2, 3, 4, 5, 6, 7, 8, 9]);
-  assert.match(state.detail, /无唯一有效答案，未提交/);
+test("T07 actual ID 291 and distinct Xiahou Yuan variant retain different strict answers", async () => {
+  assert.equal(await questionsModule.findAnswer("《三国演义》中，「拔矢啖睛」的是夏侯惇。"), 1);
+  assert.equal(await questionsModule.findAnswer("《三国演义》中，「拔矢啖睛」的是夏侯渊。"), 2);
+  const h = harness();
+  h.questions[6].question = "《三国演义》中，「拔矢啖睛」的是夏侯惇。";
+  await h.run();
+  assert.deepEqual(h.of("study_answer")[6].params.option, [1]);
 });
-
-test("study_answer 400340 stops the answer sequence, reads progress, and does not blindly claim", async () => {
-  const harness = createHarness({ answerFailureAt: 1 });
-  const state = await harness.run();
-  assert.equal(state.status, "failed");
-  assert.equal(harness.calls.filter((call) => call.cmd === "study_answer").length, 1);
-  assert.equal(harness.calls.filter((call) => call.cmd === "role_getroleinfo").length, 1);
-  assert.equal(harness.calls.filter((call) => call.cmd === "study_claimreward").length, 0);
-  assert.match(state.detail, /400340/);
+test("T08 unknown: raw wording, index and ID logged; no default answer or partial claims", async () => {
+  const h = harness();
+  h.questions[6].question = "全角　未知？";
+  const original = console.warn, logs = [];
+  console.warn = (...args) => logs.push(args);
+  try {
+    assert.match((await h.run()).detail, /正确9.*未匹配1/);
+    const [tag, data] = logs.find(([tag]) => tag.includes("题库无有效答案"));
+    assert.equal(tag, "[一键答题][题库无有效答案]");
+    assert.equal(data.questionId, 7); assert.equal(data.questionIndex, 7);
+    assert.equal(data.questionText, "全角　未知？"); assert.equal(data.normalizedQuestionText, "全角未知?");
+    assert.equal(data.reason, "not_found"); assert.equal(data.databaseSize, 584);
+    assert.equal(h.of("study_answer").length, 9);
+    assert.ok(h.of("study_answer").every(c => c.params.questionId[0] !== 7));
+    assert.equal(h.of("study_claimreward").length, 0);
+  } finally { console.warn = original; }
 });
-
-test("first study_claimreward 3100060 stops remaining claim requests without retry", async () => {
-  const harness = createHarness({ claimFailureAt: 1 });
-  const state = await harness.run();
-  assert.equal(state.status, "partial");
-  assert.equal(state.answeredCount, 10);
-  assert.equal(state.claimAttempts, 1);
-  assert.equal(state.claimed, 0);
-  assert.equal(harness.calls.filter((call) => call.cmd === "study_claimreward").length, 1);
-  assert.match(state.detail, /3100060/);
-  assert.match(state.detail, /未发送9/);
+test("T09/T10 conflict, invalid and empty databases have distinct diagnoses and no answer", () => {
+  for (const [values, reason] of [[[1, 4], "conflicting_answers"], [[0, 5], "invalid_answer"], [[], "database_empty"]]) {
+    const entries = values.map(value => ({ name: "Q", value }));
+    const result = questionsModule.diagnoseQuestion("Q", entries, 7, 291);
+    assert.equal(result.reason, reason); assert.equal(result.answer, null);
+    assert.equal(result.matchedRecordCount, entries.length);
+    assert.equal(result.validRecordCount, reason === "conflicting_answers" ? 2 : 0);
+    assert.deepEqual(result.databaseEntries, entries); assert.deepEqual(result.answerValues, values);
+  }
 });
-
-test("missing taskComplete readback prevents reward requests", async () => {
-  const harness = createHarness({ omitTaskComplete: true });
-  const state = await harness.run();
-  assert.equal(state.status, "warning");
-  assert.equal(state.answeredCount, 10);
-  assert.equal(harness.calls.filter((call) => call.cmd === "study_claimreward").length, 0);
-  assert.match(state.detail, /未发送领奖请求/);
+test("T11 answer error after progress: retain 400340, read once and stop all writes", async () => {
+  const h = harness({ answerFailure: 4 });
+  const r = await h.run();
+  assert.equal(r.status, "partial"); assert.match(r.detail, /400340/);
+  assert.equal(h.of("study_answer").length, 4);
+  assert.equal(h.of("role_getroleinfo").length, 1);
+  assert.equal(h.of("study_claimreward").length, 0);
+});
+test("T12 claim failure stops next write but still reads back", async () => {
+  const h = harness({ initial: marked(10, 7), claimFailure: 9 });
+  const r = await h.run();
+  assert.match(r.detail, /3100060/);
+  assert.deepEqual(h.of("study_claimreward").map(c => c.params.rewardId), [8, 9]);
+  assert.equal(h.calls.at(-1).cmd, "role_getroleinfo");
+});
+test("T13 missing reward evidence or final snapshot cannot be promoted to confirmed", async () => {
+  for (const missingAt of [1, 2]) {
+    const h = harness({ read(body, n) { if (n === missingAt) delete body.role.study.taskComplete; return body; } });
+    assert.equal((await h.run()).status, "warning");
+    assert.equal(h.of("study_claimreward").length, missingAt === 1 ? 0 : 10);
+  }
+});
+test("T15 active account cannot be reopened or closed by another entry; passive packets never write", async () => {
+  const h = harness(), other = harness({ store: h.store, id: "B", initial: marked(10) });
+  let unlock; const gate = new Promise(resolve => { unlock = resolve; });
+  const first = h.run({ open: () => gate });
+  try {
+    assert.match((await h.run({ open: () => assert.fail(), close: () => assert.fail() })).detail, /重复启动/);
+    assert.equal((await other.run()).status, "skipped");
+    h.handlers.get("studyresp")({ tokenId: "A", body: { questionList: h.questions } });
+    assert.equal(h.calls.length, 0);
+  } finally { unlock(); }
+  assert.equal((await first).status, "completed"); assert.equal(h.of("study_startgame").length, 1);
+  assert.equal(h.store.gameData.studyStatuses.B.status, "skipped");
+});
+test("T16 elapsed virtual clock covers spacing and both settling waits", async () => {
+  const h = harness();
+  await h.run();
+  for (const cmd of ["study_answer", "study_claimreward"]) {
+    const calls = h.of(cmd);
+    assert.equal(calls.length, 10);
+    calls.slice(1).forEach((c, i) => assert.equal(c.at - calls[i].at, 1000));
+  }
+  const reads = h.of("role_getroleinfo");
+  assert.equal(reads[0].at - h.of("study_answer").at(-1).at, 1500);
+  assert.equal(reads[1].at - h.of("study_claimreward").at(-1).at, 1500);
+});
+test("server judged one wrong despite ten successful requests: keep rewards untouched", async () => {
+  const h = harness({wrong: 4});
+  assert.match((await h.run()).detail, /响应10\/10.*正确9、错误1/);
+  assert.equal(h.of("study_claimreward").length, 0);
+});
+test("first-ever account matches the recorded complete zero state; a lone zero stays unknown", async () => {
+  const h = harness({ initial: { id: 0, beginTime: 0, question: [], maxCorrectNum: 0,
+    totRightNum: 0, totCplTaskNum: 0, taskComplete: {} } });
+  const result = await h.run();
+  assert.equal(h.of("study_startgame").length, 1);
+  assert.equal(result.status, "completed");
+});
+test("weekly boundary at Monday 00:00 UTC+8 does not depend on browser timezone", async t => {
+  t.mock.timers.enable({apis:["Date"], now: Date.parse("2026-11-08T16:00:00Z")});
+  const h = harness({ initial: { ...marked(10), beginTime: Date.now()/1000 - 1 } });
+  await h.run(); assert.equal(h.of("study_startgame").length, 1);
+});
+test("another token's initialization on the same client cannot supply this account's state", async () => {
+  const h = harness();
+  h.initialize({ role: { study: { ...h.study, ...marked(10) } } }, "B");
+  await h.run();
+  assert.equal(h.calls[0].cmd, "role_getroleinfo"); assert.equal(h.of("study_startgame").length, 1);
+});
+test("changed round in final read cannot confirm rewards from a different round", async () => {
+  const h = harness({initial: marked(10, 9), read(body) { body.role.study.id++; return body; }});
+  assert.match((await h.run()).detail, /最终回读确认已领0\/10/);
+});
+test("array-shaped reward data and contradictory weekly counters never authorize writes", async () => {
+  for (const initial of [{ ...marked(10), taskComplete: Array(11).fill("yes") },
+    { ...marked(10), maxCorrectNum: 9 }]) {
+    const h = harness({ initial });
+    assert.equal((await h.run()).status, "warning");
+    assert.ok(h.calls.every(c => c.cmd === "role_getroleinfo"));
+  }
+});
+test("T09/T10 the command path omits both conflicting and out-of-range answers", async () => {
+  const db = await import("../src/utils/studyQuestionsFromJSON.js");
+  const original = globalThis.fetch;
+  const replace = async rows => {
+    db.clearCache();
+    globalThis.fetch = async () => new Response(JSON.stringify(rows), { headers: { "content-type": "application/json" } });
+    await db.loadQuestionsData();
+  };
+  try {
+    await replace([...answerRows, {name:"冲突题",value:1}, {name:"冲突题",value:2}, {name:"越界题",value:7}]);
+    const h = harness(); h.questions[3].question = "冲突题"; h.questions[6].question = "越界题";
+    assert.match((await h.run()).detail, /正确8.*未匹配2/);
+    assert.deepEqual(h.of("study_answer").map(c => c.params.questionId[0]), [1,2,3,5,6,8,9,10]);
+    assert.equal(h.of("study_claimreward").length, 0);
+  } finally {
+    try { await replace(answerRows); } finally { globalThis.fetch = original; }
+  }
+});
+test("partial post-answer reward map merges round deltas; partial final map stays partial", async () => {
+  const h = harness({read(body) {
+    const map = body.role.study.taskComplete;
+    body.role.study.taskComplete = {10: map[10]};
+    return body;
+  }});
+  const result = await h.run();
+  assert.equal(h.of("study_claimreward").length, 10);
+  assert.equal(result.status, "warning"); assert.match(result.detail, /最终回读确认已领1\/10/);
 });

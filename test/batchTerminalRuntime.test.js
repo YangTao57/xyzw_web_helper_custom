@@ -1,3 +1,4 @@
+import { harness, marked } from "./helpers/studyHarness.js";
 import * as hangUpWorkflow from "../src/utils/batch/hangUpWorkflow.js";
 import { getVerificationMetadata } from "../src/utils/batch/taskResult.js";
 import { createBottleTaskContext, runBottleAction } from "../src/utils/batch/bottleWorkflow.js";
@@ -68,30 +69,28 @@ test('tower unknown battle stops after one request and restores original team',a
  h.d.tokenStore.sendMessageWithPromise=async(id,cmd,p)=>{if(cmd==='presetteam_getinfo')return {presetTeamInfo:{useTeamId:1}};if(cmd==='presetteam_saveteam')teams.push(p.teamId);if(cmd==='fight_starttower')battles++;return {};};
  await tower(h.d).climbTower();assert.equal(battles,1);assert.deepEqual(teams,[2,1]);assert.equal(h.records[0].status,'warning');
 });
-function studyHarness() {
- const handlers=new Map(),jobs=[];const injected={sleep:async()=>{},isInCurrentWeek:()=>true,findAnswer:async()=>1,gameLogger:{info(){}},taskErrorResult:results.taskErrorResult};
- const code=ts.transpileModule(strip(read('stores/events/study.ts')),{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText;
- new Function(...Object.keys(injected),code+';return StudyPlugin;')(...Object.values(injected))({onSome:(names,fn)=>names.forEach(n=>handlers.set(n,fn)),$emit:{emit:(name,data)=>jobs.push(handlers.get(name)(data))}});
- return {handlers,jobs};
-}
-test('study empty question list skips; missing list warns',async()=>{
- for(const [body,status] of [[{questionList:[]},'skipped'],[{},'warning']]) {const h=studyHarness(),gameData={value:{}};await h.handlers.get('study')({tokenId:'a',gameData,body});assert.equal(gameData.value.studyStatuses.a.status,status);}
-});
-test('study states are isolated per account and reward failures never become success',async()=>{
- const h=studyHarness(),gameData={value:{}},claimed={a:false,b:false},calls={a:[],b:[]};
- const study=id=>({id:1,question:[{id:1,state:'right'}],taskComplete:{1:claimed[id]?'claimed':'yes'}});
- await Promise.all(['a','b'].map(tokenId=>h.handlers.get('study')({tokenId,gameData,body:{questionList:[{id:1,question:'q'}],role:{study:study(tokenId)}},client:{sendWithPromise:async(cmd)=>{calls[tokenId].push(cmd);if(cmd==='study_claimreward'){if(tokenId==='a')throw new Error('reward rejected');claimed[tokenId]=true;}return {role:{study:study(tokenId)}};}}})));
- await Promise.all(h.jobs);assert.equal(gameData.value.studyStatuses.a.status,'partial');assert.equal(gameData.value.studyStatuses.b.status,'completed');assert.match(gameData.value.studyStatuses.a.detail,/reward rejected/);
- assert.equal(gameData.value.studyStatuses.a.confirmedClaimed.length,0);assert.equal(gameData.value.studyStatuses.b.confirmedClaimed.length,1);
- for(const id of ['a','b'])assert.equal(calls[id].filter(c=>c==='study_claimreward').length,1);
-});
-test('study reward timeout is unverified and never retried',async()=>{
- const h=studyHarness(),gameData={value:{}},calls=[];
- const study={id:1,question:[{id:1,state:'right'}],taskComplete:{1:'yes'}};
- await h.handlers.get('study')({tokenId:'a',gameData,body:{questionList:[{id:1,question:'q'}],role:{study}},client:{sendWithPromise:async cmd=>{calls.push(cmd);if(cmd==='study_claimreward')throw new Error('timeout');return {role:{study}};}}});
- await Promise.all(h.jobs);assert.equal(gameData.value.studyStatuses.a.status,'warning');assert.match(gameData.value.studyStatuses.a.detail,/待核验/);assert.equal(calls.filter(c=>c==='study_claimreward').length,1);assert.equal(calls.filter(c=>c==='role_getroleinfo').length,2);
-});
 test('PushPlus includes unverified details while suppressing routine warnings',()=>{
  const report=buildBatchDailyPushReport({taskName:'t',startedAt:0,finishedAt:1,selectedTaskCount:1,accounts:[{name:'A',status:'warning',warnings:['routine-warning-secret'],verificationDetails:['结果待核验：缺少血量'],exceptions:[],completedCount:0,totalCount:1}]});
  const text=JSON.stringify(report);assert.match(text,/缺少血量/);assert.doesNotMatch(text,/routine-warning-secret/);
+});
+
+test("study empty start result cannot confirm completion", async () => {
+  const h = harness();
+  h.questions.length = 0;
+  assert.equal((await h.run()).status, "warning"); assert.equal(h.of("study_answer").length, 0);
+});
+test("study states are isolated per account and reward failures never become success", async () => {
+  const a = harness({ initial: marked(10, 9), claimFailure: 10 });
+  const b = harness({ store: a.store, id: "B", initial: marked(10, 9) });
+  const results = await Promise.all([a.run(), b.run()]);
+  assert.deepEqual(results.map(r => r.status), ["failed", "completed"]);
+  assert.match(a.store.gameData.studyStatuses.A.detail, /3100060/);
+  assert.equal(b.of("study_claimreward").length, 1);
+});
+test("study reward timeout is unverified and never retried", async () => {
+  const h = harness({ initial: marked(10, 0), claimFailure: 1, timeout: true });
+  const r = await h.run();
+  assert.equal(r.status, "warning"); assert.match(r.detail, /待核验/);
+  assert.equal(h.of("study_claimreward").length, 1);
+  assert.equal(h.of("role_getroleinfo").length, 1);
 });

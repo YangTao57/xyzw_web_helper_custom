@@ -1,7 +1,7 @@
 <template>
   <MyCard
     class="study"
-    :statusClass="{ weekly: true, completed: study.isCompleted }"
+    :statusClass="{ weekly: true, completed: study.status === 'completed' || study.status === 'skipped' }"
   >
     <template #icon>
       <img src="/icons/1736425783912140.png" alt="学习图标" />
@@ -17,40 +17,10 @@
       <p class="description">没有什么可以阻挡我求知的欲望！</p>
     </template>
     <template #action>
-      <a-button v-if="!study.thisWeek" status="primary" @click="startStudy">
-        🎯 一键答题.
+      <a-button status="primary" :disabled="study.isAnswering" @click="startStudy">
+        {{ study.isAnswering ? (study.status === "claiming_rewards" ? "领取奖励中…" : "答题状态核验中…") : "一键答题" }}
       </a-button>
-      <a-button
-        v-if="!study.thisWeek && study.status == 'starting'"
-        status="warning"
-        :disabled="true"
-      >
-        正在获取题库...
-      </a-button>
-      <a-button
-        v-if="!study.thisWeek && study.status == 'answering'"
-        status="warning"
-        :disabled="true"
-      >
-        答题中...
-      </a-button>
-      <a-button
-        v-if="!study.thisWeek && study.status == 'claiming_rewards'"
-        status="warning"
-        :disabled="true"
-      >
-        正在领取奖励...
-      </a-button>
-      <a-button
-        v-if="!study.thisWeek && study.status == 'completed'"
-        status="warning"
-        :disabled="true"
-      >
-        答题完成
-      </a-button>
-      <a-button v-if="study.thisWeek" status="success" :disabled="true">
-        ✅ 已完成无需作答
-      </a-button>
+      <p v-if="study.detail">{{ study.detail }}</p>
     </template>
   </MyCard>
 </template>
@@ -58,58 +28,24 @@
 <script setup>
 import { computed } from "vue";
 import { useMessage } from "naive-ui";
-import {
-  preloadQuestions,
-  getQuestionCount,
-} from "@/utils/studyQuestionsFromJSON.js";
+import { runStudy } from "@/stores/events/study.ts";
 import { useTokenStore } from "@/stores/tokenStore";
 import MyCard from "../Common/MyCard.vue";
 
 const tokenStore = useTokenStore();
 const message = useMessage();
-const study = computed(() => tokenStore.gameData.studyStatus);
+const study = computed(() => tokenStore.gameData.studyStatuses?.[tokenStore.selectedToken?.id] || {});
 
 const startStudy = async () => {
-  if (!tokenStore.selectedToken || study.value.thisWeek) return;
-  if (study.value.status != "" && study.value.status != "idel") return;
-  console.log("开始答题", study.value);
-
-  study.value.status = "starting";
-  await preloadQuestions();
-  study.value.status = "answering";
-  const questionCount = await getQuestionCount();
-  message.info(`🚀 开始一键答题... (题库包含 ${questionCount} 道题目)`);
-
-  if (study.value.isCompleted)
-    return message.success("✅ 咸鱼大冲关任务已完成，无需重复作答！");
+  const tokenId = tokenStore.selectedToken?.id;
+  if (!tokenId) return;
   try {
-    tokenStore.gameData.studyStatus = {
-      ...tokenStore.gameData.studyStatus,
-      isAnswering: true,
-      questionCount: 0,
-      answeredCount: 0,
-      status: "starting",
-      timestamp: Date.now(),
-    };
-    const tokenId = tokenStore.selectedToken.id;
-    tokenStore.sendMessage(tokenId, "study_startgame");
-    setTimeout(() => {
-      if (tokenStore.gameData.studyStatus.isAnswering) {
-        tokenStore.gameData.studyStatus = {
-          ...tokenStore.gameData.studyStatus,
-          isAnswering: false,
-          questionCount: 0,
-          answeredCount: 0,
-          status: "",
-          timestamp: null,
-        };
-        message.warning("答题超时，已自动重置状态");
-      }
-    }, 40000);
-    message.info(`🚀 开始一键答题... (题库包含 ${questionCount} 道题目)`);
+    const result = await runStudy(tokenStore, tokenId);
+    if (result.status === "completed") message.success(result.detail);
+    else if (result.status === "skipped") message.info(result.detail);
+    else message.warning(result.detail);
   } catch (error) {
-    console.error("启动答题失败:", error);
-    message.error("启动答题失败: " + error.message);
+    message.error(String(error?.message || error));
   }
 };
 </script>

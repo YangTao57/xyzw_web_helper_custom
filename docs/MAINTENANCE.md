@@ -2,6 +2,12 @@
 
 更新：2026-11-06。本页说明维护与补丁流程，不参与运行时任务注册。
 
+## 一键答题维护（2026-11-11）
+
+输入 GitHub main `7fb016d9c252e617074e15ac830a770724bc012a`。在项目根目录运行 `python .\patch_study_final.py --check`、`--apply`，再运行 `node scripts/maintenance/test.mjs study`、`pnpm maintenance:check`、`pnpm test:unit`、`pnpm build`。回退用同一脚本 `--restore`。备份保留原字节；目标文件出现额外编辑时停止。
+浏览器 F12 → Console，启用 Preserve log 和 Verbose；按“一键答题”筛选。周状态记录 action、beginTime、最高正确数与奖励数；“请求时序”的 start/end 为客户端毫秒时间戳，intervalMs 为本账号相邻调用开始时间差。筛选“题库无有效答案”，展开对应对象或右键 Copy object；只分享账号别名、该诊断和任务汇总，避免导出原始角色包或认证信息。
+实测优先选已完成号查零写入，再用一个未完成号查全流程。不要为了追同一道题反复开局。501的同轮补验是现场受控验证，插件没有自动补交操作。
+
 ## 文档职责
 
 | 文件 | 负责记录 | 更新时机 |

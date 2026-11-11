@@ -1,11 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import ts from 'typescript';
+import { harness, marked } from "./helpers/studyHarness.js";
 import { bottleReceipt } from '../src/utils/batch/bottleEvidence.js';
 import { createBottleTaskContext, runBottleAction } from '../src/utils/batch/bottleWorkflow.js';
 import { buildBatchDailyPushReport, enqueuePushPlusNotification } from '../src/utils/pushPlusNotifier.js';
-import { taskErrorResult } from '../src/utils/batch/taskResult.js';
 // Numeric reward sample from 2026-10-23 log, no account identifiers or credentials.
 const sample = (wire = {}, reward = [
  {type:7,itemId:0,value:24976000,ext:0}, {type:2,itemId:0,value:1225,ext:0},
@@ -57,27 +56,21 @@ test('PushPlus rejection retains code and bytes without leaking configured token
  assert.equal(r.status,'failed');assert.match(r.error,/code=400/);assert.match(r.error,/字节/);assert.doesNotMatch(r.error,/PRIVATE_TOKEN/);
  }finally{globalThis.fetch=original;}
 });
-function studyHarness(){
- const handlers=new Map(),jobs=[];
- const source=readFileSync(new URL('../src/stores/events/study.ts',import.meta.url),'utf8').replace(/^import\s[\s\S]*?from\s*["'][^"']+["'];\s*/gm,'').replace('export const StudyPlugin','const StudyPlugin');
- const injected={sleep:async()=>{},isInCurrentWeek:()=>true,findAnswer:async()=>1,gameLogger:{info(){}},taskErrorResult};
- const code=ts.transpileModule(source,{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText;
- new Function(...Object.keys(injected),code+';return StudyPlugin;')(...Object.values(injected))({onSome:(names,fn)=>names.forEach(n=>handlers.set(n,fn)),$emit:{emit:(name,data)=>jobs.push(handlers.get(name)(data))}});
- return {handlers,jobs};
-}
-test('study first reward rejection stops remaining claims and retains bounded diagnostics',async()=>{
- const h=studyHarness(),gameData={value:{}},calls=[];
- const study={id:2,beginTime:3,maxCorrectNum:9,token:'PRIVATE',question:[{id:1,state:'right'}],taskComplete:Object.fromEntries(Array.from({length:10},(_,i)=>[String(i+1),'yes']))};
- await h.handlers.get('study')({tokenId:'a',gameData,body:{questionList:[{id:1,question:'q'}],role:{study}},client:{sendWithPromise:async cmd=>{calls.push(cmd);if(cmd==='study_claimreward')throw Object.assign(new Error('服务器错误: 3100060 - 未知错误'),{code:3100060});return {role:{study}};}}});
- await Promise.all(h.jobs);const r=gameData.value.studyStatuses.a;
- assert.equal(r.status,'partial');assert.equal((r.detail.match(/3100060/g)||[]).length,1);assert.match(r.detail,/奖励\[1\]/);assert.match(r.detail,/未发送9/);assert.match(r.detail,/maxCorrectNum=9/);assert.doesNotMatch(r.detail,/PRIVATE/);
- assert.equal(calls.filter(c=>c==='study_claimreward').length,1);assert.equal(calls.filter(c=>c==='role_getroleinfo').length,2);
+test("study first reward rejection stops remaining claims and retains bounded diagnostics", async () => {
+  const h = harness({ initial: { ...marked(10, 0), token: "PRIVATE" }, claimFailure: 1 });
+  const r = await h.run();
+  assert.equal(r.status, "failed"); assert.match(r.detail, /奖励1.*3100060/);
+  assert.match(r.detail, /未发送9/); assert.doesNotMatch(r.detail, /PRIVATE/);
+  assert.equal(h.of("study_claimreward").length, 1);
 });
-test('study terminal result is published only after final diagnostic read settles',{timeout:2000},async()=>{
- const h=studyHarness(),gameData={value:{}};let release,reads=0,claimed=false;const blocked=new Promise(r=>release=r);
- const study=()=>({id:1,question:[{id:1,state:'right'}],taskComplete:{1:claimed?'claimed':'yes'}});
- await h.handlers.get('study')({tokenId:'a',gameData,body:{questionList:[{id:1,question:'q'}],role:{study:study()}},client:{sendWithPromise:async cmd=>{if(cmd==='study_claimreward')claimed=true;if(cmd==='role_getroleinfo'&&++reads===2)await blocked;return {role:{study:study()}};}}});
- try{await new Promise(r=>setImmediate(r));assert.equal(reads,2);assert.equal(gameData.value.studyStatuses.a.status,'claiming_rewards');}
- finally{release();}
- await Promise.all(h.jobs);assert.equal(gameData.value.studyStatuses.a.status,'completed');assert.equal(gameData.value.studyStatuses.a.confirmedClaimed.length,1);
+test("study terminal result is published only after final read settles", async () => {
+  let unblock, signal;
+  const entered = new Promise(r => { signal = r; });
+  const gate = new Promise(r => { unblock = r; });
+  const h = harness({ initial: marked(10, 9), read: async body => { signal(); await gate; return body; } });
+  const pending = h.run();
+  await entered;
+  try { assert.equal(h.store.gameData.studyStatuses.A.status, "claiming_rewards"); }
+  finally { unblock(); }
+  assert.equal((await pending).status, "completed");
 });

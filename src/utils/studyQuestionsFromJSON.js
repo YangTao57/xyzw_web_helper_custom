@@ -61,26 +61,35 @@ export function matchQuestion(questionFromDB, actualQuestion, threshold = 1) {
 const isValidAnswer = (value) =>
   Number.isInteger(value) && Number(value) >= 1 && Number(value) <= 4;
 
-/** 可单测的纯查找函数；同题同答案去重，同题答案冲突则拒绝猜测。 */
-export function findAnswerInQuestions(question, questions) {
-  const target = normalizeQuestionText(question);
-  if (!target || !Array.isArray(questions)) return null;
-  const answers = new Set();
-  for (const item of questions) {
-    if (!item || normalizeQuestionText(item.name) !== target || !isValidAnswer(item.value)) continue;
-    answers.add(item.value);
-  }
-  return answers.size === 1 ? [...answers][0] : null;
+/** 诊断和提交共用一次严格匹配；仅记录题库中的题干和选项序号。 */
+export function diagnoseQuestion(question, questions, questionIndex = null, questionId = null) {
+  const normalizedQuestionText = normalizeQuestionText(question);
+  const rows = Array.isArray(questions) ? questions : [];
+  const databaseEntries = normalizedQuestionText
+    ? rows.filter(row => row && normalizeQuestionText(row.name) === normalizedQuestionText)
+      .map(({ name, value }) => ({ name, value }))
+    : [];
+  const valid = databaseEntries.filter(row => isValidAnswer(row.value));
+  const answers = [...new Set(valid.map(row => row.value))];
+  let reason = "matched";
+  if (!rows.length) reason = "database_empty";
+  else if (!databaseEntries.length) reason = "not_found";
+  else if (!valid.length) reason = "invalid_answer";
+  else if (answers.length > 1) reason = "conflicting_answers";
+  return {
+    questionIndex, questionId, questionText: question ?? null, normalizedQuestionText, reason,
+    databaseSize: rows.length, matchedRecordCount: databaseEntries.length,
+    validRecordCount: valid.length, answerValues: [...new Set(databaseEntries.map(row => row.value))],
+    databaseEntries, answer: reason === "matched" ? answers[0] : null,
+  };
 }
 
-/** 查找答案；未匹配、答案冲突或答案越界均返回 null。 */
+export function findAnswerInQuestions(question, questions) {
+  return diagnoseQuestion(question, questions).answer;
+}
+
 export async function findAnswer(question) {
-  try {
-    return findAnswerInQuestions(question, await loadQuestionsData());
-  } catch (error) {
-    console.error("查找答题答案失败:", error);
-    return null;
-  }
+  return findAnswerInQuestions(question, await loadQuestionsData());
 }
 
 /** 返回可用且答案无冲突的唯一题目数量。 */

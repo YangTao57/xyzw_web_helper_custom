@@ -1,7 +1,10 @@
 ﻿xyzw_web_helper_custom 维护导航与历史台账
-最近整理：2026-11-07（北京时间） | SALT_JSON_DIAGNOSTICS_20261107
-业务输入：GitHub main / 22350ec0924b4dee1985caac44b585addbfe73fe。
+最近整理：2026-11-11（北京时间） | STUDY_FINAL_20261111
+业务输入：GitHub main / 7fb016d9c252e617074e15ac830a770724bc012a。
 查现状：docs/CURRENT_STATE.md；查代码：docs/MODULE_MAP.md；查未做事项：docs/TODO.md；查流程：docs/MAINTENANCE.md。
+
+[2026-11-11] STUDY_FINAL_20261111
+单账号/批量共用周预检，按账号互斥，答题与领奖同类请求间隔1000ms；全对才领奖，独立回读确认。严格诊断定位501实服ID 291，补录原题。501仅领奖与全领跳过、502完整流程均实测；红点和旧第7题仍待核对。详见 docs/CURRENT_STATE.md 的“一键答题与领奖”及 TODO-015。
 
 [2026-11-07] SALT_JSON_DIAGNOSTICS_20261107
 修改：盐场自动采集账号/会话、旧记录、地图变化、选点排除原因、请求回包及终态；批量日常增加JSON导出卡片，持久化最近3批。

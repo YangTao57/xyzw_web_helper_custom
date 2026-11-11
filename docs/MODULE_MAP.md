@@ -1,6 +1,6 @@
 # 功能定位与回归入口
 
-更新：2026-11-07。基于GitHub main / 7f960ab76c76e3ceef8771e20560b531a5126721 加本轮 UI_BOX_BENEFIT_20261107；路径相对于项目根目录。
+更新：2026-11-11。答题模块核对基线 `7fb016d9c252e617074e15ac830a770724bc012a`；路径相对于项目根目录。
 
 本页为人工定位表。`maintenance/modules.json` 仅校验其中已登记的路径/测试组，不能保证整份Markdown自动同步；机器索引补齐见TODO-007。全部离线测试由 `pnpm test:unit` 自动枚举。
 
@@ -21,7 +21,7 @@
 | 日常/盐罐/挂机 | `src/utils/dailyTaskRunner.js`、`src/utils/batch/tasksHangUp.js`、`src/utils/batch/tasksBottle.js`、`src/utils/batch/bottleWorkflow.js`、`src/utils/batch/hangUpWorkflow.js` | 领罐前置、共享结果去重；未知码不推断成功 | `test/bottleConnectionFix.test.js`、`test/dailyNormalResponses.test.js` |
 | 逐鹿盐山竞猜/补领奖 | `src/utils/apexStageMap.js`、`src/utils/apexRules.js`、`src/utils/batch/tasksApex.js`、`src/views/BatchDailyTasks.vue` | 第一赛季stage4～10自动识别；手动ID覆盖默认关闭；APEX_CLAIM_HISTORY_ROUNDS=1（当前期+前N期，最终默认1）；任一方已竞猜跳过；分页按实际组数；全局串行自适应限流 | `node scripts/maintenance/test.mjs apex`；当前期及上一期领奖已通过真实账号验证；更早历史期出现200020，正式范围已限制为当前期+上一期。 |
 | 日常结果分类 | `src/utils/batch/dailyErrorPolicy.js`、`src/utils/batch/taskResult.js` | 错误规则按命令/参数限定，保留待核验 | `test/dailyNormalResponses.test.js`、`test/batchTerminalRuntime.test.js` |
-| 一键答题与领奖 | `src/stores/events/study.ts`、`src/utils/studyQuestionsFromJSON.js`、`src/components/cards/StudyChallengeCard.vue` | 服务器 `questionList` 驱动；严格文本匹配；未知题不提交；合并 `taskComplete` 增量后只领取 `yes`；不切换题库/皮肤 | `node scripts/maintenance/test.mjs study` |
+| 一键答题与领奖 | `src/stores/events/study.ts` 的 `runStudy`、`src/stores/events/role.ts`、`src/components/cards/StudyChallengeCard.vue`、`src/utils/batch/tasksHangUp.js`、`src/utils/studyQuestionsFromJSON.js`、`public/answer.json` | 按账号/连接预检、严格查题和异常诊断、独立领奖回读 | `node scripts/maintenance/test.mjs study` |
 | 页面日志/推送 | `src/utils/batch/logUtils.js`、`src/utils/pushPlusNotifier.js`、`src/views/BatchDailyTasks.vue` | 控制台详细、PushPlus摘要；版本标签和诊断导出见待办 | `test/batchConsole20261023.test.js`、`test/batchTable20261023.test.js` |
 | 盐场参与一次 | `src/utils/saltField/`、`src/utils/batch/tasksSaltOnce.js`、`src/components/Batch/SaltDiagnosticsPanel.vue` | 自动诊断JSON、最近3批；目标/执行策略保留，实服行军待验证 | `pnpm test:salt`（含saltJsonDiagnostics） |
 | 盐场地图 | `src/views/LegionWar.vue`、`src/utils/legionWar.js` | 与参与一次任务分开，静态地图不能证明可达 | `pnpm test:salt` + 活动期验证 |

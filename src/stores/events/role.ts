@@ -13,9 +13,7 @@ export const RolePlugin = ({
     const { body, tokenId } = data;
     data.gameData.value.roleInfo = body;
     data.gameData.value.lastUpdated = new Date().toISOString();
-    if (body.role?.study?.maxCorrectNum !== undefined) {
-      $emit.emit("I-study", data);
-    }
+    $emit.emit("I-study", data);
 
     // 从角色信息中提取游戏名称和服务器信息，并更新到token列表
     const tokenStore = useTokenStore();
