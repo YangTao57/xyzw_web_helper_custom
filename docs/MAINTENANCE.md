@@ -6,9 +6,17 @@
 
 基线为 `d6202fae8e951525478ed68d65bffcc3b30ca6cf`。在项目根目录运行 `python .\patch_daily_black_market.py --check`、`--apply`。用 `node scripts/maintenance/test.mjs daily-market` 回放脱敏样例并检查错误分支，`pnpm verify` 执行维护检查、全量离线测试和生产构建。回退运行 `python .\patch_daily_black_market.py --restore`。备份位于 `_patch_backups/daily_black_market_20261112/`。同一脚本支持干净基线或上一版完整每日黑市补丁，升级时核对全部目标的旧版哈希，备份当前字节；restore恢复到本次执行前的版本。已经提交其他SHA或目标有额外编辑时需按实际版本重新核对。
 
-11月12日实服验证已完成三账号默认限价采购和同日重复，第二号两档配置补购扣1100且无额外刷新，回放样例包括BON第0页省略refresh、浮点折扣与整数扣款、余额不足跳过。专项26项和全量564项回归通过。页面和4000关边界仍按TODO-022验收。
+11月12日实服验证已完成三账号采购和同日重复，第二号两档配置补购扣1100且无额外刷新，回放样例包括BON第0页省略refresh、浮点折扣与整数扣款、余额不足跳过。该批实服回放记录的黄金鱼竿限价为2000；当前默认值为1999，2000价位应跳过。专项26项和全量564项是此前记录的验证结果，最新GitHub Actions的8项测试预期失败见下方限价测试维护记录。
 
 在批量日常的“黑市清单配置”调整低关卡五项最高价，点击“保存配置”后生效。需复现第二份手动记录时，将黄金宝箱设为 300、普通鱼竿设为 800。首轮可用一个账号核对任务日志的已确认组数、扣款和刷新次数，再检查同日重复执行。购买按奖励、实差和已购数确认，刷新按页次和完整角色余额核对；超时后先核对服务器货架。同账号跨标签采购在支持 Web Locks 的浏览器中互斥。协议下单参数仅有货架编号，同时在其他设备手动改页可能改变成交条件。
+
+## 每日黑市限价测试预期维护（2026-11-12）
+
+输入基线：GitHub main `859000b394d1201b8391c07daa6f15eecfd4197f`。黄金鱼竿 goodsId=12 的业务默认限价为1999金砖，折后整组价2000时按超价跳过；本轮不修改 `src/utils/batch/dailyBlackMarket.js`，也不修改历史实服回放中记录的2000限价。
+
+修改范围：仅更新 `test/dailyBlackMarket.test.js` 中依赖旧2000上限的汇总、余额、购买数量和请求数量预期，新增默认1999/整组2000边界测试；同步 CURRENT_STATE、MODULE_MAP、TODO、项目台账。实服BIN、Token、游戏请求和采购配置均不触碰。
+
+在项目根目录运行 `python .\patch_daily_black_market_limit_tests_20261112.py --check`、`--apply`。`--apply` 自动备份目标文件并执行 `node scripts/maintenance/verify.mjs`（维护检查、全量离线回归和生产构建）；任一步失败自动回滚。恢复运行 `python .\patch_daily_black_market_limit_tests_20261112.py --restore latest`。备份位于 `_patch_backups/daily_black_market_limit_tests_20261112/`。本补丁不执行Git提交、推送或部署。
 
 ## 一键答题维护（2026-11-11）
 

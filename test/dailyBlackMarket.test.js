@@ -6,6 +6,7 @@ import { defaultLowMarketLimits, runDailyBlackMarket, validLowMarketLimits } fro
 import { createTasksStore } from "../src/utils/batch/tasksStore.js";
 
 const captures = JSON.parse(readFileSync(new URL("./fixtures/daily-market-20261111.json", import.meta.url)));
+// 只放宽黄金宝箱和普通鱼竿；黄金鱼竿继续使用默认1999上限。
 const relaxed = () => ({ ...defaultLowMarketLimits(), 2: 300, 11: 800 });
 function memory() {
   const map = new Map();
@@ -73,11 +74,13 @@ test("20:38 manual sample: boxes on both pages, float 2折, one refresh, 1475 br
   assert.equal(h.balance, 20909);
 });
 
-test("22:25 sample: the five observed groups per page, 7475 bricks, exact balance", async () => {
+test("22:25 sample: the 1999 gold-rod cap skips 2000 offers, 3475 bricks, exact balance", async () => {
   const h = harness(); h.limits = relaxed();
-  assert.match((await h.run()).detail, /已确认10组.*普通鱼竿×20.*黄金鱼竿×10.*扣7475金砖，刷新1次/);
-  assert.equal(h.balance, 1805);
-  assert.deepEqual([...h.buys].sort(), captures[1].purchases.map(r => [r.page, r.goodsId]).sort());
+  assert.match((await h.run()).detail, /已确认8组.*普通鱼竿×20.*扣3475金砖，刷新1次/);
+  assert.equal(h.balance, 5805);
+  assert.deepEqual([...h.buys].sort(), captures[1].purchases
+    .filter(r => r.goodsId !== 12)
+    .map(r => [r.page, r.goodsId]).sort());
   const before = h.writes().length;
   assert.equal((await h.run()).taskStatus, "skipped");
   assert.equal(h.writes().length, before);
@@ -91,7 +94,7 @@ test("BON live first-page responses omit zero refresh; purchases and repeat stil
     if (reply?.refresh === 0) delete reply.refresh;
     return reply;
   };
-  assert.match((await h.run({ send })).detail, /扣5275金砖，刷新1次/);
+  assert.match((await h.run({ send })).detail, /扣1275金砖，刷新1次/);
   const count = h.writes().length;
   assert.equal((await h.run({ send })).taskStatus, "skipped");
   assert.equal(h.writes().length, count);
@@ -150,10 +153,28 @@ test("three authorized 11/12 BON accounts and configured top-up replay exact req
   }
 });
 
-test("22:25 sample with initial caps: 5275 including equality at 2000, expensive packs skipped", async () => {
+test("22:25 sample with initial caps: default 1999 gold-rod cap skips 2000 offers", async () => {
   const h = harness();
-  assert.match((await h.run()).detail, /已确认6组.*扣5275金砖.*超价4档/);
-  assert.equal(h.balance, 4005); assert.deepEqual(h.buys, [[0,1],[0,3],[0,12],[1,1],[1,3],[1,12]]);
+  assert.match((await h.run()).detail, /已确认4组.*扣1275金砖.*超价6档/);
+  assert.equal(h.balance, 8005); assert.deepEqual(h.buys, [[0,1],[0,3],[1,1],[1,3]]);
+});
+
+test("gold rod default limit is 1999: a 2000 offer skips unless the user raises the cap", async () => {
+  assert.equal(defaultLowMarketLimits()[12], 1999);
+
+  const capped = harness();
+  capped.page = 1;
+  capped.limits = { 1: 0, 2: 0, 3: 0, 11: 0, 12: 1999 };
+  assert.equal((await capped.run()).taskStatus, "skipped");
+  assert.deepEqual(capped.buys, []);
+  assert.deepEqual(capped.writes(), []);
+
+  const raised = harness();
+  raised.page = 1;
+  raised.limits = { 1: 0, 2: 0, 3: 0, 11: 0, 12: 2000 };
+  assert.equal((await raised.run()).taskStatus, "completed");
+  assert.deepEqual(raised.buys, [[1,12]]);
+  assert.equal(raised.balance, 7280);
 });
 
 test("3999 uses individual goods; 4000 and 4001 send exactly the original list command", async () => {
@@ -183,7 +204,7 @@ test("pre-purchased slot, daily task 12 completed, and an already-refreshed shel
   const h = harness(); h.page = 1; h.used.add(1);
   const out = await h.run({ initialRole: { ...h.getRole(), diamond: 0 }, daily: true });
   assert.equal(out.taskStatus, "completed");
-  assert.deepEqual(h.buys, [[1,3],[1,12]]); assert.ok(!h.calls.includes("store_refresh"));
+  assert.deepEqual(h.buys, [[1,3]]); assert.ok(!h.calls.includes("store_refresh"));
 });
 
 test("zero caps disable every write, invalid saved limits do not revert to expensive defaults", async () => {
@@ -229,8 +250,8 @@ test("partial shelf reply allows a read-only confirmation of the same purchase",
   const out = await h.run({ send: async (cmd,p) => {
     const receipt = await h.send(cmd,p); if (cmd === "store_buy") delete receipt.goodsList; return receipt;
   } });
-  assert.equal(out.taskStatus, "completed"); assert.equal(h.buys.length, 3);
-  assert.equal(h.calls.filter(c => c === "store_goodslist").length, 4);
+  assert.equal(out.taskStatus, "completed"); assert.equal(h.buys.length, 2);
+  assert.equal(h.calls.filter(c => c === "store_goodslist").length, 3);
 });
 
 test("server rejection/timeout ends purchases and preserves real code or uncertain outcome", async () => {
@@ -295,7 +316,7 @@ test("an overlapping call for the same role skips while a different account comp
     assert.equal((await b.run({ tokenId: "B" })).taskStatus, "completed");
   } finally { release(); }
   assert.equal((await pending).taskStatus, "completed");
-  assert.equal(a.buys.length, 6); assert.equal(b.buys.length, 6);
+  assert.equal(a.buys.length, 4); assert.equal(b.buys.length, 4);
 });
 
 const hook = registerHooks({ resolve(name, context, next) {
@@ -347,10 +368,10 @@ test("real daily and independent batch entries share saved prices; a finished ta
     const off = await runner.run("A", {}, { blackMarketPurchase: false, bossFormation: 1 });
     assert.ok(!off.taskResults.some(t => t.name === "每日黑市采购")); assert.equal(h.writes().length, 0);
     const on = await runner.run("A", {}, { blackMarketPurchase: true, bossFormation: 1 });
-    assert.match(on.taskResults.find(t => t.name === "每日黑市采购").detail, /扣7475金砖/);
+    assert.match(on.taskResults.find(t => t.name === "每日黑市采购").detail, /扣3475金砖/);
     const results = await createTasksStore(deps).store_purchase();
     assert.equal(results.length, 1); assert.equal(results[0].status, "skipped");
-    assert.equal(h.writes().length, 11);
+    assert.equal(h.writes().length, 9);
   });
 });
 
@@ -372,7 +393,7 @@ test("mixed standalone batch routes each account by its own role and releases on
     const rows = await createTasksStore(deps).store_purchase();
     assert.deepEqual(rows.map(r => r.status), ["completed","completed"]);
     assert.deepEqual(high.writes(), ["store_purchase"]);
-    assert.equal(low.balance, 4005); assert.deepEqual(closed, ["high"]); assert.deepEqual(released, ["high"]);
+    assert.equal(low.balance, 8005); assert.deepEqual(closed, ["high"]); assert.deepEqual(released, ["high"]);
     assert.equal(deps.isRunning.value, false);
   });
 });

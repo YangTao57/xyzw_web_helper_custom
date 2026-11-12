@@ -1,12 +1,20 @@
 ﻿xyzw_web_helper_custom 维护导航与历史台账
-最近整理：2026-11-12（北京时间） | DAILY_BLACK_MARKET_LIVE_20261112
-业务输入：GitHub main / d6202fae8e951525478ed68d65bffcc3b30ca6cf。
+最近整理：2026-11-12（北京时间） | DAILY_BLACK_MARKET_LIMIT_TEST_20261112
+业务输入：GitHub main / 859000b394d1201b8391c07daa6f15eecfd4197f。
 查现状：docs/CURRENT_STATE.md；查代码：docs/MODULE_MAP.md；查未做事项：docs/TODO.md；查流程：docs/MAINTENANCE.md。
+
+[2026-11-12] DAILY_BLACK_MARKET_LIMIT_TEST_20261112
+输入：GitHub main / 859000b394d1201b8391c07daa6f15eecfd4197f。
+策略：保留每日黑市黄金鱼竿 goodsId=12 默认最高价1999金砖；折后整组价2000时超价跳过。历史实服回放记录的限价为2000，不代表当前默认配置。
+CI：Actions run 43188759390 在该提交上556/564通过，8项失败集中于 test/dailyBlackMarket.test.js，均为旧测试预期黄金鱼竿2000限价可购买，与当前1999默认策略不一致。
+修改：仅修正测试预期并新增1999/2000边界回归；同步CURRENT_STATE、MODULE_MAP、TODO、MAINTENANCE及本台账。不修改黑市采购业务代码、历史BIN回放或商品配置。
+验证：安装器应用后自动执行 node scripts/maintenance/verify.mjs；未执行前不宣称本地全量验证或GitHub CI恢复。无实服请求，不提交/推送/部署。
+交付：patch_daily_black_market_limit_tests_20261112.py，基线SHA预检、目标文件冲突保护、原字节备份、验证失败自动回滚及恢复。
 
 [2026-11-12] DAILY_BLACK_MARKET_LIVE_20261112
 三BIN实服发现BON第0页省略refresh，旧版零扣款停止；已在每日黑市模块兼容省略字段的协议默认0，显式非法值继续停止。
-默认限价真实采购扣款5400/4280/2962，三个账号各首刷一次，完整库存增量与奖励一致；同日再次执行全部零写入、零扣款。黄金宝箱与普通鱼竿默认超价跳过；第二号配置300/800后另购黄金1、普通鱼竿10，扣1100、刷新0次，再运行零写入。
-新增三账号及两档补购的脱敏实服回放，黑市26项、全量564项、维护检查与生产构建通过。Windows Chrome、4000关和跨日留在TODO-022。
+按当次回放记录的限价真实采购扣款5400/4280/2962，三个账号各首刷一次，完整库存增量与奖励一致；该批黄金鱼竿限价为2000，属于历史配置；同日再次执行全部零写入、零扣款。黄金宝箱与普通鱼竿默认超价跳过；第二号配置300/800后另购黄金1、普通鱼竿10，扣1100、刷新0次，再运行零写入。
+新增三账号及两档补购的脱敏实服回放；此前本地记录的黑市26项、全量564项、维护检查与生产构建曾通过。随后GitHub Actions发现8项测试预期与当前1999默认限价不一致，详见DAILY_BLACK_MARKET_LIMIT_TEST_20261112。Windows Chrome、4000关和跨日留在TODO-022。
 patch_daily_black_market.py支持干净基线/上一版完整补丁的精确核验与升级，自动备份并恢复到本次执行前状态。
 
 [2026-11-11] DAILY_BLACK_MARKET_20261111
