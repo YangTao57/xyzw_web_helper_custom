@@ -1,3 +1,6 @@
+import { runDailyBlackMarket } from "./dailyBlackMarket.js";
+import { recordTaskResult, taskErrorResult } from "./taskResult.js";
+
 /**
  * 商店类任务
  * 包含: legion_storebuygoods, legionStoreBuySkinCoins, store_purchase, collection_claimfreereward
@@ -312,83 +315,54 @@ export function createTasksStore(deps) {
    * 黑市一键采购
    */
   const store_purchase = async () => {
-    if (selectedTokens.value.length === 0) return;
-
+    const ids = [...new Set(selectedTokens.value)];
+    if (!ids.length || isRunning.value) return [];
     isRunning.value = true;
     shouldStop.value = false;
-
-    selectedTokens.value.forEach((id) => {
-      tokenStatus.value[id] = "waiting";
-    });
-
-    const taskPromises = selectedTokens.value.map(async (tokenId) => {
-      if (shouldStop.value) return;
-
-      tokenStatus.value[tokenId] = "running";
-
-      const token = tokens.value.find((t) => t.id === tokenId);
-
-      try {
-        addLog({
-          time: new Date().toLocaleTimeString(),
-          message: `=== 开始黑市一键采购: ${token.name} ===`,
-          type: "info",
-        });
-
-        await ensureConnection(tokenId);
-
-        addLog({
-          time: new Date().toLocaleTimeString(),
-          message: `${token.name} 发送黑市采购请求...`,
-          type: "info",
-        });
-        const result = await tokenStore.sendMessageWithPromise(
-          tokenId,
-          "store_purchase",
-          {},
-          5000,
-        );
-
-        await new Promise((r) => setTimeout(r, delayConfig.action));
-
-        if (result.error) {
-          addLog({
-            time: new Date().toLocaleTimeString(),
-            message: `${token.name} 黑市采购失败: ${result.error}`,
-            type: "error",
+    ids.forEach(id => { tokenStatus.value[id] = "waiting"; });
+    try {
+      return await Promise.all(ids.map(async tokenId => {
+        const token = tokens.value.find(item => item.id === tokenId);
+        if (!token) return recordTaskResult(tokenStatus, tokenId, "unavailable", ["账号已移除"]);
+        if (shouldStop.value) return recordTaskResult(tokenStatus, tokenId, "stopped", ["手动停止"]);
+        tokenStatus.value[tokenId] = "running";
+        let owned = false;
+        let outcome;
+        try {
+          const connected = tokenStore.getWebSocketStatus(tokenId) === "connected";
+          await ensureConnection(tokenId);
+          owned = !connected;
+          outcome = await runDailyBlackMarket({
+            tokenId,
+            stopped: () => shouldStop.value,
+            send: async (cmd, params) => {
+              const reply = await tokenStore.sendMessageWithPromise(tokenId, cmd, params, 8000);
+              await new Promise(resolve => setTimeout(resolve, delayConfig.command));
+              return reply;
+            },
           });
-          tokenStatus.value[tokenId] = "failed";
-        } else {
-          addLog({
-            time: new Date().toLocaleTimeString(),
-            message: `${token.name} 黑市采购成功`,
-            type: "success",
-          });
-          tokenStatus.value[tokenId] = "completed";
+        } catch (error) {
+          const failure = taskErrorResult(error, error?.marketProgress);
+          outcome = { taskStatus: failure.status, detail: failure.detail };
+        } finally {
+          if (owned) {
+            try {
+              const close = tokenStore.closeWebSocketConnectionAsync || tokenStore.closeWebSocketConnection;
+              await close.call(tokenStore, tokenId);
+            } catch (error) {
+              outcome = { taskStatus: "warning", detail: (outcome?.detail || "") + "；关闭连接失败：" + error.message };
+            } finally { releaseConnectionSlot(tokenId); }
+          }
         }
-      } catch (error) {
-        addLog({
-          time: new Date().toLocaleTimeString(),
-          message: `${token.name} 黑市采购过程出错: ${error.message}`,
-          type: "error",
-        });
-        tokenStatus.value[tokenId] = "failed";
-      } finally {
-        tokenStore.closeWebSocketConnection(tokenId);
-        releaseConnectionSlot(tokenId);
-        addLog({
-          time: new Date().toLocaleTimeString(),
-          message: `${token.name} 连接已关闭  (队列: ${connectionQueue.active}/${batchSettings.maxActive})`,
-          type: "info",
-        });
-      }
-    });
-
-    await Promise.all(taskPromises);
-
-    currentRunningTokenId.value = null;
-    isRunning.value = false;
-    shouldStop.value = false;
+        const { taskStatus, detail } = outcome;
+        const type = ["failed", "partial"].includes(taskStatus) ? "error" : taskStatus === "warning" ? "warning" : "info";
+        addLog({ time: new Date().toLocaleTimeString(), type, message: `[每日黑市][${token.name || "当前账号"}] ${detail}` });
+        return recordTaskResult(tokenStatus, tokenId, taskStatus, [detail], [], outcome);
+      }));
+    } finally {
+      currentRunningTokenId.value = null;
+      isRunning.value = false;
+    }
   };
 
   return {

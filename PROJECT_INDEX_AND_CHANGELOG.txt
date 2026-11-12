@@ -1,7 +1,18 @@
 ﻿xyzw_web_helper_custom 维护导航与历史台账
-最近整理：2026-11-11（北京时间） | STUDY_FINAL_20261111
-业务输入：GitHub main / 7fb016d9c252e617074e15ac830a770724bc012a。
+最近整理：2026-11-12（北京时间） | DAILY_BLACK_MARKET_LIVE_20261112
+业务输入：GitHub main / d6202fae8e951525478ed68d65bffcc3b30ca6cf。
 查现状：docs/CURRENT_STATE.md；查代码：docs/MODULE_MAP.md；查未做事项：docs/TODO.md；查流程：docs/MAINTENANCE.md。
+
+[2026-11-12] DAILY_BLACK_MARKET_LIVE_20261112
+三BIN实服发现BON第0页省略refresh，旧版零扣款停止；已在每日黑市模块兼容省略字段的协议默认0，显式非法值继续停止。
+默认限价真实采购扣款5400/4280/2962，三个账号各首刷一次，完整库存增量与奖励一致；同日再次执行全部零写入、零扣款。黄金宝箱与普通鱼竿默认超价跳过；第二号配置300/800后另购黄金1、普通鱼竿10，扣1100、刷新0次，再运行零写入。
+新增三账号及两档补购的脱敏实服回放，黑市26项、全量564项、维护检查与生产构建通过。Windows Chrome、4000关和跨日留在TODO-022。
+patch_daily_black_market.py支持干净基线/上一版完整补丁的精确核验与升级，自动备份并恢复到本次执行前状态。
+
+[2026-11-11] DAILY_BLACK_MARKET_20261111
+每日黑市以真实角色主线4000关分流。低关卡共用本机五档整组限价，按当前货架已购数和折扣购买，最多首刷一次。高关卡沿用服务器清单。
+入口在 src/utils/batch/dailyBlackMarket.js、tasksStore.js、src/utils/dailyTaskRunner.js 和批量日常的黑市配置弹窗。已登记 daily-market 专项和两份脱敏手动抓包样例。WebSocket 改动限定于黑市回执和过期排队写命令。
+离线专项、全量回归、维护检查和生产构建通过。实服自动采购与解锁边界留在 TODO-022。安装与回滚使用 patch_daily_black_market.py。
 
 [2026-11-11] STUDY_FINAL_20261111
 单账号/批量共用周预检，按账号互斥，答题与领奖同类请求间隔1000ms；全对才领奖，独立回读确认。严格诊断定位501实服ID 291，补录原题。501仅领奖与全领跳过、502完整流程均实测；红点和旧第7题仍待核对。详见 docs/CURRENT_STATE.md 的“一键答题与领奖”及 TODO-015。

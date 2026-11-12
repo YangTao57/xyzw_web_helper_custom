@@ -1692,7 +1692,17 @@
     </n-modal>
 
     <n-modal v-model:show="showBlackMarketPurchaseModal" preset="card" title="黑市采购清单配置" style="width: 94%; max-width: 760px">
-      <n-alert type="info" style="margin-bottom: 12px">保存配置供手动或定时同步使用。下发会替换所选账号的黑市清单，保留采购次数，不会立即购买。</n-alert>
+      <h3>主线 4000 关以下 · 整组最高价</h3>
+      <p>单位为金砖，0 表示不买。限价保存在本机，采购时检查当前货架，首轮最多刷新一次。</p>
+      <n-space wrap :size="[12, 0]">
+        <n-form-item v-for="goods in lowMarketGoods" :key="goods.goodsId"
+          :label="`${goods.name} ×${goods.quantity}`" :show-feedback="false">
+          <n-input-number v-model:value="lowMarketDraft[goods.goodsId]" :min="0" :precision="0"
+            :aria-label="`${goods.name}整组最高价`" style="width: 132px" />
+        </n-form-item>
+      </n-space>
+      <h3>主线 4000 关起 · 服务器采购清单</h3>
+      <n-alert type="info" style="margin-bottom: 12px">“保存配置”只保存到本机。“保存并下发”会将下方服务器清单同步给所选账号，保留采购次数。</n-alert>
       <n-space style="margin-bottom: 12px">
         <n-button @click="blackMarketDraft.push(createBlackMarketPurchaseEntry())">新增条目</n-button>
         <n-button @click="blackMarketDraft = defaultBlackMarketPurchaseList.map(item => ({ ...item }))">填入常用清单</n-button>
@@ -3238,6 +3248,7 @@ import {
   normalizeRedeemCodes,
 } from "@/utils/batch";
 
+import { defaultLowMarketLimits, validLowMarketLimits, lowMarketGoods } from "@/utils/batch/dailyBlackMarket.js";
 import { blackMarketItemCatalog, createBlackMarketPurchaseEntry, defaultBlackMarketPurchaseList, normalizeBlackMarketPurchaseList } from "@/utils/batch/blackMarketConfig.js";
 import { createTasksBonfire } from "@/utils/batch/tasksBonfire.js";
 import { createTasksFormationDispatch } from "@/utils/batch/tasksFormationDispatch.js";
@@ -3717,6 +3728,7 @@ const batchSettings = reactive({
   cdkCodes: "",
   cdkPlatformType: "h5",
   blackMarketPurchaseList: [],
+  lowMarketLimits: defaultLowMarketLimits(),
   formationDispatchConfig: createDefaultFormationDispatchConfig(),
   defaultBoxType: 2001,
   defaultFishType: 1,
@@ -4331,6 +4343,7 @@ const exportConfig = async () => {
         cdkCodes: batchSettings.cdkCodes,
         cdkPlatformType: batchSettings.cdkPlatformType,
         blackMarketPurchaseList: batchSettings.blackMarketPurchaseList,
+        lowMarketLimits: batchSettings.lowMarketLimits,
         formationDispatchConfig: batchSettings.formationDispatchConfig,
         defaultBoxType: batchSettings.defaultBoxType,
         defaultFishType: batchSettings.defaultFishType,
@@ -5960,6 +5973,7 @@ const showFormationDispatchModal = ref(false);
 const formationDispatchDraft = ref(createDefaultFormationDispatchConfig());
 const redeemDraft = reactive({ codes: "", platform: "h5" });
 const blackMarketDraft = ref([]);
+const lowMarketDraft = ref(defaultLowMarketLimits());
 const blackMarketItemOptions = blackMarketItemCatalog.map(item => ({ label: item.label, value: item.itemId }));
 const formationHeroOptions = Object.entries(HERO_DICT)
   .map(([heroId, meta]) => ({
@@ -5992,13 +6006,18 @@ const executeRedeemCodes = async () => {
 };
 const openBlackMarketPurchaseModal = () => {
   blackMarketDraft.value = normalizeBlackMarketPurchaseList(batchSettings.blackMarketPurchaseList);
+  lowMarketDraft.value = { ...batchSettings.lowMarketLimits };
   showBlackMarketPurchaseModal.value = true;
 };
 const saveBlackMarketPurchaseConfig = () => {
   if (blackMarketDraft.value.some(item => !Number.isInteger(item.itemId) || item.itemId < 1 || !Number.isInteger(item.discount) || item.discount < 1 || item.discount > 10)) {
     message.error("请填写有效物品 ID 和 1–10 的整数折扣"); return false;
   }
-  return persistExtras({ blackMarketPurchaseList: normalizeBlackMarketPurchaseList(blackMarketDraft.value) });
+  if (!validLowMarketLimits(lowMarketDraft.value)) {
+    message.error("请为五种商品填写非负整数限价，0 表示不买"); return false;
+  }
+  return persistExtras({ blackMarketPurchaseList: normalizeBlackMarketPurchaseList(blackMarketDraft.value),
+    lowMarketLimits: { ...lowMarketDraft.value } });
 };
 const executeBlackMarketSync = async () => {
   if (isRunning.value || !selectedTokens.value.length || !blackMarketDraft.value.length) return;

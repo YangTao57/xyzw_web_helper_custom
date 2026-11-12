@@ -1,3 +1,4 @@
+import { runDailyBlackMarket, MARKET_LIST_STAGE } from "./batch/dailyBlackMarket.js";
 import { runHangUpShare, runHangUpAddTime, runHangUpLegacy } from "./batch/hangUpWorkflow.js";
 import { createBottleTaskContext, runBottleAction } from "./batch/bottleWorkflow.js";
 import { dailyConnectionFailure, markDailyConnectionError } from "./batch/dailyConnectionPolicy.js";
@@ -825,16 +826,15 @@ export class DailyTaskRunner {
     }
 
     // 6. 黑市
-    if (!isTaskCompleted(12) && settings.blackMarketPurchase) {
+    // 任务12只代表买过一件，低关卡需要继续检查货架和刷新次数。
+    if (settings.blackMarketPurchase && (!isTaskCompleted(12) || !(mainStageLevel >= MARKET_LIST_STAGE))) {
       taskList.push({
-        name: "黑市购买1次物品",
-        execute: () =>
-          this.executeGameCommand(
-            tokenId,
-            "store_purchase",
-            { goodsId: 1 },
-            "黑市购买1次物品",
-          ),
+        name: "每日黑市采购",
+        execute: () => runDailyBlackMarket({
+          tokenId, initialRole: roleData, daily: true,
+          send: (cmd, params) => this.executeGameCommand(tokenId, cmd, params, ""),
+          stopped: () => Boolean(this.callbacks?.shouldStop?.()),
+        }),
       });
     }
 

@@ -1046,6 +1046,10 @@ export class XyzwWebSocketClient {
       const timer = setTimeout(() => {
         const pending = this.promises[requestSeq];
         delete this.promises[requestSeq];
+        if (pending && ["store_buy", "store_refresh", "store_purchase"].includes(cmd)) {
+          const index = this.sendQueue.findIndex(task => task.seq === requestSeq && task.cmd === cmd);
+          if (index !== -1) this.sendQueue.splice(index, 1);
+        }
         const timeoutError = new Error(`请求超时: ${cmd} (${timeoutMs}ms)`);
         if (dreamV4WireCommands.has(cmd)) {
           Object.assign(timeoutError, { requestCmd: cmd, requestSeq, matchMode: "timeout", request: pending?.dreamRequest });
@@ -1269,7 +1273,9 @@ export class XyzwWebSocketClient {
       presetteam_saveteamresp: "presetteam_saveteam",
       presetteam_getinforesp: "presetteam_getinfo",
       mail_claimallattachmentresp: "mail_claimallattachment",
-      store_buyresp: "store_purchase",
+      store_goodslistresp: "store_goodslist",
+      store_buyresp: ["store_buy", "store_purchase"],
+      store_refreshresp: "store_refresh",
       store_getpurchaseresp: "store_getpurchase",
       store_setpurchaseresp: "store_setpurchase",
       system_claimcdkrewardresp: "system_claimcdkreward",
@@ -1398,6 +1404,13 @@ export class XyzwWebSocketClient {
       originalCmds = [respCmdKey]; // 如果没有映射，使用响应命令本身（小写）
     } else if (typeof originalCmds === "string") {
       originalCmds = [originalCmds]; // 转换为数组
+    }
+
+    // 黑市的两种购买共用回包名。迟到的有序号回包和含糊的无序号回包都不能归给另一笔交易。
+    if (["store_goodslistresp", "store_buyresp", "store_refreshresp"].includes(respCmdKey)) {
+      if (Number(packet.resp) > 0) return;
+      const candidates = Object.values(this.promises).filter(p => originalCmds.includes(p.originalCmd));
+      if (candidates.length !== 1) return;
     }
 
     // 查找对应的 Promise - 遍历所有等待中的 Promise（向后兼容）
