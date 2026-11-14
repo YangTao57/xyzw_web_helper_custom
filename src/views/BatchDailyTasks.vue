@@ -304,6 +304,10 @@
                   title="团长或副团长在北京时间周五至周日为俱乐部报名，已报名自动跳过"
                 >篝火报名</n-button>
                 <n-button size="small" :disabled="isRunning || autoExecutionActive || scheduledExecutionActive" @click="showJianghuMarket = true">一键江湖黑市</n-button>
+                <n-button size="small"
+                  :disabled="isRunning || autoExecutionActive || scheduledExecutionActive || !selectedTokens.length"
+                  title="竞技场未完成仅挑战1次；点卯并用现有活动券补足到10抽，领取已达标奖励"
+                  @click="handlePhoenixPrayer">凤仪祈愿（每日10抽）</n-button>
                 <n-button
                   size="small"
                   @click="claimHangUpRewards"
@@ -492,32 +496,6 @@
                   @click="showApexGuessModal = true"
                 >
                   逐鹿盐山竞猜/补领奖
-                </n-button>
-              </n-space>
-            </n-tab-pane>
-            <n-tab-pane name="baoku" tab="宝库">
-              <n-space>
-                <n-button
-                  size="small"
-                  @click="batchbaoku13"
-                  :disabled="
-                    (isRunning || autoExecutionActive || scheduledExecutionActive) ||
-                    selectedTokens.length === 0 ||
-                    !isbaokuActivityOpen
-                  "
-                >
-                  一键宝库前3层
-                </n-button>
-                <n-button
-                  size="small"
-                  @click="batchbaoku45"
-                  :disabled="
-                    (isRunning || autoExecutionActive || scheduledExecutionActive) ||
-                    selectedTokens.length === 0 ||
-                    !isbaokuActivityOpen
-                  "
-                >
-                  一键宝库4,5层
                 </n-button>
               </n-space>
             </n-tab-pane>
@@ -3140,6 +3118,8 @@
 import { DEFAULT_GENIE_ATTEMPTS, normalizeGeniePlan } from "@/utils/batch/genieChallengePlan.js";
 import GenieChallengeModal from "@/components/Batch/GenieChallengeModal.vue";
 import JianghuMarketModal from "@/components/Batch/JianghuMarketModal.vue";
+import { removeRetiredTasks } from "../utils/batch/retiredActivities.js";
+import { batchPhoenixPrayer } from "@/utils/batch/tasksPhoenixPrayer.js";
 import { createTasksJianghuMarket } from "@/utils/batch/tasksJianghuMarket.js";
 import { createMarketLedger, normalizeMarketList } from "@/utils/batch/jianghuMarket.js";
 import { createTechnologyLedger } from "@/utils/batch/genieTechnology.js";
@@ -3363,10 +3343,6 @@ const isCarActivityOpen = computed(() => {
 const ismengjingActivityOpen = computed(() => {
   const day = getGameNow(autoNow.value).weekday;
   return day === 0 || day === 1 || day === 3 || day === 4;
-});
-const isbaokuActivityOpen = computed(() => {
-  const day = new Date().getDay();
-  return day != 1 && day != 2;
 });
 const isarenaActivityOpen = computed(() => {
   const hour = new Date().getHours();
@@ -3742,7 +3718,7 @@ const batchSettings = reactive({
   commandDelay: 500, // 命令间延迟
   taskDelay: 500, // 任务间延迟
   actionDelay: 300, // 一般操作延迟（开箱、钓鱼、招募等）
-  battleDelay: 500, // 战斗延迟（宝库、竞技场等）
+  battleDelay: 500, // 战斗延迟（竞技场等）
   refreshDelay: 1000, // 刷新延迟（发车刷新等）
   longDelay: 3000, // 长延迟（功法赠送等）
   // 其他配置
@@ -3930,7 +3906,6 @@ const taskGroupDefinitions = [
       "batchBuyDreamItems",
     ],
   },
-  { name: "baoku", label: "宝库", tasks: ["batchbaoku13", "batchbaoku45"] },
   {
     name: "weirdTower",
     label: "怪异塔",
@@ -4038,7 +4013,11 @@ const loadScheduledTasks = () => {
       const parsed = JSON.parse(saved);
 
       // Ensure we have an array
-      scheduledTasks.value = Array.isArray(parsed) ? parsed : [];
+      scheduledTasks.value = Array.isArray(parsed) ? parsed.map(removeRetiredTasks) : [];
+      if (JSON.stringify(scheduledTasks.value) !== saved) {
+        try { localStorage.setItem("scheduledTasks", JSON.stringify(scheduledTasks.value)); }
+        catch { console.warn("旧活动定时项已在当前页面清理，配置保存失败；下次加载会重新清理"); }
+      }
     } else {
       scheduledTasks.value = [];
     }
@@ -4420,7 +4399,7 @@ const importConfig = async ({ file }) => {
 
         // Import scheduled tasks
         if (Array.isArray(importData.scheduledTasks)) {
-          importData.scheduledTasks.forEach((task) => {
+          importData.scheduledTasks.map(removeRetiredTasks).forEach((task) => {
             const existing = scheduledTasks.value.find((t) => t.id === task.id);
             if (existing) existing.selectedTokens = mapIds(existing.selectedTokens);
             if (!existing && task.id) {
@@ -5344,8 +5323,6 @@ const resolveScheduledTaskFunction = (taskName, options = {}) => {
         batchRecruit,
         batchRedeemCodes,
         store_syncpurchaseconfig,
-        batchbaoku13,
-        batchbaoku45,
         batchmengjing,
         batchclubsign,
         batchApplyLegion,
@@ -5496,13 +5473,7 @@ const executeScheduledTask = async (task, options = {}) => {
           }
           selectedTokens.value = [...availableTokens];
         }
-        if (
-          ["batchbaoku45", "batchbaoku13"].includes(taskName) &&
-          !isbaokuActivityOpen.value
-        ) {
-          skipTask("不在宝库开放时间");
-          return;
-        }
+
 
         if (
           ["batchmengjing", "batchBuyDreamItems"].includes(taskName) &&
@@ -6974,6 +6945,19 @@ const handleGenieStart = async () => {
 
 
 // Independent manual weekly shop; does not change daily/weekly automatic chains.
+const handlePhoenixPrayer = async () => {
+  try {
+    await batchPhoenixPrayer({
+      ...createTaskDeps(),
+      isBusy: () => isRunning.value || autoExecutionActive.value || scheduledExecutionActive.value,
+      openReadOnly: openGenieReadOnly, closeReadOnly: closeGenieReadOnly,
+      acquireLease: () => acquireTaskPreemption({ name: "凤仪祈愿" }, false),
+      releaseLease: lease => releasePreemptionLease(lease, "phoenix-finished"),
+
+    });
+  } catch (error) { message.error(error?.message || "凤仪祈愿执行异常"); }
+};
+
 const showJianghuMarket = ref(false), jianghuRows = ref([]);
 const jianghuList = ref((() => { try { const saved=JSON.parse(localStorage.getItem('xyzw_jianghu_list_v1')||'[]'); return saved.length ? normalizeMarketList(saved) : []; } catch { return []; } })());
 const saveJianghuList = () => {
@@ -7065,7 +7049,7 @@ const {
 } = tasksItem;
 
 const tasksDungeon = createTasksDungeon(createTaskDeps());
-const { batchbaoku13, batchbaoku45, batchmengjing, batchBuyDreamItems } =
+const { batchmengjing, batchBuyDreamItems } =
   tasksDungeon;
 
 const tasksArena = createTasksArena(createTaskDeps());

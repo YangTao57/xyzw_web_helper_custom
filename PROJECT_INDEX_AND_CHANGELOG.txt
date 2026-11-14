@@ -1,7 +1,25 @@
 ﻿xyzw_web_helper_custom 维护导航与历史台账
-最近整理：2026-11-12（北京时间） | DAILY_BLACK_MARKET_LIMIT_TEST_20261112
-业务输入：GitHub main / 859000b394d1201b8391c07daa6f15eecfd4197f。
+最近整理：2026-11-14（北京时间） | PHOENIX_ARENA_WEEK_CLEANUP
+业务输入：GitHub main / 34b0b84313a07bc05834618c33a1d004d845bfde + patch_phoenix_daily10_20261113.py + patch_phoenix_daily10_fix_20261114.py。
 查现状：docs/CURRENT_STATE.md；查代码：docs/MODULE_MAP.md；查未做事项：docs/TODO.md；查流程：docs/MAINTENANCE.md。
+
+[2026-11-14] PHOENIX_ARENA_WEEK_CLEANUP
+输入：上一版凤仪祈愿修复补丁已应用。竞技场前置改为只挑战1次，当前阵容、逐账号读取battleVersion、回读进度和持久化未决保护；不再调用完整日常。祈愿仍每日累计10抽、每请求回包后等待1秒。
+周福利：复用北京时间getActivityCycle，黑市仅生成活动5/9，宝箱仅7；招募周不生成这些领取项。服务端免费/奖励/期次核验不变。
+移除宝库批量/单号入口、任务注册/函数/开放状态、BossTower组件及专用协议事件；旧定时加载和导入自动移除旧项、保留其他步骤，空计划禁用。梦境、普通塔、怪异塔保留。
+实服：用户两号竞技场分别0→1；测试1十连0→10，测试2单抽9次1→10；各剩9券；同日再运行均零挑战/零抽奖/零新增领奖。单抽间隔10.226–16.152秒，无操作过快。实验时缺战斗版本曾拒绝200750，最终动态读取版本后成功；不将该实验请求记为成功战斗。
+验证：585项离线测试、维护检查和生产构建；安装器新增删除文件的备份恢复，LF/CRLF/BOM/无末尾换行、重复执行、冲突零写入、故障回滚。实服记录脱敏；回放仅重建被追踪器引用修改的两类领奖状态映射，其余请求、进度和回执来自实服，详见fixture.provenance。
+交付：patch_phoenix_arena_week_cleanup_20261114.py；--check、--apply/无参数、--restore。未提交、推送或部署。
+
+[2026-11-14] PHOENIX_DAILY_ARENA_FREE_WEEK_FIX
+增量输入：上述Git基线加上一版凤仪祈愿补丁。祈愿请求回包后等待1000ms；活动竞技场未完成时，当前账号先补一轮日常并临时启用竞技场，回读达标才继续。其余日常配置保留，不循环补做。
+共享DailyTaskRunner新增金砖商店200、江湖黑市500免费福利；保留宝箱周活动7。新增活动5/9均核验价格0/限领1/奖励/期次与领取后状态，独立未决保护。用户日志余额11348→11548→12048。
+文件：src/utils/batch/phoenixPrayer.js、tasksPhoenixPrayer.js、src/utils/dailyTaskRunner.js、src/views/BatchDailyTasks.vue；相关测试/脱敏样例、CURRENT_STATE/MODULE_MAP/TODO及本台账同步。
+验证：维护检查、578项离线回归、生产构建；补丁LF/CRLF/BOM/无末尾换行、冲突零写入、重复应用、字节恢复与故障回滚。未新增实服请求，未提交、推送或部署；现场限频与新流程验收见TODO-013。
+交付：patch_phoenix_daily10_fix_20261114.py；--check预检、--apply或无参数应用、--restore恢复到上一版凤仪祈愿。
+
+[2026-11-13] PHOENIX_PRAYER_DAILY10
+批量日常新增凤仪祈愿独立手动入口，本期当日最多10抽。入口及验证见 docs/MODULE_MAP.md。实服单号点卯、10抽、领奖后余7券，同日重复0抽。跨期配置与赤羽兑换见 TODO-013。
 
 [2026-11-12] DAILY_BLACK_MARKET_LIMIT_TEST_20261112
 输入：GitHub main / 859000b394d1201b8391c07daa6f15eecfd4197f。

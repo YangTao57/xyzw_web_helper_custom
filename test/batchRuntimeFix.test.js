@@ -1,3 +1,4 @@
+import { getActivityCycle } from "../src/utils/autoSchedule/activityCycle.js";
 import * as hangUpWorkflow from "../src/utils/batch/hangUpWorkflow.js";
 import { getVerificationMetadata } from "../src/utils/batch/taskResult.js";
 import { createBottleTaskContext, runBottleAction } from "../src/utils/batch/bottleWorkflow.js";
@@ -74,7 +75,7 @@ function executorHarness(callbacks, initialStopped = false) {
     buildBatchDailyPushReport: v => v, acquireTaskPreemption: async () => null, verifyTaskDependencies: async () => true,
     selectedTokens: { value: [] }, shouldStop: { value: initialStopped }, isRunning: { value: false }, scheduledExecutionActive: { value: false },
     tokenStore: { closeWebSocketConnectionAsync: async () => {} }, releasePreemptionLease: async () => {}, addLog: () => {},
-    isAutoTaskOpen: () => true, isbaokuActivityOpen: { value: true }, ismengjingActivityOpen: { value: true },
+    isAutoTaskOpen: () => true, ismengjingActivityOpen: { value: true },
     isCarActivityOpen: { value: true }, isarenaActivityOpen: { value: true }, isWeirdTowerActivityOpen: { value: true },
     resolveScheduledTaskFunction: (name, opts) => async () => { await callbacks[name](deps); opts.tokenStatusRef.value['1'] = 'completed'; },
     enqueuePushPlusNotification: async () => ({ status: 'disabled' }) };
@@ -100,7 +101,7 @@ function dailyHarness(stopOnCommand, rejectRewards = false) {
   const source = readFileSync(new URL('../src/utils/dailyTaskRunner.js', import.meta.url), 'utf8')
     .replace(/^import[\s\S]*?;\s*/gm, '').replace('export class DailyTaskRunner', 'class DailyTaskRunner');
   class Thursday extends Date { constructor(...args) { super(...(args.length ? args : ['2026-10-15T12:00:00+08:00'])); } getDay() { return 4; } }
-  const injected = { ...fastHangUp, createBottleTaskContext, runBottleAction: opts => runBottleAction({ ...opts, delay: async () => {} }), dailyConnectionFailure, markDailyConnectionError, ...unlocks, dailyDreamPreflight: r => dailyDreamPreflight(r, new Thursday().getTime()), getDreamRound: () => getDreamRound(new Thursday().getTime()), useTokenStore: () => {}, extractDreamBattleTeam: () => ({ 0: 107 }), Date: Thursday };
+  const injected = { getActivityCycle, ...fastHangUp, createBottleTaskContext, runBottleAction: opts => runBottleAction({ ...opts, delay: async () => {} }), dailyConnectionFailure, markDailyConnectionError, ...unlocks, dailyDreamPreflight: r => dailyDreamPreflight(r, new Thursday().getTime()), getDreamRound: () => getDreamRound(new Thursday().getTime()), useTokenStore: () => {}, extractDreamBattleTeam: () => ({ 0: 107 }), Date: Thursday };
   const Runner = new Function(...Object.keys(injected), source+';return DailyTaskRunner;')(...Object.values(injected));
   let stopped = false; const commands = [], logs = [];
   const tokenStore = { gameTokens: [{ id: 'A' }], sendGetRoleInfo: async () => ({ role: { levelId: 1000, dailyTask: { complete: Object.fromEntries(Array.from({length:20},(_,i)=>[i,-1])) } } }),
@@ -117,8 +118,8 @@ function dailyHarness(stopOnCommand, rejectRewards = false) {
 }
 test('three requested daily errors are skipped, not failed, and remaining rewards continue', async () => {
   const h = dailyHarness(null, true); const result = await h.run();
-  assert.equal(result.taskResults.filter(t => t.status === "skipped" && t.name !== "领取宝箱周免费福利").length, 3);
-  assert.equal(result.taskResults.find(t => t.name === "领取宝箱周免费福利").status, "skipped"); assert.equal(result.failedCount, 0); assert.equal(result.warningCount, 0);
+  assert.equal(result.taskResults.filter(t => t.status === "skipped" && !["领取宝箱周免费福利", "领取金砖商店免费福利", "领取江湖黑市免费福利"].includes(t.name)).length, 3);
+  for (const task of result.taskResults.filter(t => /免费福利/.test(t.name))) assert.equal(task.status, "skipped"); assert.equal(result.failedCount, 0); assert.equal(result.warningCount, 0);
   assert.ok(h.commands.includes('task_claimdailyreward')); assert.equal(h.logs.some(l => l.type === 'error'), false);
 });
 test('daily runner stops at next command boundary and only reads/restores team for cleanup', async () => {

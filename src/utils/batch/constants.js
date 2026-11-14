@@ -48,8 +48,6 @@ export const availableTasks = [
   { label: "批量招募", value: "batchRecruit" },
   { label: "批量兑换码", value: "batchRedeemCodes" },
   { label: "同步黑市采购清单", value: "store_syncpurchaseconfig" },
-  { label: "一键宝库前3层", value: "batchbaoku13" },
-  { label: "一键宝库4,5层", value: "batchbaoku45" },
   { label: "一键梦境", value: "batchmengjing" },
   { label: "盐场参与一次", value: "batchSaltOnce" }, // SALT_SCHEDULE_V1
   { label: "营地空投保底（周二至周四）", value: "batchCampChallengePet" },

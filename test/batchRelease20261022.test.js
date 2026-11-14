@@ -1,3 +1,4 @@
+import { getActivityCycle } from "../src/utils/autoSchedule/activityCycle.js";
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -14,7 +15,7 @@ const read = p => readFileSync(new URL('../src/' + p, import.meta.url), 'utf8');
 const strip = s => s.replace(/^import\s[\s\S]*?from\s*["'][^"']+["'];\s*/gm, '').replace(/export (class|function|const)/g, '$1');
 const fastHang = Object.fromEntries(Object.entries(hang).map(([key,fn]) => [key,key.startsWith('run') ? opts => fn({...opts,delay:async()=>{}}) : fn]));
 const NOW = Date.parse('2026-10-22T12:00:00+08:00');
-const injected = {...fastHang,...results,...connection,...unlocks,createBottleTaskContext,
+const injected = {getActivityCycle,...fastHang,...results,...connection,...unlocks,createBottleTaskContext,
   runBottleAction:opts=>runBottleAction({...opts,delay:async()=>{}}),useTokenStore:()=>{},extractDreamBattleTeam:()=>({0:107}),
   dailyDreamPreflight:r=>dream.dailyDreamPreflight(r,NOW),getDreamRound:()=>dream.getDreamRound(NOW),
   setTimeout:cb=>{cb();return 0;},createWeirdTowerIntegrated:()=>({}),getTowerActId:()=>1,normalizeWeirdTowerMaxClimb:x=>x};

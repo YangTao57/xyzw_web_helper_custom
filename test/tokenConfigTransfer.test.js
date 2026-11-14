@@ -1,3 +1,4 @@
+import { removeRetiredTasks } from "../src/utils/batch/retiredActivities.js";
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -56,7 +57,7 @@ test('actual Vue import/export handlers round trip BIN and preserve existing bin
  const logs=[],savedSettings=new Map();
  const gameTokens={value:[token()]},scheduledTasks={value:[{id:'task',selectedTokens:['a']}]},groups={value:[{id:'group',name:'G',tokenIds:['a']}]};
  const settings=new Proxy({dreamPurchaseList:[],dreamPurchaseManualEnabled:false,dreamPurchaseBlackMarketEnabled:false},{get:(t,k)=>t[k]});
- const api={ref:v=>({value:v}),tokens:gameTokens,gameTokens,scheduledTasks,tokenGroups:groups,batchSettings:settings,autoConfig:{value:{batches:{A:{groupId:'group'}}}},
+ const api={removeRetiredTasks,ref:v=>({value:v}),tokens:gameTokens,gameTokens,scheduledTasks,tokenGroups:groups,batchSettings:settings,autoConfig:{value:{batches:{A:{groupId:'group'}}}},
   createTokenBinAccess:()=>db.access,useIndexedDB:()=>({}),exportTokenRecords,importTokenRecords,remapTokenIds,
   localStorage:{getItem:key=>key==='daily-settings:a'?'{}':null,setItem:(k,v)=>savedSettings.set(k,v)},
   message:Object.fromEntries(['success','warning','error'].map(k=>[k,s=>logs.push([k,s])])),

@@ -1,3 +1,4 @@
+import { getActivityCycle } from "../src/utils/autoSchedule/activityCycle.js";
 import * as hangUpWorkflow from "../src/utils/batch/hangUpWorkflow.js";
 import { getVerificationMetadata } from "../src/utils/batch/taskResult.js";
 import test from 'node:test';
@@ -68,7 +69,7 @@ test('failed restart is not retried by another button in the same chain',async()
 });
 const read=p=>readFileSync(new URL('../src/'+p,import.meta.url),'utf8');
 const strip=s=>s.replace(/^import\s[\s\S]*?from\s*["'][^"']+["'];\s*/gm,'').replace('export class DailyTaskRunner','class DailyTaskRunner');
-const deps={...fastHangUp,...unlocks,createBottleTaskContext,runBottleAction:fastAction,dailyConnectionFailure,markDailyConnectionError,useTokenStore:()=>{},extractDreamBattleTeam:()=>({0:107}),dailyDreamPreflight:r=>dailyDreamPreflight(r,NOW),getDreamRound:()=>getDreamRound(NOW),setTimeout:cb=>{cb();return 0;}};
+const deps={ getActivityCycle,...fastHangUp,...unlocks,createBottleTaskContext,runBottleAction:fastAction,dailyConnectionFailure,markDailyConnectionError,useTokenStore:()=>{},extractDreamBattleTeam:()=>({0:107}),dailyDreamPreflight:r=>dailyDreamPreflight(r,NOW),getDreamRound:()=>getDreamRound(NOW),setTimeout:cb=>{cb();return 0;}};
 const Runner=new Function(...Object.keys(deps),strip(read('utils/dailyTaskRunner.js'))+';return DailyTaskRunner;')(...Object.values(deps));
 function dailyHarness({context,complete=-1,failCommand,failError,disconnect=false,presetFailure=false}={}){
  const calls=[],logs=[],state=role(complete);let connected=true;
@@ -145,7 +146,7 @@ test('actual Vue scheduler forwards one fresh salt scope through all selected ta
  const start=vue.indexOf('const SCHEDULED_TERMINAL_STATUSES'), collector=vue.slice(start,vue.indexOf('const createScopedScheduledTaskFunctions',start));
  const at=vue.indexOf('const executeScheduledTask ='),executor=vue.slice(at,vue.indexOf('// 注: boxTypeOptions',at));
  const contexts=[],states=[];
- const injected={getVerificationMetadata,createBottleTaskContext,tokens:{value:[{id:'A'}]},tokenStatus:{value:{}},availableTasks:[],summarizeEntries,buildBatchDailyPushReport:v=>v,acquireTaskPreemption:async()=>null,verifyTaskDependencies:async()=>true,selectedTokens:{value:[]},shouldStop:{value:false},isRunning:{value:false},scheduledExecutionActive:{value:false},tokenStore:{closeWebSocketConnectionAsync:async()=>{}},releasePreemptionLease:async()=>{},addLog(){},isAutoTaskOpen:()=>true,isbaokuActivityOpen:{value:true},ismengjingActivityOpen:{value:true},isCarActivityOpen:{value:true},isarenaActivityOpen:{value:true},isWeirdTowerActivityOpen:{value:true},enqueuePushPlusNotification:async()=>({status:'disabled'}),resolveScheduledTaskFunction:(name,opts)=>async()=>{contexts.push(opts.bottleTaskContext);opts.tokenStatusRef.value.A='completed';}};
+ const injected={getVerificationMetadata,createBottleTaskContext,tokens:{value:[{id:'A'}]},tokenStatus:{value:{}},availableTasks:[],summarizeEntries,buildBatchDailyPushReport:v=>v,acquireTaskPreemption:async()=>null,verifyTaskDependencies:async()=>true,selectedTokens:{value:[]},shouldStop:{value:false},isRunning:{value:false},scheduledExecutionActive:{value:false},tokenStore:{closeWebSocketConnectionAsync:async()=>{}},releasePreemptionLease:async()=>{},addLog(){},isAutoTaskOpen:()=>true,ismengjingActivityOpen:{value:true},isCarActivityOpen:{value:true},isarenaActivityOpen:{value:true},isWeirdTowerActivityOpen:{value:true},enqueuePushPlusNotification:async()=>({status:'disabled'}),resolveScheduledTaskFunction:(name,opts)=>async()=>{contexts.push(opts.bottleTaskContext);opts.tokenStatusRef.value.A='completed';}};
  const run=new Function(...Object.keys(injected),collector+executor+';return executeScheduledTask;')(...Object.values(injected));
  for(const autoWeekly of [true,false])await run({name:'t',selectedTokens:['A'],selectedTasks:['startBatch','resetBottles','batchlingguanzi']},{scheduled:true,autoWeekly,onResult:r=>states.push(r)});
  assert.equal(contexts.length,6);assert.equal(contexts[0],contexts[1]);assert.equal(contexts[1],contexts[2]);assert.notEqual(contexts[0],contexts[3]);assert.equal(contexts[0].dailyGoal,true);assert.ok(states.every(r=>r.status==='completed'));

@@ -9,29 +9,29 @@ const source = raw.replace(/^import\s[\s\S]*?from\s*["'][^"']+["'];\s*/gm, '').r
 const NOW = Date.parse('2026-11-07T00:12:00+08:00');
 class Clock extends Date { static now() { return NOW; } }
 function storage() { const values = new Map(); return {getItem:k=>values.get(k)??null,setItem:(k,v)=>values.set(k,v),removeItem:k=>values.delete(k),values}; }
-function harness({ mutate, used = 0, fail, store = storage(), afterUsed = 1, stopOnClaim = false, missingReward = false, locks } = {}) {
+function harness({ selectedFixture = fixture, activityId = 7, clock = Clock, mutate, used = 0, fail, store = storage(), afterUsed = 1, stopOnClaim = false, missingReward = false, locks } = {}) {
   const calls = []; let stopped = false, closed = 0;
-  const catalog = structuredClone(fixture.activity); catalog.myStoreInfo['7'].complete = used ? {'0':used} : {};
+  const catalog = structuredClone(selectedFixture.activity); catalog.myStoreInfo[activityId].complete = used ? {'0':used} : {};
   mutate?.(catalog);
   const globals = {localStorage:store,navigator:locks?{locks}:undefined};
-  const Runner = new Function('dailyConnectionFailure', 'Date', 'globalThis', source+';return DailyTaskRunner;')(dailyConnectionFailure,Clock,globals);
+  const Runner = new Function('dailyConnectionFailure', 'Date', 'globalThis', source+';return DailyTaskRunner;')(dailyConnectionFailure,clock,globals);
   const runner = Object.create(Runner.prototype);
   const send = async (id,cmd,params) => {
     calls.push({cmd,params}); const count = calls.filter(c=>c.cmd==='activity_get').length;
     const error = fail?.(cmd,count); if(error) throw error;
     if(cmd==='activity_get') {
       const activity = structuredClone(catalog);
-      if(count>1)activity.myStoreInfo['7'].complete = {'0':afterUsed};
+      if(count>1)activity.myStoreInfo[activityId].complete = {'0':afterUsed};
       return {activity};
     }
-    if(cmd==='activity_buystoregoods') { if(stopOnClaim) stopped=true; return {reward:missingReward?[]:fixture.reward}; }
+    if(cmd==='activity_buystoregoods') { if(stopOnClaim) stopped=true; return {reward:missingReward?[]:selectedFixture.reward}; }
     throw new Error('Unexpected command '+cmd);
   };
   runner.tokenStore = {sendMessageWithPromise:send,closeWebSocketConnectionAsync:async()=>{closed++;},getWebSocketStatus:()=> 'connected'};
   runner.checkCancelled = () => { if(stopped)throw Object.assign(new Error('stopped'),{stopped:true}); };
   runner.executeGameCommand = (id,cmd,params) => {runner.checkCancelled();return send(id,cmd,params);};
   runner.log = () => {};
-  return {calls,store,runner,closed:()=>closed,run:()=>runner.claimBoxWeekBenefit('A',{roleId:501}),writes:()=>calls.filter(c=>c.cmd==='activity_buystoregoods')};
+  return {calls,store,runner,closed:()=>closed,run:()=>runner.claimBoxWeekBenefit('A',{roleId:501},activityId),writes:()=>calls.filter(c=>c.cmd==='activity_buystoregoods')};
 }
 test('captured free catalog: one claim, matching reward and readback; next run skips',async()=>{
  const h=harness();assert.equal((await h.run()).taskStatus,'completed');assert.deepEqual(h.writes().map(c=>c.params),[{activityId:7,goodsIndex:0,buyNum:1}]);assert.equal(h.store.values.size,0);
@@ -68,4 +68,24 @@ test('/tokens keeps public import params and layout, and disposes task caches as
  assert.equal(target.name,'TokenImport');assert.equal(target.meta.requiresToken,false);assert.equal(target.matched[0].name,'DefaultLayout');assert.deepEqual(target.matched.at(-1).props.default(target),{token:'placeholder',name:'test',server:'7',wsUrl:'wss://example.invalid',api:'https://example.invalid',auto:true});
  const layout=readFileSync(new URL('../src/layout/DefaultLayout.vue',import.meta.url),'utf8');const body=layout.match(/const cachedViewNames = computed\(\(\) => \{([\s\S]*?)\n\}\);/)[1];const included=new Function('route',body);
  assert.deepEqual(included({name:'TokenImport'}),[]);assert.deepEqual(included({name:'BatchDailyTasks'}),['BatchDailyTasks','PushingLevels']);assert.deepEqual(included({name:'MessageTest'}),['BatchDailyTasks']);
+});
+
+test('金砖商店200与江湖黑市500使用各自免费目录、已领记录和独立防重键', async()=>{
+ const captured=JSON.parse(readFileSync(new URL('./fixtures/freeWeekBenefit-20261114.json',import.meta.url),'utf8'));
+ class MarketClock extends Date {static now(){return Date.parse('2026-11-14T10:00:00+08:00');}}
+ const shared=storage();
+ for(const activityId of [5,9]) {
+   const opts={activityId,selectedFixture:captured.benefits[activityId],clock:MarketClock};
+   const h=harness(opts);assert.equal((await h.run()).taskStatus,'completed');
+   assert.deepEqual(h.writes().map(c=>c.params),[{activityId,goodsIndex:0,buyNum:1}]);
+   const already=harness({...opts,used:1});assert.equal((await already.run()).taskStatus,'skipped');assert.equal(already.writes().length,0);
+   for(const mutate of [a=>a.activity[0].data.goodsList[0].price=1,a=>a.activity[0].data.goodsList[0].rewardList[0].value=999,a=>delete a.myStoreInfo[activityId],a=>a.activity[0].data.buyType=2]) {
+     const invalid=harness({...opts,mutate});assert.equal((await invalid.run()).taskStatus,'warning');assert.equal(invalid.writes().length,0);
+   }
+   const timeout=harness({...opts,store:shared,fail:cmd=>cmd==='activity_buystoregoods'?Error('timeout'):null});await assert.rejects(timeout.run());
+   const retry=harness({...opts,store:shared});assert.equal((await retry.run()).taskStatus,'warning');assert.equal(retry.writes().length,0);
+   const unread=harness({...opts,afterUsed:0});assert.equal((await unread.run()).taskStatus,'warning');assert.equal(unread.store.values.size,1);
+ }
+ assert.equal(shared.values.size,2);
+ assert.equal(captured.benefits[5].diamond,11348+200);assert.equal(captured.benefits[9].diamond,11348+200+500);
 });

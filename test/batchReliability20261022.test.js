@@ -1,3 +1,4 @@
+import { getActivityCycle } from "../src/utils/autoSchedule/activityCycle.js";
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -110,7 +111,7 @@ test('hangup connection loss after reward sends no legacy claim and releases con
 });
 
 const NOW=Date.parse('2026-10-22T12:00:00+08:00');
-const runnerDeps={...fastHang,...unlocks,...connection,createBottleTaskContext,
+const runnerDeps={getActivityCycle,...fastHang,...unlocks,...connection,createBottleTaskContext,
   runBottleAction:opts=>runBottleAction({...opts,delay:async()=>{}}),
   dailyDreamPreflight:r=>dream.dailyDreamPreflight(r,NOW),getDreamRound:()=>dream.getDreamRound(NOW),
   useTokenStore:()=>{},extractDreamBattleTeam:()=>({0:107}),setTimeout:cb=>{cb();return 0;}};

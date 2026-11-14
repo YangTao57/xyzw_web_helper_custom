@@ -1,3 +1,4 @@
+import { getActivityCycle } from "../src/utils/autoSchedule/activityCycle.js";
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -75,7 +76,7 @@ function harness({ now = TUESDAY, reject, disconnect = false, batch = true, enab
   } };
   const fastHang = Object.fromEntries(Object.entries(hang).map(([name, fn]) =>
     [name, name.startsWith('run') ? opts => fn({ ...opts, delay: async () => {} }) : fn]));
-  const scope = { ...fastHang, ...bottle, ...connection, ...unlocks, ...dream,
+  const scope = { getActivityCycle, ...fastHang, ...bottle, ...connection, ...unlocks, ...dream,
     runBottleAction: opts => bottle.runBottleAction({ ...opts, delay: async () => {} }),
     useTokenStore: () => {}, extractDreamBattleTeam: () => ({ 0: 107 }),
     dailyDreamPreflight: r => dream.dailyDreamPreflight(r, now), getDreamRound: () => dream.getDreamRound(now),
@@ -109,8 +110,9 @@ test('actual runner handles all listed scenarios normally without replay or losi
   const h = harness({ reject: allNormal }), r = await h.run();
   assert.equal(r.warningCount, 0); assert.equal(r.verificationCount, 0); assert.equal(r.failedCount, 0);
   assert.equal(r.aborted, false); assert.equal(r.unexecutedCount, 0);
-  assert.equal(h.calls.filter(c => c.cmd === 'activity_get').length, 1);
-  assert.equal(r.taskResults.find(t => t.name === '领取宝箱周免费福利').status, 'skipped');
+  const expectedBenefits=getActivityCycle(TUESDAY).type==='blackMarket'?['领取金砖商店免费福利','领取江湖黑市免费福利']:getActivityCycle(TUESDAY).type==='box'?['领取宝箱周免费福利']:[];
+  assert.equal(h.calls.filter(c => c.cmd === 'activity_get').length, expectedBenefits.length);
+  for (const name of expectedBenefits) assert.equal(r.taskResults.find(t => t.name === name).status, 'skipped');
   assert.equal(r.completedCount + r.skippedCount, r.totalTasks);
   assert.equal(h.waits.filter(ms => ms === 29).length, r.totalTasks);
   for (const cmd of ['task_claimdailyreward', 'task_claimweekreward', 'gacha_drawreward']) {
@@ -198,4 +200,19 @@ test('real runner -> Vue wrapper -> scheduled console and PushPlus yields a norm
   assert.match(summary.message, /普通警告0，待核验0，异常0/);
   assert.match(report.content, /确认完成 1/); assert.match(report.content, /普通警告 0｜待核验 0｜部分异常 0｜失败 0/);
   assert.doesNotMatch(report.content, /fixture server response|执行结果未确认/);
+});
+
+test('本周福利按北京时间轮换选择：黑市周不会生成或执行宝箱周领取',async()=>{
+ for(const [date,expected] of [
+  ['2026-11-14',['领取金砖商店免费福利','领取江湖黑市免费福利']],
+  ['2026-11-21',[]],['2026-11-28',['领取宝箱周免费福利']],
+  ['2026-11-13T11:59:59', ['领取宝箱周免费福利']],
+  ['2026-11-13T12:00:00', ['领取金砖商店免费福利','领取江湖黑市免费福利']],
+ ]) {
+  const now=Date.parse((date.includes('T')?date:date+'T12:00:00')+'+08:00');
+  const h=harness({now}),r=await h.run();
+  assert.deepEqual(r.taskResults.filter(t=>/免费福利/.test(t.name)).map(t=>t.name),expected);
+  assert.equal(h.calls.filter(c=>c.cmd==='activity_get').length,expected.length);
+  assert.ok(!h.calls.some(c=>c.cmd==='activity_buystoregoods'));
+ }
 });

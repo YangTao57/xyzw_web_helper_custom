@@ -1,3 +1,4 @@
+import { getActivityCycle } from "./autoSchedule/activityCycle.js";
 import { runDailyBlackMarket, MARKET_LIST_STAGE } from "./batch/dailyBlackMarket.js";
 import { runHangUpShare, runHangUpAddTime, runHangUpLegacy } from "./batch/hangUpWorkflow.js";
 import { createBottleTaskContext, runBottleAction } from "./batch/bottleWorkflow.js";
@@ -146,8 +147,18 @@ export class DailyTaskRunner {
     }
   }
 
-  // Activity 7 / goods 0: verified free box-week benefit. No local reset schedule.
-  async claimBoxWeekBenefit(tokenId, roleData) {
+  // Verified free goods only; use each server activity window and claim record.
+  async claimBoxWeekBenefit(tokenId, roleData, activityId = 7) {
+    const benefits = {
+      7: { name: "宝箱周福利", prefix: "box-week-benefit", buyType: 1,
+        rewards: [[3, 1022, 100], [3, 2002, 10]], description: "白玉×100、青铜宝箱×10" },
+      5: { name: "金砖商店免费福利", prefix: "diamond-store-benefit", buyType: 1,
+        rewards: [[2, 2, 200]], description: "金砖×200" },
+      9: { name: "江湖黑市免费福利", prefix: "jianghu-free-benefit", buyType: 3,
+        rewards: [[2, 2, 500]], description: "金砖×500" },
+    };
+    const benefit = benefits[activityId];
+    if (!benefit) throw new Error("未核验的免费活动编号");
     const result = (taskStatus, detail) => ({ taskStatus, detail,
       ...(taskStatus === "warning" ? { verificationRequired: true, verificationDetails: [detail] } : {}) });
     const warn = detail => result("warning", detail);
@@ -158,23 +169,22 @@ export class DailyTaskRunner {
     };
     const timeValue = value => value instanceof Date ? value.getTime()
       : typeof value === "string" ? Date.parse(value) : value;
-    const rewardsMatch = rewards => Array.isArray(rewards) && rewards.length === 2
-      && rewards.every(r => r.type === 3 && (r.ext == null || r.ext === 0))
-      && rewards.some(r => r.itemId === 1022 && r.value === 100)
-      && rewards.some(r => r.itemId === 2002 && r.value === 10);
+    const rewardsMatch = rewards => Array.isArray(rewards) && rewards.length === benefit.rewards.length
+      && benefit.rewards.every(([type, itemId, value]) => rewards.some(r => r.type === type
+        && r.itemId === itemId && r.value === value && (r.ext == null || r.ext === 0)));
     const inspect = response => {
       const activity = unwrap(response)?.activity;
       if (!Array.isArray(activity?.activity)) throw new Error("活动目录缺失");
-      const matches = activity.activity.filter(a => a.id === 7);
+      const matches = activity.activity.filter(a => a.id === activityId);
       if (!matches.length) return null;
       if (matches.length !== 1) throw new Error("活动目录重复");
       const active = matches[0], start = timeValue(active.openTime), end = timeValue(active.endTime);
       if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || end <= start) throw new Error("活动时间无效");
       if (Date.now() < start || Date.now() >= end) return null;
       const good = active.data?.goodsList?.[0];
-      if (active.type !== 4 || active.data?.buyType !== 1 || !good || good.price !== 0
+      if (active.type !== 4 || active.data?.buyType !== benefit.buyType || !good || good.price !== 0
         || good.limit !== 1 || !rewardsMatch(good.rewardList)) throw new Error("免费商品价格、限领或奖励发生变化");
-      const complete = activity.myStoreInfo?.["7"]?.complete;
+      const complete = activity.myStoreInfo?.[activityId]?.complete;
       if (!complete || typeof complete !== "object" || Array.isArray(complete)) throw new Error("领取记录缺失");
       const used = Object.hasOwn(complete, "0") ? complete["0"] : 0;
       if (!Number.isSafeInteger(used) || used < 0 || used > 1) throw new Error("领取次数无效");
@@ -185,41 +195,41 @@ export class DailyTaskRunner {
       try { current = inspect(await this.executeGameCommand(tokenId, "activity_get", {}, "")); }
       catch (error) {
         if (error?.stopped || dailyConnectionFailure(error, this.tokenStore, tokenId)) throw error;
-        return warn(`宝箱周福利未执行：${error.message}`);
+        return warn(`${benefit.name}未执行：${error.message}`);
       }
-      if (!current) return result("skipped", "宝箱周活动未开放，跳过");
-      if (!Number.isSafeInteger(roleId) || roleId <= 0) return warn("角色身份缺失，未领取宝箱周福利");
-      const key = `box-week-benefit:pending:${roleId}:${current.start}`;
+      if (!current) return result("skipped", `${benefit.name}活动未开放，跳过`);
+      if (!Number.isSafeInteger(roleId) || roleId <= 0) return warn(`角色身份缺失，未领取${benefit.name}`);
+      const key = `${benefit.prefix}:pending:${roleId}:${current.start}`;
       let storage;
       try { storage = globalThis.localStorage; }
-      catch { return warn("无法读取防重复记录，未领取宝箱周福利"); }
+      catch { return warn(`无法读取防重复记录，未领取${benefit.name}`); }
       if (current.used >= 1) {
         try { storage?.removeItem(key); } catch { /* the server has confirmed the claim */ }
-        return result("skipped", "宝箱周免费福利已领取，跳过");
+        return result("skipped", `${benefit.name}已领取，跳过`);
       }
       try {
         if (!storage) throw new Error("storage unavailable");
-        if (storage.getItem(key)) return warn("上次宝箱周福利结果待核验，本次未重发；请核对游戏内领取状态");
+        if (storage.getItem(key)) return warn(`上次${benefit.name}结果待核验，本次未重发；请核对游戏内领取状态`);
         this.checkCancelled();
         // Persist before sending; failed/late replies never trigger another claim.
-        const marker = JSON.stringify({ at: Date.now(), activityId: 7, goodsIndex: 0 });
+        const marker = JSON.stringify({ at: Date.now(), activityId, goodsIndex: 0 });
         storage.setItem(key, marker);
         if (storage.getItem(key) !== marker) throw new Error("storage write failed");
       } catch (error) {
         if (error?.stopped) throw error;
-        return warn("无法保存防重复记录，未领取宝箱周福利");
+        return warn(`无法保存防重复记录，未领取${benefit.name}`);
       }
       let reply;
       try {
-        reply = await this.executeGameCommand(tokenId, "activity_buystoregoods", { activityId: 7, goodsIndex: 0, buyNum: 1 }, "");
+        reply = await this.executeGameCommand(tokenId, "activity_buystoregoods", { activityId, goodsIndex: 0, buyNum: 1 }, "");
         // Once sent, complete the readback even if the user has pressed stop.
         const after = inspect(await this.tokenStore.sendMessageWithPromise(tokenId, "activity_get", {}, 8000));
         if (!after || after.start !== current.start || after.used !== 1 || !rewardsMatch(unwrap(reply)?.reward)) {
-          return warn("宝箱周福利回包或领取记录未核实；已保留防重记录，不自动重发");
+          return warn(`${benefit.name}回包或领取记录未核实；已保留防重记录，不自动重发`);
         }
         try { storage.removeItem(key); } catch { /* next run can resolve from the server record */ }
-        this.log("宝箱周免费福利已核验：白玉×100、青铜宝箱×10", "success", true);
-        return result("completed", "已领取并回读确认：白玉×100、青铜宝箱×10");
+        this.log(`${benefit.name}已核验：${benefit.description}`, "success", true);
+        return result("completed", `已领取并回读确认：${benefit.description}`);
       } catch (error) {
         // Closing clears any queued timed-out request. Keep the marker across reloads.
         try {
@@ -231,14 +241,14 @@ export class DailyTaskRunner {
         throw error;
       }
     };
-    const lockName = `box-week-benefit:${roleId || tokenId}`;
+    const lockName = `${benefit.prefix}:${roleId || tokenId}`;
     if (globalThis.navigator?.locks?.request) {
       return globalThis.navigator.locks.request(lockName, { ifAvailable: true }, lock =>
-        lock ? run() : result("skipped", "其他标签页正在核验宝箱周福利，跳过"));
+        lock ? run() : result("skipped", `其他标签页正在核验${benefit.name}，跳过`));
     }
     // Older browsers: in-process exclusion plus persistent uncertain-result protection.
     const running = DailyTaskRunner.boxBenefitRuns ||= new Set();
-    if (running.has(lockName)) return result("skipped", "该账号正在核验宝箱周福利，跳过");
+    if (running.has(lockName)) return result("skipped", `该账号正在核验${benefit.name}，跳过`);
     running.add(lockName);
     try { return await run(); } finally { running.delete(lockName); }
   }
@@ -768,11 +778,17 @@ export class DailyTaskRunner {
       });
     }
 
-    // 5. 免费活动
-    taskList.push({
-      name: "领取宝箱周免费福利",
-      execute: () => this.claimBoxWeekBenefit(tokenId, roleData),
-    });
+    // 5. 按现有北京时间周活动识别结果，只生成本周福利任务。
+    const benefitWeek = getActivityCycle(Date.now()).type;
+    if (benefitWeek === "box") {
+      taskList.push({ name: "领取宝箱周免费福利",
+        execute: () => this.claimBoxWeekBenefit(tokenId, roleData, 7) });
+    } else if (benefitWeek === "blackMarket") {
+      taskList.push({ name: "领取金砖商店免费福利",
+        execute: () => this.claimBoxWeekBenefit(tokenId, roleData, 5) });
+      taskList.push({ name: "领取江湖黑市免费福利",
+        execute: () => this.claimBoxWeekBenefit(tokenId, roleData, 9) });
+    }
 
     if (isTodayAvailable(statistics["artifact:normal:lottery:time"])) {
       for (let i = 0; i < 3; i++) {

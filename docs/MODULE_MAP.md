@@ -1,6 +1,6 @@
 # 功能定位与回归入口
 
-更新于 2026-11-12。每日黑市维护基线为 `859000b394d1201b8391c07daa6f15eecfd4197f`，路径相对于项目根目录。
+更新于 2026-11-14。业务输入为34b0b843加两版凤仪祈愿补丁，路径相对于项目根目录。
 
 本页为人工定位表。`maintenance/modules.json` 仅校验其中已登记的路径/测试组，不能保证整份Markdown自动同步；机器索引补齐见TODO-007。全部离线测试由 `pnpm test:unit` 自动枚举。
 
@@ -8,10 +8,12 @@
 
 | 功能 | 主要入口 | 边界 | 验证入口 |
 |---|---|---|---|
-| 界面统一/宝箱周免费福利 | `src/router/index.js`、`src/layout/DefaultLayout.vue`、`src/views/TokenImport/index.vue`、`src/components/Test/MessageTester.vue`、`src/utils/dailyTaskRunner.js` | 活动7商品0严格免费核验；已有周常领奖接口不变；Token入口保留公共访问 | `test/boxWeekBenefit.test.js`；`docs/ui-box-benefit-20261107.md` |
+| 界面统一/周活动免费福利 | `src/router/index.js`、`src/layout/DefaultLayout.vue`、`src/views/TokenImport/index.vue`、`src/components/Test/MessageTester.vue`、`src/utils/dailyTaskRunner.js` | 按北京时间识别周类型，仅生成本周活动7或5/9；商品0严格免费核验；已有周常领奖接口不变；Token入口保留公共访问 | `test/boxWeekBenefit.test.js`；`docs/ui-box-benefit-20261107.md` |
 | Token与配置工具栏 | `src/views/TokenImport/index.vue`、`src/views/BatchDailyTasks.vue` | 按钮换行、迁移独立行、折叠验证说明 | `docs/token-layout-help-20261106.md`；浏览器待验收 |
 | 批量页面与登记 | `src/views/BatchDailyTasks.vue`、`src/utils/batch/index.js`、`src/utils/batch/constants.js` | 页面仍有执行映射；新增按钮不等于已接入定时 | `pnpm test:unit` |
+| 下线活动兼容 | `src/utils/batch/retiredActivities.js`、`src/views/BatchDailyTasks.vue` | 加载/导入移除旧宝库项；其他任务保留，空计划禁用 | `test/retiredActivities.test.js` |
 | 每日黑市采购 | `src/utils/batch/dailyBlackMarket.js`、`src/utils/dailyTaskRunner.js`、`src/utils/batch/tasksStore.js`、`src/views/BatchDailyTasks.vue` | 4000关分流、本机整组限价（黄金鱼竿默认1999，整组2000跳过）、BON第0页省略字段、首刷与回包核对。服务器清单同步入口仍在 `tasksUpstreamExtras.js` | `node scripts/maintenance/test.mjs daily-market`；`test/dailyBlackMarket.test.js`覆盖限价边界 |
+| 凤仪祈愿 | `src/utils/batch/phoenixPrayer.js`、`tasksPhoenixPrayer.js`（同目录）、`src/views/BatchDailyTasks.vue` | 本期独立手动入口、当日上限10；竞技场未达标只挑战一次、当前账号战斗版本和未决保护；请求回包后间隔1秒；消费未决保护 | `node --test test/phoenixPrayer.test.js test/phoenixLive.test.js` |
 | 江湖黑市 | `src/utils/batch/jianghuMarket.js`、`src/utils/batch/tasksJianghuMarket.js`、`src/components/Batch/JianghuMarketModal.vue` | 活动9、整清单预算、本期目标份数、未决保护；手动专用 | `node --test test/jianghuMarket.test.js` |
 | 普通灯神计划/执行 | `src/utils/batch/genieChallengePlan.js`、`src/utils/batch/genieChallengePolicy.js`、`src/utils/batch/tasksGenieChallenge.js`、`src/components/Batch/GenieChallengeModal.vue` | 四国2/2/2/4、共享10次、首战核验；不改扫荡/深海/调度 | `pnpm test:unit`，关注 `test/geniePlan.test.js`、`test/genieChallenge.test.js` |
 | 灯神科技 | `src/utils/batch/genieTechnology.js` | 职业映射、置换、多套重建101–108、持久化恢复；不同于回退原多职业等级 | `test/genieTechnology.test.js` |

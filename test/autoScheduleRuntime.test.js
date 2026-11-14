@@ -1,3 +1,4 @@
+import { removeRetiredTasks } from "../src/utils/batch/retiredActivities.js";
 import { importTokenRecords, remapTokenIds } from '../src/utils/tokenRefreshSource.js';
 import { getVerificationMetadata } from "../src/utils/batch/taskResult.js";
 import { createBottleTaskContext, runBottleAction } from "../src/utils/batch/bottleWorkflow.js";
@@ -166,7 +167,7 @@ function actualExecutor(callbacks) {
     tokenStore: { closeWebSocketConnectionAsync: async () => {} },
     releasePreemptionLease: async () => {}, addLog: () => {},
     isAutoTaskOpen: () => true,
-    isbaokuActivityOpen: { value: true }, ismengjingActivityOpen: { value: true },
+    ismengjingActivityOpen: { value: true },
     isCarActivityOpen: { value: true }, isarenaActivityOpen: { value: true }, isWeirdTowerActivityOpen: { value: true },
     resolveScheduledTaskFunction: (name, opts) => async () => {
       await callbacks[name](opts); opts.tokenStatusRef.value["1"] = "completed";
@@ -247,7 +248,7 @@ test("实际旧配置导入保留已有计划，新增配置导入只合并缺�
   let content, reading; const saved = [], errors = [];
   const deps = {
     FileReader: class { readAsText() { reading = this.onload({ target: { result: JSON.stringify(content) } }); } },
-    configTransferBusy: { value: false }, importTokenRecords, remapTokenIds,
+    configTransferBusy: { value: false }, importTokenRecords, remapTokenIds, removeRetiredTasks,
     configBinAccess: { read: async () => null, write: async () => {}, remove: async () => {} },
     gameTokens: { value: [{ id: "1", token: "offline" }] }, scheduledTasks: { value: [{ id: "old" }] },
     tokenGroups: { value: [{ id: "a", name: "existing", tokenIds: ["1"] }] }, batchSettings: {},
