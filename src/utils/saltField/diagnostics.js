@@ -1,8 +1,8 @@
 import { openDB } from 'idb';
-import { navigationMap, neighbors, normalizePosition, targetLegal } from './model.js';
+import { navigationPlan } from './model.js';
 
-export const SALT_DIAGNOSTIC_VERSION = 'SALT_JSON_DIAGNOSTICS_20261107';
-const BASELINE = '22350ec0924b4dee1985caac44b585addbfe73fe';
+export const SALT_DIAGNOSTIC_VERSION = 'SALT_ROAD_CANDIDATES_20261114_R2';
+const BASELINE = 'e63cd59c9237c5154fc4923d5310f723eeef2652';
 const MAX_BYTES = 12 * 1024 * 1024;
 const MAX_EVENTS = 30000;
 const listeners = new Set();
@@ -162,10 +162,11 @@ export function battlefieldEvidence(battlefield, roleCodeId) {
   if (result.rolePresent) {
     result.self = battlefield.roles[String(roleCodeId)];
   }
-  // The map view also uses legionInfo.buildings/strongholdId. Preserve this
-  // independent ownership source without exporting club names or member lists.
-  if (battlefield.legionInfo && typeof battlefield.legionInfo === 'object') {
-    result.legionInfo = Object.fromEntries(Object.entries(battlefield.legionInfo).map(([id, legion]) => [id,
+  // Live packets use legions; retain the older legionInfo spelling too.
+  // Copy only map/ownership fields, never club names or member lists.
+  for (const field of ['legions', 'legionInfo']) {
+    if (!battlefield[field] || typeof battlefield[field] !== 'object') continue;
+    result[field] = Object.fromEntries(Object.entries(battlefield[field]).map(([id, legion]) => [id,
       legion == null ? null : Object.fromEntries(['id', 'strongholdId', 'buildings']
         .filter(key => Object.prototype.hasOwnProperty.call(legion, key)).map(key => [key, legion[key]]))]));
   }
@@ -173,35 +174,8 @@ export function battlefieldEvidence(battlefield, roleCodeId) {
 }
 
 // Read-only explanation. The runner still uses nearestTarget for decisions.
-export function explainSaltNavigation(role, buildings, excluded = []) {
+export function explainSaltNavigation(role, buildings, excluded = [], metadata = {}) {
   try {
-    const map = navigationMap(role, buildings), start = normalizePosition(role.position);
-    const queue = [{ ...start, path: [`${start.x}_${start.y}`] }], seen = new Set(queue[0].path);
-    const inspected = [], candidates = [];
-    for (let i = 0; i < queue.length; i++) {
-      for (const point of neighbors(queue[i])) {
-        const id = `${point.x}_${point.y}`, tile = map[id];
-        if (seen.has(id)) continue;
-        seen.add(id);
-        const reasons = [];
-        if (!tile) reasons.push('absent-or-deleted');
-        else {
-          if (!tile.liveConfirmed) reasons.push('not-in-dynamic-map');
-          if (![1, 2, 3, 5, 9].includes(tile.type)) reasons.push('type-missing-or-not-allowed');
-          if (tile.belongsLegionId == null) reasons.push('owner-missing-or-invalid');
-          if (tile.belongsLegionId === Number(role.legionID)) reasons.push('friendly');
-        }
-        if (excluded.includes(id)) reasons.push('previously-excluded');
-        const path = [...queue[i].path, id];
-        const legal = targetLegal(tile, role.legionID) && !excluded.includes(id);
-        inspected.push({ id, from: queue[i].path.at(-1), distance: path.length - 1,
-          tile, reasons, legal });
-        if (legal) candidates.push({ id, path, distance: path.length - 1, type: tile.type });
-        if (tile?.liveConfirmed && [1, 2, 3, 5, 9].includes(tile.type)
-          && tile.belongsLegionId === Number(role.legionID)) queue.push({ ...point, path });
-      }
-    }
-    return { start, legionID: role.legionID, inspected, candidates,
-      note: '只穿过动态确认的己方地块；同距离优先type=9；不把当前位置作为新目标' };
+    return navigationPlan(role, buildings, excluded, metadata);
   } catch (error) { return { error: error?.message || String(error) }; }
 }

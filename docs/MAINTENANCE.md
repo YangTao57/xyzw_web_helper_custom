@@ -2,6 +2,10 @@
 
 更新于 2026-11-12。本页记录项目维护与补丁流程。
 
+## 盐场候选据点补丁（2026-11-14）
+
+`patch_salt_road_candidates_20261114.py`（R2）输入为main `e63cd59c9237c5154fc4923d5310f723eeef2652`（包含凤仪祈愿/竞技场/周福利最新改进）。用户未应用旧版时，重新下载同名脚本后直接使用本版，无需先装R1。先`--check`、再`--apply`，按内容预检、自动备份与恢复；仅更改盐场4个运行模块及测试/管理文档，通用通信和其它活动业务保持原样。完成后`pnpm verify`并由用户自行构建部署。支持`--restore latest`或指定备份目录，保护安装后的额外编辑，不清空浏览器执行记录。诊断标识SALT_ROAD_CANDIDATES_20261114_R2；活动期验证与JSON导出见[salt-road-candidates-20261114.md](salt-road-candidates-20261114.md)。
+
 ## 每日黑市维护（2026-11-12实服修正版）
 
 基线为 `d6202fae8e951525478ed68d65bffcc3b30ca6cf`。在项目根目录运行 `python .\patch_daily_black_market.py --check`、`--apply`。用 `node scripts/maintenance/test.mjs daily-market` 回放脱敏样例并检查错误分支，`pnpm verify` 执行维护检查、全量离线测试和生产构建。回退运行 `python .\patch_daily_black_market.py --restore`。备份位于 `_patch_backups/daily_black_market_20261112/`。同一脚本支持干净基线或上一版完整每日黑市补丁，升级时核对全部目标的旧版哈希，备份当前字节；restore恢复到本次执行前的版本。已经提交其他SHA或目标有额外编辑时需按实际版本重新核对。

@@ -1,6 +1,6 @@
 # 功能定位与回归入口
 
-更新于 2026-11-14。业务输入为34b0b843加两版凤仪祈愿补丁，路径相对于项目根目录。
+更新于 2026-11-14。盐场输入为main e63cd59c（包含凤仪祈愿最终改进），路径相对于项目根目录。
 
 本页为人工定位表。`maintenance/modules.json` 仅校验其中已登记的路径/测试组，不能保证整份Markdown自动同步；机器索引补齐见TODO-007。全部离线测试由 `pnpm test:unit` 自动枚举。
 
@@ -26,7 +26,7 @@
 | 日常结果分类 | `src/utils/batch/dailyErrorPolicy.js`、`src/utils/batch/taskResult.js` | 错误规则按命令/参数限定，保留待核验 | `test/dailyNormalResponses.test.js`、`test/batchTerminalRuntime.test.js` |
 | 一键答题与领奖 | `src/stores/events/study.ts` 的 `runStudy`、`src/stores/events/role.ts`、`src/components/cards/StudyChallengeCard.vue`、`src/utils/batch/tasksHangUp.js`、`src/utils/studyQuestionsFromJSON.js`、`public/answer.json` | 按账号/连接预检、严格查题和异常诊断、独立领奖回读 | `node scripts/maintenance/test.mjs study` |
 | 页面日志/推送 | `src/utils/batch/logUtils.js`、`src/utils/pushPlusNotifier.js`、`src/views/BatchDailyTasks.vue` | 控制台详细、PushPlus摘要；版本标签和诊断导出见待办 | `test/batchConsole20261023.test.js`、`test/batchTable20261023.test.js` |
-| 盐场参与一次 | `src/utils/saltField/`、`src/utils/batch/tasksSaltOnce.js`、`src/components/Batch/SaltDiagnosticsPanel.vue` | 自动诊断JSON、最近3批；目标/执行策略保留，实服行军待验证 | `pnpm test:salt`（含saltJsonDiagnostics） |
+| 盐场参与一次 | `src/utils/saltField/`、`src/utils/batch/tasksSaltOnce.js`、`src/components/Batch/SaltDiagnosticsPanel.vue` | 地图13静态道路推导实时据点；R2同批同距离候选均衡与大本营核对日志；逐个尝试、未决防重、v3未提交受限恢复；最近3批JSON，实服待验收 | `pnpm test:salt`（含saltJsonDiagnostics） |
 | 盐场地图 | `src/views/LegionWar.vue`、`src/utils/legionWar.js` | 与参与一次任务分开，静态地图不能证明可达 | `pnpm test:salt` + 活动期验证 |
 | 积分开箱 | `src/utils/batch/boxPointsRuntime.js`、`src/utils/batch/tasksItem.js` | 库存核验、积分领奖、有限循环 | `pnpm test:boxes` |
 | 怪异塔综合 | `src/utils/batch/tasksWeirdTowerIntegrated.js`、`src/utils/batch/tasksTower.js` | 钥匙/合成/领奖/免费道具，保留原入口 | `pnpm test:unit` + 活动期证据 |
@@ -53,7 +53,7 @@
 | 宠物/玩具 | `docs/genie-pet-toy-20261028.md` | hp字段、库存、power及实测限制 |
 | 日常/领罐 | `docs/daily-normal-responses-20261025.md`、`docs/daily-bottle-order-20261026.md` | 分类规则、顺序和证据 |
 | 一键答题 | `docs/study-answer-20261030.md` | 题库数据审计、抓包事实、领奖门槛和待实服验证 |
-| 盐场 | `docs/salt-dynamic-evidence-20261024.md`、`docs/salt-once.md` | 动态证据与任务边界；旧导航见 `docs/salt-once-navigation-v2.md` |
+| 盐场 | `docs/salt-dynamic-evidence-20261024.md`、`docs/salt-once.md` | 最新候选策略见 `docs/salt-road-candidates-20261114.md`；其他文件为历史演进 |
 | 旧灯神版本 | `docs/genie-challenge-20261026.md`、`docs/genie-challenge-20261027.md`、`docs/genie-day-fix-20261027.md` | 历史原因，不覆盖当前默认值 |
 | 维护历史 | `docs/MAINTENANCE_VALIDATION.md`、`docs/history/` | 当时测试/安装记录，不当作新补丁验收 |
 

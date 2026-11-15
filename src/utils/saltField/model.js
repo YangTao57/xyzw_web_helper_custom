@@ -31,10 +31,24 @@ export function mergeBattlefield(snapshot, delta) {
       else snapshot[field][key] = { ...snapshot[field][key], ...value };
     }
   }
+  // Optional stronghold evidence only. Do not retain names/member lists or
+  // require this field for navigation: live packets may omit it in deltas.
+  for (const field of ['legions', 'legionInfo']) {
+    if (delta[field] === null) { snapshot[field] = {}; continue; }
+    if (!delta[field] || typeof delta[field] !== 'object') continue;
+    snapshot[field] ||= {};
+    for (const [key, value] of Object.entries(delta[field])) {
+      if (value === null) { delete snapshot[field][key]; continue; }
+      if (typeof value !== 'object' || Array.isArray(value)) continue;
+      const fields = Object.fromEntries(['id', 'strongholdId']
+        .filter(name => Object.prototype.hasOwnProperty.call(value, name)).map(name => [name, value[name]]));
+      snapshot[field][key] = { ...snapshot[field][key], ...fields };
+    }
+  }
 }
-// SALT_NAVIGATION_V3: render topology is not proof of server target eligibility.
-// Static cells remain visible to diagnostics only; no default ownership/type.
-export const NAVIGATION_VERSION = 3;
+// SALT_NAVIGATION_V4: map-13 roads propose routes; the server accepts the march.
+// Buildings still need live ownership. Roads are transit only, never attack targets.
+export const NAVIGATION_VERSION = 4;
 const baseMap = Object.fromEntries(roadPointList.map(tile => [tile.id, tile]));
 const integer = value => {
   if (typeof value !== 'number' && !(typeof value === 'string' && /^-?\d+$/.test(value))) return null;
@@ -64,7 +78,7 @@ const canonicalId = value => {
   const [x, y] = value.split('_').map(integer);
   return x == null || y == null ? null : `${x}_${y}`;
 };
-export function navigationMap(role, buildings) {
+export function navigationMap(role, buildings, metadata = {}) {
   const position = normalizePosition(role?.position);
   if (!position) throw new Error('角色坐标未确认');
   if (!buildings || typeof buildings !== 'object' || !Object.keys(buildings).length) {
@@ -81,6 +95,8 @@ export function navigationMap(role, buildings) {
   // A known current coordinate anchors the shipped topology. Unknown map layouts
   // can still use explicit live tiles, but never borrow unrelated static roads.
   const useStatic = Boolean(baseMap[idOf(position)]);
+  const useStaticRoads = useStatic && integer(metadata.legionWarMap) === 13
+    && (!metadata.mapName || metadata.mapName === 'legionWarMap');
   const ids = new Set([...Object.keys(live), ...(useStatic ? Object.keys(baseMap) : [])]);
   const map = {};
   for (const id of ids) {
@@ -91,50 +107,101 @@ export function navigationMap(role, buildings) {
     const type = dynamicType != null && dynamicType > 0 ? dynamicType : null;
     const owner = integer(dynamic?.belongsLegionId);
     map[id] = { id, type, belongsLegionId: owner, liveConfirmed: present,
-      staticType: base?.type ?? null, source: present ? 'live' : 'static-only' };
+      staticType: base?.type ?? null, source: present ? 'live' : 'static-only',
+      transitRoad: type === 9 || (!present && useStaticRoads && base?.type === 9) };
   }
   return map;
 }
 export function targetLegal(building, legionId) {
   const owner = integer(building?.belongsLegionId), legion = integer(legionId);
-  return Boolean(building?.liveConfirmed === true && [1, 2, 3, 5, 9].includes(integer(building.type))
+  return Boolean(building?.liveConfirmed === true && [1, 2, 3, 5].includes(integer(building.type))
     && owner != null && legion != null && legion > 0 && owner !== legion);
 }
-export function nearestTarget(role, buildings, excluded = []) {
+export function originEvidence(role, buildings, metadata = {}) {
+  const position = normalizePosition(role?.position), id = position && idOf(position), legionId = integer(role?.legionID);
+  const live = Object.fromEntries(Object.entries(buildings || {}).map(([key, tile]) => [canonicalId(key) || canonicalId(tile?.id), tile]));
+  const tile = live[id];
+  const ownStrongholds = Object.entries(live).filter(([, t]) => integer(t?.type) === 4
+    && integer(t?.belongsLegionId) === legionId).map(([key]) => key);
+  const reported = [];
+  for (const field of ['legions', 'legionInfo']) {
+    for (const [key, legion] of Object.entries(metadata[field] || {})) {
+      if (integer(key) !== legionId && integer(legion?.id) !== legionId) continue;
+      if (!Object.prototype.hasOwnProperty.call(legion || {}, 'strongholdId')) continue;
+      const strongholdId = canonicalId(legion.strongholdId);
+      reported.push({ field, strongholdId, valueValid: strongholdId !== null,
+        matchesCurrentPosition: strongholdId !== null && strongholdId === id,
+        matchesOwnedBase: strongholdId !== null && ownStrongholds.includes(strongholdId) });
+    }
+  }
+  return { source: 'role.position', positionId: id, legionId,
+    currentType: integer(tile?.type), currentOwner: integer(tile?.belongsLegionId),
+    atOwnStronghold: ownStrongholds.includes(id), ownStrongholds, reported,
+    strongholdEvidence: reported.length ? 'reported-see-comparison' : 'not-provided',
+    note: '当前角色坐标是寻路起点；大本营信息用于交叉核对，不因可选字段缺失或已离营而阻断' };
+}
+export function navigationPlan(role, buildings, excluded = [], metadata = {}) {
   const start = normalizePosition(role?.position);
   if (!start || !(integer(role?.legionID) > 0)) throw new Error('角色坐标或军团 ID 未确认');
-  const map = navigationMap(role, buildings), queue = [{ ...start, distance: 0 }];
+  const map = navigationMap(role, buildings, metadata), queue = [{ ...start, path: [idOf(start)] }];
   const seen = new Set([idOf(start)]), denied = new Set(excluded);
-  for (let i = 0; i < queue.length;) {
-    const layerEnd = queue.length, candidates = [];
-    for (; i < layerEnd; i++) {
-      for (const next of neighbors(queue[i])) {
-        const id = idOf(next), tile = map[id];
-        if (seen.has(id) || !tile) continue;
-        seen.add(id);
-        const distance = queue[i].distance + 1;
-        if (!denied.has(id) && targetLegal(tile, role.legionID)) {
-          candidates.push({ ...next, buildingId: id, distance, type: tile.type, source: tile.source });
-        }
-        if (tile.liveConfirmed && [1, 2, 3, 5, 9].includes(integer(tile.type)) && integer(tile.belongsLegionId) === integer(role.legionID)) {
-          queue.push({ ...next, distance });
-        }
+  const candidates = [], inspected = [];
+  for (let i = 0; i < queue.length; i++) {
+    for (const next of neighbors(queue[i])) {
+      const id = idOf(next), tile = map[id];
+      if (seen.has(id)) continue;
+      seen.add(id);
+      const path = [...queue[i].path, id], distance = path.length - 1;
+      const friendly = tile?.liveConfirmed && [1, 2, 3, 5].includes(tile.type)
+        && tile.belongsLegionId === Number(role.legionID);
+      const traversable = Boolean(tile?.transitRoad || friendly);
+      const legal = !denied.has(id) && targetLegal(tile, role.legionID);
+      const reasons = [];
+      if (!tile) reasons.push('absent-or-deleted');
+      else if (tile.transitRoad) reasons.push(tile.liveConfirmed ? 'live-road-transit' : 'static-road-transit');
+      else {
+        if (!tile.liveConfirmed) reasons.push('building-not-in-dynamic-map');
+        if (![1, 2, 3, 5].includes(tile.type)) reasons.push('type-missing-or-not-allowed');
+        if (tile.belongsLegionId == null) reasons.push('owner-missing-or-invalid');
+        if (friendly) reasons.push('friendly');
       }
+      if (denied.has(id)) reasons.push('previously-excluded');
+      inspected.push({ id, from: queue[i].path.at(-1), distance, tile, reasons, legal, traversable });
+      if (legal) candidates.push({ ...next, id, buildingId: id, distance, path,
+        type: tile.type, source: tile.source, belongsLegionId: tile.belongsLegionId,
+        routeSource: path.some(cell => map[cell]?.source === 'static-only') ? 'static-roads' : 'live',
+        reachability: 'pending-server' });
+      // Never traverse a neutral/enemy building to invent a more distant target.
+      if (traversable) queue.push({ ...next, path });
     }
-    // Same shortest path length: prefer an ordinary road over a scored building.
-    if (candidates.length) return candidates.sort((a, b) => Number(b.type === 9) - Number(a.type === 9))[0];
   }
+  candidates.sort((a, b) => a.distance - b.distance
+    || Number(b.belongsLegionId === -1) - Number(a.belongsLegionId === -1)
+    || a.x - b.x || a.y - b.y);
+  return { navigationVersion: NAVIGATION_VERSION, start, legionID: role.legionID,
+    origin: originEvidence(role, buildings, metadata),
+    mapId: metadata.legionWarMap ?? null, staticRoadsEnabled: Object.values(map).some(t => t.source === 'static-only' && t.transitRoad),
+    candidates, inspected, dynamicCount: Object.keys(buildings).length, mergedCount: Object.keys(map).length,
+    note: '道路只用于推导候选路径；候选为实时非己方据点；可达性由行军响应确认' };
+}
+export function nearestTarget(role, buildings, excluded = [], metadata = {}) {
+  const plan = navigationPlan(role, buildings, excluded, metadata);
+  if (plan.candidates.length) return plan.candidates[0];
+  const start = plan.start, map = navigationMap(role, buildings, metadata);
   const adjacent = neighbors(start).map(p => {
     const id = idOf(p), tile = map[id];
     return tile ? `${id}(${tile.source},type=${tile.type ?? '?'},归属=${tile.belongsLegionId ?? '?'})` : `${id}(无地块)`;
   }).join('、');
-  const error = new Error(`未找到动态地图确认且归属明确的可达目标；本轮未提交新行军/攻击；位置=${idOf(start)}，动态=${Object.keys(buildings).length}，合并=${Object.keys(map).length}；邻格：${adjacent}`);
+  const error = new Error(`未找到动态地图确认且归属明确的候选据点；本轮未提交新行军/攻击；位置=${idOf(start)}，动态=${plan.dynamicCount}，合并=${plan.mergedCount}，静态道路=${plan.staticRoadsEnabled ? '已启用' : '未启用'}；邻格：${adjacent}`);
   error.code = 'SALT_NO_TARGET';
   throw error;
 }
 export function canRecoverLegacyTargetFailure(record, role) {
-  // This narrowly scoped v1 recovery must not reset v2 rejected/uncertain runs.
-  if (!record || record.navigationVersion >= 2 || record.targetingRecoveryVersion >= 2
+  const legacy = record && (record.navigationVersion ?? 1) < 2 && !(record.targetingRecoveryVersion >= 2);
+  const blockedRoads = record?.navigationVersion === 3
+    && /^未找到动态地图确认且归属明确的可达目标；本轮未提交新行军\/攻击/.test(record.error || '');
+  // Only the known pre-march v1/v3 failures can recover once. Never erase a sent intent.
+  if (!record || (!legacy && !blockedRoads) || record.targetingRecoveryVersion >= NAVIGATION_VERSION
     || record.state !== 'failed' || record.attempts !== MAX_ATTEMPTS
     || record.teamReady !== true || record.teamApplied !== true
     || role?.state !== 'idle' || !positionValid(role.position)) return false;
@@ -142,15 +209,16 @@ export function canRecoverLegacyTargetFailure(record, role) {
   // explicitly rejected attack whose intent has since been cleared.
   if (record.target != null || record.marchIntentAt != null || record.marchStartedAt != null || record.marchAccepted
     || record.attackIntentAt != null || record.attackAcceptedAt != null || record.beforeAttack != null
-    || record.finishedAt != null || record.proof != null || record.excluded?.length) return false;
-  return record.error === '没有找到可达的非己方地块；未发送行军/攻击'
+    || record.finishedAt != null || record.proof != null || record.afterAttack != null
+    || record.excluded?.length || record.marchRejections?.length) return false;
+  return blockedRoads || record.error === '没有找到可达的非己方地块；未发送行军/攻击'
     || /(?:请求超时|timeout).*legion_getbattlefield/i.test(record.error || '');
 }
 // Six neighbors only, raw scalar fields at a shallow depth so debug sanitizing
 // preserves the evidence without logging the full battlefield or other players.
 export function navigationEvidence(role, buildings = {}, metadata = {}, excluded = []) {
   const position = normalizePosition(role?.position);
-  const map = position && Object.keys(buildings).length ? navigationMap(role, buildings) : {};
+  const map = position && Object.keys(buildings).length ? navigationMap(role, buildings, metadata) : {};
   const scalar = value => value === undefined ? '[缺失]' : value === null ? '[null]'
     : ['string', 'number', 'boolean'].includes(typeof value) ? value : `[${typeof value}]`;
   const live = {};
@@ -169,6 +237,7 @@ export function navigationEvidence(role, buildings = {}, metadata = {}, excluded
         rawId: scalar(raw?.id), rawType: scalar(raw?.type), rawOwner: scalar(raw?.belongsLegionId),
         rawKeys: raw && typeof raw === 'object' ? Object.keys(raw).slice(0, 12).join(',') : '',
         source: tile?.source ?? 'absent', staticType: tile?.staticType ?? null,
+        traversableRoad: Boolean(tile?.transitRoad),
         legal: targetLegal(tile, role?.legionID), excluded: excluded.includes(id) };
     }),
   };

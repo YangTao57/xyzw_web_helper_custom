@@ -31,15 +31,15 @@ test('missing or zero dynamic type cannot borrow unverified map geometry', () =>
       e => e.code === 'SALT_NO_TARGET');
   }
 });
-test('only confirmed friendly roads can be traversed to an explicit target', () => {
-  const buildings = { ...sparse, '8_5': { type: 9, belongsLegionId: 77 }, '9_5': { type: 9, belongsLegionId: -1 } };
+test('live roads are transit only and lead to a live building', () => {
+  const buildings = { ...sparse, '8_5': { type: 9, belongsLegionId: 77 }, '9_5': { type: 1, belongsLegionId: -1 } };
   const map = navigationMap(home, buildings);
   assert.equal(targetLegal(map['8_5'], 77), false);
   const target = nearestTarget(home, buildings);
   assert.equal(target.buildingId, '9_5'); assert.equal(target.distance, 2);
 });
 test('explicit deleted road is not resurrected from static geometry', () => {
-  const snapshot = { roles: {}, buildingData: { ...sparse, '8_5': { type: 9, belongsLegionId: -1 } }, marches: {} };
+  const snapshot = { roles: {}, buildingData: { ...sparse, '8_5': { type: 1, belongsLegionId: -1 } }, marches: {} };
   mergeBattlefield(snapshot, { buildingData: { '8_5': null } });
   assert.equal(snapshot.buildingData['8_5'], null);
   assert.equal(navigationMap(home, snapshot.buildingData)['8_5'], undefined);
@@ -55,12 +55,12 @@ test('unsupported dynamic type and explicit unknown ownership block a road', () 
   assert.equal(targetLegal(navigationMap(home, { ...sparse, '8_5': { belongsLegionId: null } })['8_5'], 77), false);
 });
 test('new map layout can use live tiles but cannot borrow unrelated static roads', () => {
-  const map = navigationMap({ ...home, position: { x: 100, y: 100 } }, { '99_100': { type: 9, belongsLegionId: -1 } });
+  const map = navigationMap({ ...home, position: { x: 100, y: 100 } }, { '99_100': { type: 1, belongsLegionId: -1 } });
   assert.equal(Object.keys(map).length, 1);
   assert.equal(nearestTarget({ ...home, position: { x: 100, y: 100 } }, map).buildingId, '99_100');
 });
 test('numeric string coordinates remain numbers on outgoing targets and arrival comparison', () => {
-  const target = nearestTarget({ ...home, position: { x: '7', y: '4' } }, { ...sparse, '8_5': { type: 9, belongsLegionId: -1 } });
+  const target = nearestTarget({ ...home, position: { x: '7', y: '4' } }, { ...sparse, '8_5': { type: 1, belongsLegionId: -1 } });
   assert.equal(target.x, 8); assert.equal(target.y, 5);
   assert.ok(arrived({ state: 'idle', position: { x: '8', y: '5' } }, target));
 });
@@ -69,9 +69,9 @@ test('no dynamic map or invalid IDs cannot trigger purely speculative movement',
   assert.throws(() => nearestTarget(home, { bad: {} }), /有效坐标/);
   assert.throws(() => nearestTarget(home, { '7_4': { id: '8_5' } }), /冲突/);
 });
-test('equal-distance candidates prefer ordinary roads, without preferring distant roads', () => {
+test('a road is never selected instead of an adjacent building', () => {
   const role = { ...home, position: { x: 100, y: 100 } };
-  assert.equal(nearestTarget(role, { '99_100': { type: 1, belongsLegionId: 88 }, '99_99': { type: 9, belongsLegionId: -1 } }).buildingId, '99_99');
+  assert.equal(nearestTarget(role, { '99_100': { type: 1, belongsLegionId: 88 }, '99_99': { type: 9, belongsLegionId: -1 } }).buildingId, '99_100');
 });
 test('no-target error carries bounded position/map/neighbor diagnostics', () => {
   assert.throws(() => nearestTarget(home, { ...sparse, '8_5': null }), error => error.code === 'SALT_NO_TARGET'
@@ -97,7 +97,7 @@ function scenario(record, rejectMarch = false) {
   const signal = new AbortController().signal, calls = [], role = structuredClone(home);
   let now = 100, marchedAt, target;
   const connect = async () => ({
-    battlefieldId: 'bf', roleCodeId: 'role', snapshot: { buildingData: { ...sparse, '8_5': { type: 9, belongsLegionId: -1 } } }, get role() { return role; }, close() {},
+    battlefieldId: 'bf', roleCodeId: 'role', snapshot: { buildingData: { ...sparse, '8_5': { type: 1, belongsLegionId: -1 } } }, get role() { return role; }, close() {},
     async refresh() {
       if (marchedAt && now >= marchedAt + 120000) Object.assign(role, { position: target, state: 'idle' });
       return role;
@@ -120,7 +120,7 @@ test('recovered account marches and attacks without redeploying; attack recheck 
   const h = scenario(oldFailure()), r = h.make(); await runSaltBatch([r], h.signal);
   assert.deepEqual(h.calls, ['war_startmarch', 'war_startattackbuilding']);
   assert.equal(r.record.state, 'completed'); assert.equal(r.record.legacyFailure.attempts, 3);
-  assert.equal(r.record.attempts, 1); assert.equal(r.record.targetingRecoveryVersion, 2);
+  assert.equal(r.record.attempts, 1); assert.equal(r.record.targetingRecoveryVersion, 4);
   await runSaltBatch([h.make()], h.signal); assert.equal(h.calls.length, 2);
 });
 test('repaired workflow still stops after three attempts and does not reset again on another click', async () => {

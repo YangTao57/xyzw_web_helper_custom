@@ -23,7 +23,7 @@ function harness(options = {}) {
       return { close, refresh, battlefieldId: 'bf1', roleCodeId: id,
         get role() { return roles[id]; },
         snapshot: { roles: {}, marches: {}, buildingData: {
-          '1_2': { type: 9, belongsLegionId: -1 }, '1_1': { type: 9, belongsLegionId: -1 }, '2_1': { type: 9, belongsLegionId: -1 },
+          '1_2': { type: 1, belongsLegionId: -1 }, '1_1': { type: 1, belongsLegionId: -1 }, '2_1': { type: 1, belongsLegionId: -1 },
         } },
         async send(cmd, params) {
           sent[id].push(cmd); events.push(`${cmd}:${id}`);
@@ -54,7 +54,7 @@ function harness(options = {}) {
 test('hex parity and nearest ordinary tile, excluding friendly/home/core', () => {
   assert.ok(neighbors({ x: 2, y: 2 }).some(p => p.x === 1 && p.y === 1));
   assert.ok(neighbors({ x: 3, y: 2 }).some(p => p.x === 2 && p.y === 3));
-  assert.equal(nearestTarget({ position: { x: 2, y: 2 }, legionID: 7 }, { '1_2': { type: 4, belongsLegionId: 8 }, '1_1': { type: 9, belongsLegionId: 7 }, '2_1': { type: 9, belongsLegionId: -1 } }).buildingId, '2_1');
+  assert.equal(nearestTarget({ position: { x: 2, y: 2 }, legionID: 7 }, { '1_2': { type: 4, belongsLegionId: 8 }, '1_1': { type: 9, belongsLegionId: 7 }, '2_1': { type: 1, belongsLegionId: -1 } }).buildingId, '2_1');
 });
 test('snapshot deltas merge and delete null entries', () => {
   const s = { roles: { a: { aB: 2, state: 'march' }, b: { d: 1 } }, buildingData: {}, marches: { m: {} } };

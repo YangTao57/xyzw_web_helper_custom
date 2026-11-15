@@ -8,16 +8,16 @@ const memory = () => { const saved = new Map(); return { saved, save: async run 
 
 test('archive preserves numeric keys and large maps, missing/null/zero; removes credentials and other roles', () => {
   const buildings = Object.fromEntries(Array.from({length:100}, (_,i) => [`${i}_1`, {type:9, belongsLegionId:i ? -1 : 0}]));
-  const evidence = battlefieldEvidence({buildingData:buildings, legionInfo:{7:{id:7,strongholdId:'100_100',buildings:{'99_100':1},members:{other:'OTHER_ROLE'}}}, roles:{123:{state:'idle',legionID:7},456:{private:'OTHER_ROLE'}}},123);
+  const evidence = battlefieldEvidence({buildingData:buildings, legions:{7:{id:7,strongholdId:'100_100',buildings:{'99_100':1},name:'PRIVATE_CLUB',members:{other:'OTHER_ROLE'}}}, legionInfo:{7:{id:7,strongholdId:'100_100',buildings:{'99_100':1},members:{other:'OTHER_ROLE'}}}, roles:{123:{state:'idle',legionID:7},456:{private:'OTHER_ROLE'}}},123);
   const out = diagnosticValue({evidence, missing:undefined, nil:null, zero:0, numeric:{123:{type:9}}, token:'PRIVATE_TOKEN',sid2:'PRIVATE_SID',error:'failed wss://host/agent?p=PRIVATE_QUERY',binary:new Uint8Array([1,2])});
   assert.equal(Object.keys(out.evidence.buildingData).length,100);assert.equal(out.numeric[123].type,9);
   assert.deepEqual(out.missing,{$missing:true});assert.equal(out.nil,null);assert.equal(out.zero,0);
-  assert.equal(out.evidence.legionInfo[7].strongholdId,'100_100');assert.equal(out.evidence.legionInfo[7].members,undefined);assert.equal(out.evidence.self.legionID,7);assert.equal(out.evidence.roles,undefined);
+  assert.equal(out.evidence.legions[7].strongholdId,'100_100');assert.equal(out.evidence.legions[7].name,undefined);assert.equal(out.evidence.legionInfo[7].strongholdId,'100_100');assert.equal(out.evidence.legionInfo[7].members,undefined);assert.equal(out.evidence.self.legionID,7);assert.equal(out.evidence.roles,undefined);
   assert.doesNotMatch(JSON.stringify(out),/PRIVATE|OTHER_ROLE/);assert.equal(out.binary.$binaryOmitted,true);
 });
 test('navigation explanation records exclusion causes and friendly path without changing selection', () => {
   const role={position:{x:100,y:100},legionID:7};
-  const buildings={'100_100':{type:4,belongsLegionId:7},'99_100':{type:9,belongsLegionId:7},'98_100':{type:9,belongsLegionId:-1},'101_100':{type:9},'100_99':{type:6,belongsLegionId:-1}};
+  const buildings={'100_100':{type:4,belongsLegionId:7},'99_100':{type:9,belongsLegionId:7},'98_100':{type:1,belongsLegionId:-1},'101_100':{type:1},'100_99':{type:6,belongsLegionId:-1}};
   const before=JSON.stringify(buildings),actual=nearestTarget(role,buildings),report=explainSaltNavigation(role,buildings);
   assert.equal(JSON.stringify(buildings),before);assert.equal(actual.buildingId,'98_100');
   assert.deepEqual(report.candidates.find(c=>c.id===actual.buildingId).path,['100_100','99_100','98_100']);
@@ -31,7 +31,7 @@ async function fifteen(recording) {
   const runners=Array.from({length:15},(_,index)=>{
     const id=String(index+1),role={state:'watching',position:{x:100,y:100},legionID:7,aB:0,d:0};let march;
     return new SaltOnceRunner({tokenId:id,records,signal,now:()=>now,sleep:async ms=>{now+=Math.max(0,ms);},diagnostic:recording?recorder.scope({accountRef:index+1}):null,
-      connect:async()=>({battlefieldId:'bf',roleCodeId:id,get role(){return role;},snapshot:{roles:{[id]:role},buildingData:{'100_100':{type:4,belongsLegionId:7},'99_100':{type:9,belongsLegionId:-1}}},
+      connect:async()=>({battlefieldId:'bf',roleCodeId:id,get role(){return role;},snapshot:{roles:{[id]:role},buildingData:{'100_100':{type:4,belongsLegionId:7},'99_100':{type:1,belongsLegionId:-1}}},
         async refresh(){if(march&&now>=march.at+120000)Object.assign(role,{state:'idle',position:march.target});return role;},
         async send(cmd,body){commands.push({id,cmd,body});if(cmd==='war_setbattleteam')role.state='idle';if(cmd==='war_startmarch'){march={at:now,target:body.target};role.state='march';}if(cmd==='war_startattackbuilding')role.aB++;return {};},close(){}})});
   });
@@ -61,9 +61,9 @@ test('transport correlates repeated request sequences across sessions and preser
 test('session records map updates and self state; repeated-map compression preserves changes',async()=>{
   const recorder=new SaltDiagnosticRecorder({storage:memory()}),role={state:'idle',position:{x:100,y:100},legionID:7,aB:0,d:0};let instance;
   class Client {constructor(){instance=this;}setMessageListener(listener){this.listener=listener;}init(){queueMicrotask(()=>this.onConnect());}disconnect(){}
-    async sendWithPromise(cmd){const body={roleCodeId:'123',battlefield:{roles:{123:role},buildingData:{'99_100':{type:9,belongsLegionId:-1}}}};this.listener({cmd:`${cmd}resp`,resp:1,seq:2,body});return body;}}
+    async sendWithPromise(cmd){const body={roleCodeId:'123',battlefield:{roles:{123:role},buildingData:{'99_100':{type:1,belongsLegionId:-1}}}};this.listener({cmd:`${cmd}resp`,resp:1,seq:2,body});return body;}}
   const session=await openSaltSession({token:'PRIVATE',info:{battlefieldId:'bf',sid:'PRIVATE_SID'},signal:new AbortController().signal,Client,diagnostic:recorder.scope({accountRef:1,sessionId:1})});
   instance.listener({cmd:'sync',seq:3,body:{battlefield:{buildingData:{'99_100':{belongsLegionId:7},'100_99':null}}}});session.close();await recorder.flush();
   const packets=recorder.data.events.filter(e=>e.event==='battlefield.packet');assert.ok(packets.some(e=>e.battlefield?.buildingData?.$unchangedFromPreviousMap));assert.ok(packets.some(e=>e.seq===3&&e.battlefield.buildingData['99_100'].belongsLegionId===7));
-  assert.equal(session.snapshot.buildingData['99_100'].type,9);assert.equal(session.snapshot.buildingData['100_99'],null);assert.doesNotMatch(JSON.stringify(recorder.snapshot()),/PRIVATE/);
+  assert.equal(session.snapshot.buildingData['99_100'].type,1);assert.equal(session.snapshot.buildingData['100_99'],null);assert.doesNotMatch(JSON.stringify(recorder.snapshot()),/PRIVATE/);
 });

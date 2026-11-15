@@ -1,8 +1,8 @@
-import { createRecordStore, LABELS, pick } from '../saltField/model.js';
+import { createRecordStore, LABELS, pick, NAVIGATION_VERSION } from '../saltField/model.js';
 import { openSaltSession } from '../saltField/session.js';
 import { SaltOnceRunner, runSaltBatch, wait } from '../saltField/runner.js';
 import { saltDebug } from '../saltField/debug.js';
-import { startSaltDiagnostic } from '../saltField/diagnostics.js';
+import { startSaltDiagnostic, SALT_DIAGNOSTIC_VERSION } from '../saltField/diagnostics.js';
 
 // SALT_ONCE_DIAGNOSTICS_V3
 
@@ -106,12 +106,15 @@ export function createTasksSaltOnce(deps) {
         diagnostic = startSaltDiagnostic(accounts, {
           maxActive: batchSettings.maxActive, connectionTimeout: batchSettings.connectionTimeout,
           execution: 'sequential-prepare-then-attack', minMarchMs: 120000, maxAttempts: 3,
+          navigationVersion: NAVIGATION_VERSION, navigationPolicy: 'static-roads-live-buildings-server-confirmed',
+          allocationPolicy: 'same-distance-same-owner-fewer-batch-assignments',
         });
         accountDiagnostics = new Map(ids.map((id, index) => [id, diagnostic.scope(accounts[index])]));
         sessionNumber = 0;
         let timer = null;
         let batchError = '';
         shouldStop.value = false; isRunning.value = true;
+        log('批次', `运行版本 ${SALT_DIAGNOSTIC_VERSION}；静态道路推导候选据点，同距离优先本批分配较少的目标；单吕布、不组队、不加速`);
         try {
           saltOnceRows.value = ids.map(tokenId => ({ tokenId, state: 'pending', attempts: 0 }));
           const records = createRecordStore(globalThis.localStorage), lastMessages = new Map();
@@ -120,12 +123,19 @@ export function createTasksSaltOnce(deps) {
             if (index >= 0) saltOnceRows.value[index] = { ...record };
             statusRef.value[record.tokenId] = record.state === 'completed' ? 'completed'
               : ['failed', 'unknown'].includes(record.state) ? 'failed' : record.state === 'stopped' ? 'stopped' : 'running';
-            if (record.state === 'pending' && record.targetingRecoveryVersion === 2
+            if (record.state === 'pending' && record.targetingRecoveryVersion === NAVIGATION_VERSION
               && !lastMessages.has(`recovered:${record.tokenId}`)) {
               log(record.tokenId, '已恢复旧版出发前失败记录：服务端已确认空闲，尚未提交行军/攻击；保留原失败历史');
               lastMessages.set(`recovered:${record.tokenId}`, true);
             }
-            const detail = `${LABELS[record.state]}；尝试 ${record.attempts}/3${record.target ? `；目标 ${record.target.buildingId}${record.target.source ? `（${record.target.source === 'static-road' ? '旧版静态目标（未确认）' : '动态地图'}，${record.target.distance}格）` : ''}` : ''}${record.state === 'marching' && record.marchAccepted ? '；行军已被服务器接受' : ''}${record.marchRejections?.length ? `；此前行军已拒绝 ${record.marchRejections.length} 次（${record.marchRejections.map(item => `${item.target.buildingId}/${item.code ?? '?'}`).join('、')}）` : ''}${record.error ? `；${record.error}` : ''}${record.proof ? `；${record.proof}` : ''}${record.observedRole ? `；角色 ${record.observedRole.state}，aB=${record.beforeAttack?.aB}→${record.observedRole.aB}，d=${record.beforeAttack?.d}→${record.observedRole.d}` : ''}`;
+            if (record.state === 'targeting' && record.candidateQueue?.length) {
+              const candidateText = record.candidateQueue.map(c => `${c.buildingId}（${c.distance}格，${c.belongsLegionId === -1 ? '中立' : '非己方'}，本批其他账号已安排${c.assignedCount ?? 0}个）`).join(' → ');
+              if (lastMessages.get(`candidates:${record.tokenId}`) !== candidateText) {
+                log(record.tokenId, `候选据点：${candidateText}；可达性待行军响应确认`);
+                lastMessages.set(`candidates:${record.tokenId}`, candidateText);
+              }
+            }
+            const detail = `${LABELS[record.state]}；尝试 ${record.attempts}/3${record.target ? `；目标 ${record.target.buildingId}（${record.target.distance}格）${record.target.path ? `；候选路径 ${record.target.path.join(' → ')}` : ''}` : ''}${record.state === 'marching' && record.marchAccepted ? '；行军已确认，等待实际到达' : ''}${record.marchRejections?.length ? `；此前行军已拒绝 ${record.marchRejections.length} 次（${record.marchRejections.map(item => `${item.target.buildingId}/${item.code ?? '?'}`).join('、')}）` : ''}${record.error ? `；${record.error}` : ''}${record.proof ? `；${record.proof}` : ''}${record.observedRole ? `；角色 ${record.observedRole.state}，aB=${record.beforeAttack?.aB}→${record.observedRole.aB}，d=${record.beforeAttack?.d}→${record.observedRole.d}` : ''}`;
             if (lastMessages.get(record.tokenId) !== detail) {
               log(record.tokenId, detail, record.state === 'completed' ? 'success' : record.error ? 'warning' : 'info');
               lastMessages.set(record.tokenId, detail);

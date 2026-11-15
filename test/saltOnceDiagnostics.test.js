@@ -42,7 +42,7 @@ async function runPrepareWithPriorTeamSelection(teamSelected) {
   const role = { state: 'watching', position: { x: 100, y: 100 }, legionID: 7, aB: 0, d: 0 };
   const buildingData = {
     '100_100': { id: '100_100', type: 4, belongsLegionId: 7 },
-    '99_100': { id: '99_100', type: 9, belongsLegionId: -1 },
+    '99_100': { id: '99_100', type: 1, belongsLegionId: -1 },
   };
   const connect = async () => ({
     battlefieldId: 'bf-test', roleCodeId: 'role-test',

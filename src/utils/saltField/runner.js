@@ -15,12 +15,35 @@ export function wait(ms, signal) {
   });
 }
 export class SaltOnceRunner {
-  constructor({ tokenId, records, connect, signal, onUpdate = () => {}, now = Date.now, sleep = wait, diagnostic = null }) {
-    Object.assign(this, { tokenId, records, connect, signal, onUpdate, now, sleep, diagnostic });
+  constructor({ tokenId, records, connect, signal, onUpdate = () => {}, now = Date.now, sleep = wait, diagnostic = null,
+    targetAssignments = new Map() }) {
+    Object.assign(this, { tokenId, records, connect, signal, onUpdate, now, sleep, diagnostic, targetAssignments });
     this.record = null;
     this.entryFailures = 0;
   }
   debug(event, detail) { saltDebug(event, detail); this.diagnostic?.record(event, detail); }
+  assignmentKey(session) { return JSON.stringify([String(session.battlefieldId), String(session.roleCodeId)]); }
+  rememberAssignment(session) {
+    const key = this.assignmentKey(session), record = this.record;
+    if (record?.target?.buildingId && (record.marchIntentAt || record.marchAccepted || record.attackIntentAt)) {
+      this.targetAssignments.set(key, { battlefieldId: String(session.battlefieldId),
+        legionId: Number(session.role?.legionID), buildingId: record.target.buildingId });
+    } else this.targetAssignments.delete(key);
+  }
+  rankCandidates(candidates, session) {
+    const ownKey = this.assignmentKey(session), counts = new Map();
+    for (const [key, assignment] of this.targetAssignments) {
+      if (key === ownKey || assignment.battlefieldId !== String(session.battlefieldId)
+        || assignment.legionId !== Number(session.role?.legionID)) continue;
+      counts.set(assignment.buildingId, (counts.get(assignment.buildingId) || 0) + 1);
+    }
+    // Soft balancing within equal-distance/equal-ownership candidates. Counts
+    // are this batch's intents, not server troop counts or an exclusive lock.
+    return candidates.map(candidate => ({ ...candidate, assignedCount: counts.get(candidate.buildingId) || 0 }))
+      .sort((a, b) => a.distance - b.distance
+        || Number(b.belongsLegionId === -1) - Number(a.belongsLegionId === -1)
+        || a.assignedCount - b.assignedCount || a.x - b.x || a.y - b.y);
+  }
   check() { if (this.signal.aborted) throw abortError(); }
   save(changes) {
     Object.assign(this.record, changes, { updatedAt: this.now() });
@@ -46,25 +69,39 @@ export class SaltOnceRunner {
         this.diagnostic?.record('record.loaded', { record: this.record });
         this.record.tokenId = this.tokenId;
         if (canRecoverLegacyTargetFailure(this.record, session.role)) {
-          // One-time recovery of the pre-march v1 defect, after a fresh server
+          // One-time recovery of the pre-march v1/v3 defect, after a fresh server
           // read proves the same role is idle. Preserve the old failure history.
-          this.save({ legacyFailure: { attempts: this.record.attempts, error: this.record.error, recoveredAt: this.now() },
-            targetingRecoveryVersion: 2, navigationVersion: NAVIGATION_VERSION,
+          this.save({ legacyFailure: { attempts: this.record.attempts, error: this.record.error,
+            navigationVersion: this.record.navigationVersion, recoveredAt: this.now() },
+            targetingRecoveryVersion: NAVIGATION_VERSION, navigationVersion: NAVIGATION_VERSION,
             state: 'pending', attempts: 1, error: null });
         } else this.save({});
       }
+      this.rememberAssignment(session);
       return session;
     } catch (error) { session.close(); throw error; }
   }
   async fresh(session) { this.check(); return session.refresh(); }
-  async until(session, predicate, duration) {
+  async until(session, predicate, duration, event = null) {
     const end = this.now() + duration;
+    let last = '', loggedAt = -Infinity;
     do {
       const role = await this.fresh(session);
-      if (predicate(role)) return role;
+      const ready = predicate(role);
+      if (event) {
+        const observed = { state: role?.state, position: role?.position, ...counters(role) };
+        const key = JSON.stringify(observed);
+        if (ready || key !== last || this.now() - loggedAt >= 10000) {
+          this.debug(event, { target: this.record.target, observedRole: observed, ready,
+            elapsedSinceMarchMs: this.now() - (this.record.marchStartedAt || this.now()) });
+          last = key; loggedAt = this.now();
+        }
+      }
+      if (ready) return role;
       await this.sleep(1500, this.signal);
     } while (this.now() < end);
-    throw new Error('等待服务器角色状态超时');
+    if (event) this.debug(`${event}.timeout`, { target: this.record.target, duration });
+    throw new Error(event ? '等待行军到达超时；尚未确认目标坐标，未发送攻击' : '等待服务器角色状态超时');
   }
   async prepare(session) {
     let role = await this.fresh(session);
@@ -86,6 +123,8 @@ export class SaltOnceRunner {
       // Intent may have reached the server even if the response was lost.
       if (arrived(role, this.record.target) || role?.state === 'march') {
         this.save({ state: 'marching', marchStartedAt: this.record.marchStartedAt || this.now(), marchAccepted: true });
+        this.debug('march.reconciled', { target: this.record.target, role: { state: role.state, position: role.position },
+          confirmation: arrived(role, this.record.target) ? 'arrived-at-target' : 'role-is-marching-await-target-arrival' });
         return;
       }
       throw Object.assign(new Error('此前行军提交结果不明；没有可证明未执行的证据，停止重发'), { uncertain: true });
@@ -141,13 +180,17 @@ export class SaltOnceRunner {
     if (role?.state !== 'idle') throw new Error('角色尚未空闲，未提交行军');
     // Reaching this branch proves there is no unresolved march/attack intent.
     // Clear display-only leftovers before a new selection, preserving history.
-    this.save({ state: 'targeting', target: null, error: null });
+    this.save({ state: 'targeting', target: null, candidateQueue: [], error: null });
+    this.rememberAssignment(session);
     const excludedBefore = [...this.record.excluded];
+    const analysis = explainSaltNavigation(role, session.snapshot.buildingData, excludedBefore, session.snapshot);
+    if (analysis.candidates) analysis.candidates = this.rankCandidates(analysis.candidates, session);
+    this.debug('navigation.origin', analysis.origin || { error: analysis.error });
     this.diagnostic?.record('navigation.snapshot', {
       battlefieldId: session.battlefieldId, roleCodeId: session.roleCodeId,
       battlefield: battlefieldEvidence(session.snapshot, session.roleCodeId),
       excluded: excludedBefore,
-      analysis: explainSaltNavigation(role, session.snapshot.buildingData, excludedBefore),
+      analysis,
     });
     let evidence;
     let target;
@@ -155,8 +198,16 @@ export class SaltOnceRunner {
       evidence = navigationEvidence(role, session.snapshot.buildingData, session.snapshot, excludedBefore);
       this.debug('navigation.evidence', { ...evidence,
         battlefieldId: session.battlefieldId, roleCodeId: session.roleCodeId });
-      target = nearestTarget(role, session.snapshot.buildingData, this.record.excluded);
-      const map = navigationMap(role, session.snapshot.buildingData);
+      this.save({ candidateQueue: analysis.candidates || [], navigationVersion: NAVIGATION_VERSION });
+      this.debug('navigation.candidates', { mapId: session.snapshot.legionWarMap,
+        start: role.position, staticRoadsEnabled: analysis.staticRoadsEnabled,
+        allocationScope: 'same-batch-battlefield-legion',
+        candidates: analysis.candidates || [], excluded: excludedBefore,
+        attemptsRemaining: MAX_ATTEMPTS - this.record.attempts + 1,
+        note: '只依次提交候选；服务器接受后停止换点；超时先回查' });
+      target = analysis.candidates?.[0]
+        || nearestTarget(role, session.snapshot.buildingData, this.record.excluded, session.snapshot);
+      const map = navigationMap(role, session.snapshot.buildingData, session.snapshot);
       const tile = map[target.buildingId];
       this.debug('navigation.target.selected', {
         battlefieldId: session.battlefieldId, roleCodeId: session.roleCodeId,
@@ -185,17 +236,22 @@ export class SaltOnceRunner {
       throw error;
     }
     this.save({ target, state: 'submitting', marchIntentAt: this.now(), error: null, navigationVersion: NAVIGATION_VERSION });
+    this.rememberAssignment(session);
+    this.debug('navigation.assignment', { battlefieldId: session.battlefieldId, roleCodeId: session.roleCodeId,
+      legionId: role.legionID, target: target.buildingId, assignedBefore: target.assignedCount,
+      stage: 'intent-persisted', scope: 'same-batch-battlefield-legion' });
     this.debug('march.intent.saved', {
       battlefieldId: session.battlefieldId, roleCodeId: session.roleCodeId,
       target, marchIntentAt: this.record.marchIntentAt,
     });
     this.check();
     try {
-      await session.send('war_startmarch', { target: { x: target.x, y: target.y } });
+      const response = await session.send('war_startmarch', { target: { x: target.x, y: target.y } });
       this.save({ state: 'marching', marchStartedAt: this.now(), marchAccepted: true });
       this.debug('march.accepted', {
         battlefieldId: session.battlefieldId, roleCodeId: session.roleCodeId,
         target, marchStartedAt: this.record.marchStartedAt,
+        responseKeys: Object.keys(response || {}), responseDetail: '见transport.response.matched与battlefield.packet',
       });
     } catch (error) {
       this.debug('march.rejected-or-unknown', {
@@ -214,6 +270,7 @@ export class SaltOnceRunner {
             resp: error.serverResponse.resp, code: error.serverResponse.code,
           } : null,
         }].slice(-MAX_ATTEMPTS) });
+      this.rememberAssignment(session); // Explicit rejection releases; unknown intent remains counted.
       throw error;
     }
     // Caller closes immediately after acknowledged march; no arrival waiting here.
@@ -225,6 +282,8 @@ export class SaltOnceRunner {
       const role = await this.fresh(session);
       observedRole = role ? { state: role.state, ...counters(role) } : null;
       const proof = settlementEvidence(this.record, role);
+      this.debug('attack.settlement.check', { target: this.record.target, before: this.record.beforeAttack,
+        observedRole, proof, consecutive: Boolean(proof && proof === previousProof) });
       if (proof && proof === previousProof) {
         this.save({ state: 'completed', finishedAt: this.now(), proof, afterAttack: counters(role), observedRole, error: null });
         return;
@@ -240,8 +299,8 @@ export class SaltOnceRunner {
     if (!this.record.marchAccepted || !this.record.marchStartedAt) throw new Error('行军未确认');
     const remaining = this.record.marchStartedAt + MIN_MARCH_MS - this.now();
     if (remaining > 0) await this.sleep(remaining, this.signal);
-    const role = await this.until(session, r => arrived(r, this.record.target), 60000);
-    const currentTile = navigationMap(role, session.snapshot.buildingData)[this.record.target.buildingId];
+    const role = await this.until(session, r => arrived(r, this.record.target), 60000, 'march.arrival.check');
+    const currentTile = navigationMap(role, session.snapshot.buildingData, session.snapshot)[this.record.target.buildingId];
     const isLegalTarget = targetLegal(currentTile, role.legionID);
     this.debug('attack.target.recheck', {
       battlefieldId: session.battlefieldId, roleCodeId: session.roleCodeId,
@@ -264,10 +323,14 @@ export class SaltOnceRunner {
     this.save({ state: 'ready' });
     this.check();
     this.save({ state: 'fighting', beforeAttack, attackIntentAt: this.now() });
+    this.debug('attack.intent.saved', { target: this.record.target, beforeAttack,
+      role: { state: role.state, position: role.position }, attackIntentAt: this.record.attackIntentAt });
     try {
       this.check();
-      await session.send('war_startattackbuilding', { buildingId: this.record.target.buildingId });
+      const response = await session.send('war_startattackbuilding', { buildingId: this.record.target.buildingId });
       this.save({ attackAcceptedAt: this.now() });
+      this.debug('attack.accepted', { target: this.record.target, beforeAttack,
+        responseKeys: Object.keys(response || {}), responseDetail: '见transport.response.matched与battlefield.packet' });
     } catch (error) {
       if (error.serverRejected) {
         this.save({ attackIntentAt: null, attackAcceptedAt: null, state: 'ready' });
@@ -322,7 +385,8 @@ export class SaltOnceRunner {
         });
         if (this.record) this.save({ error: error.message });
         if (error.uncertain || attempts >= MAX_ATTEMPTS) {
-          if (this.record) this.save({ state: this.record.attackIntentAt ? 'unknown' : 'failed' });
+          if (this.record) this.save({ state: this.record.attackIntentAt
+            || (this.record.marchIntentAt && !this.record.marchAccepted) ? 'unknown' : 'failed' });
           else this.onUpdate({ tokenId: this.tokenId, state: 'failed', attempts, error: error.message });
           return;
         }
@@ -337,6 +401,8 @@ export class SaltOnceRunner {
   }
 }
 export async function runSaltBatch(runners, signal) {
+  const assignments = new Map();
+  for (const runner of runners) runner.targetAssignments = assignments;
   for (const runner of runners) { if (signal.aborted) break; await runner.phase('prepare'); }
   for (const runner of runners) {
     if (signal.aborted) break;
