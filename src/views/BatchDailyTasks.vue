@@ -87,17 +87,6 @@
               </n-upload>
             </div>
           </div>
-          <details class="feature-verification">
-            <summary>验证说明：配置迁移、刷新Token与篝火报名</summary>
-            <ol>
-              <li><strong>本机刷新：</strong>在下方账号列表只勾选一个账号，打开“日常”并点击“刷新Token”。查看执行日志中该账号的刷新结果；仅显示“导入成功”不代表刷新成功。</li>
-              <li><strong>跨设备迁移：</strong>在存有原始BIN的设备勾选“包含原始BIN”并导出配置，核对导出提示中的BIN数量；在目标浏览器导入，核对新增账号、修复来源和恢复BIN数量，再按上一步刷新一个账号。URL来源账号无需BIN，但来源URL必须仍有效。</li>
-              <li><strong>检查绑定：</strong>对照导入前后的账号、分组和定时任务，确认没有重复账号或丢失关联。旧配置没有BIN且本机也没有原始数据时，需要回原设备重新导出或补导原BIN。</li>
-              <li><strong>周刷新范围：</strong>在上方启用要参与的A/B/C批次并绑定分组，点“查看本周计划”核对周一00:10刷新计划；实际只刷新已启用分组的账号并集。“日常→刷新Token”仅刷新当前勾选账号，不能代替周一自动触发验收。</li>
-              <li><strong>篝火报名：</strong>北京时间周五至周日，勾选一个团长或副团长账号，在“日常”点击“篝火报名”。以日志回读确认报名赛期为准，再到游戏内核对；已报名会跳过。结果不明时先核对游戏状态，不反复点击报名。</li>
-            </ol>
-            <p>遇到失败可提供账号别名、操作时间、导入提示和该次执行日志；无需公开Token、原始BIN或完整配置。</p>
-          </details>
         </div>
 
         <!-- Token Selection -->
@@ -367,28 +356,6 @@
                   "
                 >
                   一键竞技场战斗3次
-                </n-button>
-                <n-button
-                  size="small"
-                  @click="batchSmartSendCar"
-                  :disabled="
-                    (isRunning || autoExecutionActive || scheduledExecutionActive) ||
-                    selectedTokens.length === 0 ||
-                    !isCarActivityOpen
-                  "
-                >
-                  智能发车
-                </n-button>
-                <n-button
-                  size="small"
-                  @click="batchClaimCars"
-                  :disabled="
-                    (isRunning || autoExecutionActive || scheduledExecutionActive) ||
-                    selectedTokens.length === 0 ||
-                    !isCarActivityOpen
-                  "
-                >
-                  一键收车
                 </n-button>
                 <n-button
                   size="small"
@@ -2272,134 +2239,6 @@
               </div>
             </div>
             <n-divider title-placement="left" style="margin: 12px 0 8px 0"
-              >智能发车条件设置(0为不限制)</n-divider
-            >
-            <div class="settings-grid">
-              <div
-                class="setting-item"
-                style="
-                  flex-direction: row;
-                  justify-content: space-between;
-                  align-items: center;
-                "
-              >
-                <label class="setting-label">保底车辆颜色</label>
-                <n-select
-                  v-model:value="batchSettings.carMinColor"
-                  :options="[
-                    { label: '绿·普通', value: 1 },
-                    { label: '蓝·稀有', value: 2 },
-                    { label: '紫·史诗', value: 3 },
-                    { label: '橙·传说', value: 4 },
-                    { label: '红·神话', value: 5 },
-                    { label: '金·传奇', value: 6 },
-                  ]"
-                  size="small"
-                  style="width: 100px"
-                />
-              </div>
-              <div
-                class="setting-item"
-                style="
-                  flex-direction: row;
-                  justify-content: space-between;
-                  align-items: center;
-                "
-              >
-                <label class="setting-label">车辆强制刷新保底</label>
-                <n-switch
-                  v-model:value="batchSettings.useGoldRefreshFallback"
-                />
-              </div>
-            </div>
-            <div
-              class="settings-grid"
-              v-if="batchSettings.useGoldRefreshFallback"
-              style="margin-top: 12px"
-            >
-              <div
-                class="setting-item"
-                style="
-                  flex-direction: row;
-                  justify-content: space-between;
-                  align-items: center;
-                "
-              >
-                <label class="setting-label">需同时满足所有条件</label>
-                <n-switch
-                  v-model:value="batchSettings.smartDepartureMatchAll"
-                />
-              </div>
-              <div
-                class="setting-item"
-                style="
-                  flex-direction: row;
-                  justify-content: space-between;
-                  align-items: center;
-                "
-              >
-                <label class="setting-label">金砖 >=</label>
-                <n-input-number
-                  v-model:value="batchSettings.smartDepartureGoldThreshold"
-                  :min="0"
-                  :step="100"
-                  size="small"
-                  style="width: 100px"
-                />
-              </div>
-              <div
-                class="setting-item"
-                style="
-                  flex-direction: row;
-                  justify-content: space-between;
-                  align-items: center;
-                "
-              >
-                <label class="setting-label">招募令 >=</label>
-                <n-input-number
-                  v-model:value="batchSettings.smartDepartureRecruitThreshold"
-                  :min="0"
-                  :step="10"
-                  size="small"
-                  style="width: 100px"
-                />
-              </div>
-              <div
-                class="setting-item"
-                style="
-                  flex-direction: row;
-                  justify-content: space-between;
-                  align-items: center;
-                "
-              >
-                <label class="setting-label">白玉 >=</label>
-                <n-input-number
-                  v-model:value="batchSettings.smartDepartureJadeThreshold"
-                  :min="0"
-                  :step="100"
-                  size="small"
-                  style="width: 100px"
-                />
-              </div>
-              <div
-                class="setting-item"
-                style="
-                  flex-direction: row;
-                  justify-content: space-between;
-                  align-items: center;
-                "
-              >
-                <label class="setting-label">刷新卷 >=</label>
-                <n-input-number
-                  v-model:value="batchSettings.smartDepartureTicketThreshold"
-                  :min="0"
-                  :step="1"
-                  size="small"
-                  style="width: 100px"
-                />
-              </div>
-            </div>
-            <n-divider title-placement="left" style="margin: 12px 0 8px 0"
               >功法赠送设置</n-divider
             >
             <div class="settings-grid">
@@ -3173,7 +3012,6 @@ import {
   formationOptions,
   bossTimesOptions,
   availableTasks,
-  CarresearchItem,
   FISH_TARGET,
   ARENA_TARGET,
   taskColumns,
@@ -3200,19 +3038,11 @@ import {
   // Log utilities
   createLogManager,
   addTaskSaveLog,
-  // Car utilities
-  normalizeCars,
-  gradeLabel,
-  isBigPrize,
-  countRacingRefreshTickets,
-  shouldSendCar,
-  canClaim,
   // Task factories
   createTasksToken,
   createTasksHangUp,
   createTasksBottle,
   createTasksTower,
-  createTasksCar,
   createTasksItem,
   createTasksDungeon,
   createTasksArena,
@@ -3231,6 +3061,7 @@ import {
 import { defaultLowMarketLimits, validLowMarketLimits, lowMarketGoods } from "@/utils/batch/dailyBlackMarket.js";
 import { blackMarketItemCatalog, createBlackMarketPurchaseEntry, defaultBlackMarketPurchaseList, normalizeBlackMarketPurchaseList } from "@/utils/batch/blackMarketConfig.js";
 import { createTasksBonfire } from "@/utils/batch/tasksBonfire.js";
+import { createScheduledTaskAdapters } from "@/utils/batch/scheduledTaskAdapters.js";
 import { createTasksFormationDispatch } from "@/utils/batch/tasksFormationDispatch.js";
 import { createDefaultFormationDispatchConfig, normalizeFormationDispatchConfig, validateFormationDispatchConfig } from "@/utils/batch/formationDispatchConfig.js";
 import { HERO_DICT } from "@/utils/HeroList.js";
@@ -3333,13 +3164,6 @@ const getSortIcon = (field) => {
 };
 
 const tokens = computed(() => tokenStore.gameTokens);
-const isCarActivityOpen = computed(() => {
-  const now = new Date();
-  const day = now.getDay();
-  const hour = now.getHours();
-  // 1=Mon, 2=Tue, 3=Wed; 6点之后
-  return day >= 1 && day <= 3 && hour >= 6;
-});
 const ismengjingActivityOpen = computed(() => {
   const day = getGameNow(autoNow.value).weekday;
   return day === 0 || day === 1 || day === 3 || day === 4;
@@ -3713,7 +3537,6 @@ const batchSettings = reactive({
   receiverId: "",
   password: "",
   tokenListColumns: 2,
-  useGoldRefreshFallback: false,
   // 延迟配置（毫秒）
   commandDelay: 500, // 命令间延迟
   taskDelay: 500, // 任务间延迟
@@ -3723,18 +3546,12 @@ const batchSettings = reactive({
   longDelay: 3000, // 长延迟（功法赠送等）
   // 其他配置
   maxActive: 2,
-  carMinColor: 4,
   connectionTimeout: 10000,
   reconnectDelay: 1000,
   maxLogEntries: 1000,
   // 页面刷新配置
   enableRefresh: false,
   refreshInterval: 360, // 分钟
-  smartDepartureGoldThreshold: 0,
-  smartDepartureRecruitThreshold: 0,
-  smartDepartureJadeThreshold: 0,
-  smartDepartureTicketThreshold: 0,
-  smartDepartureMatchAll: false,
 });
 
 const pushPlusSettings = reactive(loadPushPlusSettings());
@@ -3795,6 +3612,8 @@ const normalizeExtrasSettings = () => {
   batchSettings.cdkPlatformType = typeof batchSettings.cdkPlatformType === "string" ? batchSettings.cdkPlatformType.trim() || "h5" : "h5";
   batchSettings.blackMarketPurchaseList = normalizeBlackMarketPurchaseList(batchSettings.blackMarketPurchaseList);
   batchSettings.formationDispatchConfig = normalizeFormationDispatchConfig(batchSettings.formationDispatchConfig);
+  // Remove retired smart-departure settings from old localStorage/imported configs.
+  ["carMinColor", "useGoldRefreshFallback", "smartDepartureGoldThreshold", "smartDepartureRecruitThreshold", "smartDepartureJadeThreshold", "smartDepartureTicketThreshold", "smartDepartureMatchAll"].forEach((key) => delete batchSettings[key]);
 };
 
 // Load batch settings from localStorage
@@ -3883,10 +3702,13 @@ const taskGroupDefinitions = [
       "batchlingguanzi",
       "batchclubsign",
       "batchApplyLegion",
+      "batchRefreshTokens",
       "batchStudy",
       "batcharenafight",
-      "batchSmartSendCar",
-      "batchClaimCars",
+      "batchBonfireSignup",
+      "batchPhoenixPrayer",
+      "batchJianghuMarket",
+      "batchApexGuess",
       "store_syncpurchaseconfig",
       "store_purchase",
       "collection_claimfreereward",
@@ -3967,7 +3789,7 @@ const groupedAvailableTasks = computed(() => {
 const cronValidation = ref({ valid: true, message: "" });
 const cronNextRuns = ref([]);
 
-// 注: availableTasks, CarresearchItem, taskColumns 已从 @/utils/batch 导入
+// 注: availableTasks, taskColumns 已从 @/utils/batch 导入
 
 // ======================
 // Scheduled Tasks Storage
@@ -4326,7 +4148,6 @@ const exportConfig = async () => {
         formationDispatchConfig: batchSettings.formationDispatchConfig,
         defaultBoxType: batchSettings.defaultBoxType,
         defaultFishType: batchSettings.defaultFishType,
-        carMinColor: batchSettings.carMinColor,
         commandDelay: batchSettings.commandDelay,
         taskDelay: batchSettings.taskDelay,
         actionDelay: batchSettings.actionDelay,
@@ -4335,14 +4156,6 @@ const exportConfig = async () => {
         longDelay: batchSettings.longDelay,
         maxActive: batchSettings.maxActive,
         tokenListColumns: batchSettings.tokenListColumns,
-        useGoldRefreshFallback: batchSettings.useGoldRefreshFallback,
-        smartDepartureGoldThreshold: batchSettings.smartDepartureGoldThreshold,
-        smartDepartureRecruitThreshold:
-          batchSettings.smartDepartureRecruitThreshold,
-        smartDepartureJadeThreshold: batchSettings.smartDepartureJadeThreshold,
-        smartDepartureTicketThreshold:
-          batchSettings.smartDepartureTicketThreshold,
-        smartDepartureMatchAll: batchSettings.smartDepartureMatchAll,
       },
       tokenSettings: tokenSettings,
     };
@@ -5277,6 +5090,15 @@ const createScheduledReportCollector = (task, startedAt) => {
   };
 };
 
+const createScheduledAdapters = (deps) => createScheduledTaskAdapters({
+  deps,
+  storage: localStorage,
+  locks: globalThis.navigator?.locks,
+  openReadOnly: openGenieReadOnly,
+  closeReadOnly: closeGenieReadOnly,
+  rows: ref([]),
+});
+
 const createScopedScheduledTaskFunctions = (scopedTokenStatus, bottleTaskContext) => {
   const deps = createTaskDeps({ tokenStatus: scopedTokenStatus, bottleTaskContext });
   return {
@@ -5285,7 +5107,6 @@ const createScopedScheduledTaskFunctions = (scopedTokenStatus, bottleTaskContext
     ...createTasksHangUp(deps),
     ...createTasksBottle(deps),
     ...createTasksTower(deps),
-    ...createTasksCar(deps),
     ...createTasksItem(deps),
     ...createTasksDungeon(deps),
     ...createTasksArena(deps),
@@ -5294,6 +5115,7 @@ const createScopedScheduledTaskFunctions = (scopedTokenStatus, bottleTaskContext
     ...createTasksUpstreamExtras(deps),
     ...createTasksLegionApply(deps),
     ...createTasksCampChallenge(deps),
+    ...createScheduledAdapters(deps),
     // Reuse the page instance: preserve stop/unmount/health-check ownership.
     batchSaltOnce: () => batchSaltOnce({ tokenStatusRef: scopedTokenStatus }),
   };
@@ -5305,6 +5127,7 @@ const resolveScheduledTaskFunction = (taskName, options = {}) => {
   const taskFunctions = options.tokenStatusRef || options.bottleTaskContext
     ? createScopedScheduledTaskFunctions(options.tokenStatusRef || tokenStatus, options.bottleTaskContext)
     : {
+        ...createScheduledAdapters(createTaskDeps()),
         startBatch,
         batchRefreshTokens,
         claimHangUpRewards,
@@ -5314,8 +5137,6 @@ const resolveScheduledTaskFunction = (taskName, options = {}) => {
         climbTower,
         climbWeirdTower,
         batchStudy,
-        batchSmartSendCar,
-        batchClaimCars,
         batchOpenBox,
         batchOpenBoxByPoints,
         batchClaimBoxPointReward,
@@ -5480,14 +5301,6 @@ const executeScheduledTask = async (task, options = {}) => {
           !options.autoWeekly && !ismengjingActivityOpen.value
         ) {
           skipTask("不在梦境开放时间");
-          return;
-        }
-
-        if (
-          ["batchSmartSendCar", "batchClaimCars"].includes(taskName) &&
-          !isCarActivityOpen.value
-        ) {
-          skipTask("不在发车开放时间");
           return;
         }
 
@@ -6859,10 +6672,6 @@ const createTaskDeps = (overrides = {}) => ({
   logContainer,
   autoScrollLog,
   nextTick,
-  shouldSendCar,
-  canClaim,
-  normalizeCars,
-  gradeLabel,
   // 设置相关
   currentSettings,
   helperSettings,
@@ -7031,9 +6840,6 @@ const {
   batchWeirdTowerIntegrated,
 } = tasksTower;
 
-const tasksCar = createTasksCar(createTaskDeps());
-const { batchSmartSendCar, batchClaimCars } = tasksCar;
-
 const tasksItem = createTasksItem(createTaskDeps());
 const {
   batchOpenBox,
@@ -7079,11 +6885,17 @@ const apexUseManualScheduleId = ref(false);
 const handleApexGuessStart = async () => {
   if (isRunning.value || autoExecutionActive.value || scheduledExecutionActive.value || !selectedTokens.value.length) return;
   if (apexUseManualScheduleId.value && apexScheduleId.value == null) return;
+  if (!navigator.locks?.request) { message.error("浏览器不支持跨标签互斥，逐鹿盐山竞猜未执行"); return; }
   showApexGuessModal.value = false;
-  return batchApexGuess({
-    useManualScheduleId: apexUseManualScheduleId.value,
-    manualScheduleId: apexScheduleId.value,
-  });
+  try {
+    return await navigator.locks.request("xyzw-apex-guess-v1", { ifAvailable: true }, async lock => {
+      if (!lock) { message.warning("其他标签页正在执行逐鹿盐山竞猜"); return; }
+      return batchApexGuess({
+        useManualScheduleId: apexUseManualScheduleId.value,
+        manualScheduleId: apexScheduleId.value,
+      });
+    });
+  } catch (error) { message.error(error?.message || "逐鹿盐山竞猜执行异常，请核对日志"); }
 };
 
 // 盐杯竞猜 pick 选择
@@ -7466,31 +7278,6 @@ const retryAutoPlan = (plan) => {
 
 .config-upload {
   width: auto;
-}
-
-.feature-verification {
-  margin-top: 12px;
-  line-height: 1.7;
-  overflow-wrap: anywhere;
-}
-
-.feature-verification summary {
-  cursor: pointer;
-  color: var(--text-primary, #333);
-}
-
-.feature-verification ol {
-  padding-left: 24px;
-  margin: 8px 0;
-}
-
-.feature-verification li + li {
-  margin-top: 6px;
-}
-
-.feature-verification p {
-  margin: 8px 0 0;
-  color: var(--text-secondary, #6c757d);
 }
 
 .token-item {

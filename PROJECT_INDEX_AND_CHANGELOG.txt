@@ -1,6 +1,16 @@
-﻿xyzw_web_helper_custom 维护导航与历史台账
-最近整理：2026-11-14（北京时间） | PHOENIX_ARENA_WEEK_CLEANUP
-业务输入：GitHub main / 34b0b84313a07bc05834618c33a1d004d845bfde + patch_phoenix_daily10_20261113.py + patch_phoenix_daily10_fix_20261114.py。
+﻿
+[2026-11-15] BATCH_SCHEDULE_TASK_ALIGNMENT_20261115_R2 自建定时任务与批量日常对齐
+基线：GitHub main e877f96587a90fc743d1195fe235c06ff269d4c1；按目标文件Git blob内容核验，允许LF/CRLF、BOM和末尾换行差异。
+新增自建定时任务：篝火报名、凤仪祈愿、一键江湖黑市、逐鹿盐山竞猜（固定第一赛季自动识别，不继承手动ID）。复用现有业务执行器；外层调度统一持有抢占租约，篝火/凤仪/江湖/逐鹿盐山保留Web Locks；PushPlus逐账号结果包含状态和明细。江湖黑市从已保存清单读取，清单为空/损坏时零购买。无开放Apex赛程记为跳过，多候选仍停止。
+移除批量智能发车、一键收车及其专属任务文件/工具/配置/按钮/定时项；旧定时配置加载与导入时清理旧任务ID，混合任务保留其他步骤，空计划禁用。独立车辆页面/俱乐部车辆信息不删除。自动周计划说明改为默认折叠，删除配置迁移验证说明区域。盐场仍只保留自建独立定时，不加入自动周计划。
+新增 scheduledTaskAdapters 与离线测试；同步 constants/index/BatchDailyTasks/AutoWeeklyPanel/retiredActivities、维护机器索引和项目管理文档。
+安装器：--check零写入；--apply自动备份并运行 node scripts/maintenance/verify.mjs；验证失败自动回滚；--restore latest检查应用后文件哈希，保护额外编辑。
+2026-11-16 R2收尾：修正源码替换匹配及旧配置键误报，完整内容校验防止部分安装被误判完成；原周计划说明内容保留并折叠。待核验结果显式标记。597项离线回归、维护检查与Vite构建通过；18项安装/冲突/中断/恢复场景通过。
+范围：未发送真实游戏/认证请求；未提交、推送或部署。实服验收由用户部署后按账号/活动窗口进行。
+
+xyzw_web_helper_custom 维护导航与历史台账
+最近整理：2026-11-16（北京时间） | BATCH_SCHEDULE_TASK_ALIGNMENT_20261115_R2
+业务输入：GitHub main / e877f96587a90fc743d1195fe235c06ff269d4c1。
 查现状：docs/CURRENT_STATE.md；查代码：docs/MODULE_MAP.md；查未做事项：docs/TODO.md；查流程：docs/MAINTENANCE.md。
 
 [2026-11-14] PHOENIX_ARENA_WEEK_CLEANUP

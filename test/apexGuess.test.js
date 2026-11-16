@@ -213,11 +213,14 @@ test("auto mode sends the scheduleId selected from first-season config", async (
       0: { apexGuessList: [[team("A", 1), team("B", 9)]], last: true },
     },
   });
-  await createTasksApex(h.deps).batchApexGuess({
+  const rows = await createTasksApex(h.deps).batchApexGuess({
     useManualScheduleId: false,
     manualScheduleId: 153,
     nowMs: beijing(2026, 11, 10, 10, 20, 0),
   });
+  assert.equal(rows[0].status, "completed");
+  assert.match(rows[0].details[0], /竞猜确认/);
+  assert.equal(rows[0].verificationRequired, false);
   assert.equal(
     h.calls.some(
       (call) =>

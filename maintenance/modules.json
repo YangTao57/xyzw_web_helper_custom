@@ -47,7 +47,10 @@
     "src/utils/saltField/diagnostics.js",
     "src/components/Batch/SaltDiagnosticsPanel.vue",
     "src/utils/apexStageMap.js",
-    "src/utils/apexRules.js"
+    "src/utils/apexRules.js",
+    "src/utils/batch/scheduledTaskAdapters.js",
+    "src/utils/batch/tasksPhoenixPrayer.js",
+    "src/utils/batch/tasksJianghuMarket.js"
   ],
   "groups": {
     "salt": [
@@ -61,7 +64,9 @@
     "schedule": [
       "test/autoSchedule.test.js",
       "test/autoScheduleRuntime.test.js",
-      "test/tokenRefreshRuntime.test.js"
+      "test/tokenRefreshRuntime.test.js",
+      "test/scheduledTaskAdapters.test.js",
+      "test/retiredActivities.test.js"
     ],
     "dream": [
       "test/dreamTeam.test.js",

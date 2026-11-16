@@ -20,7 +20,10 @@
     </div>
     <n-alert v-if="!batches.valid" class="auto-alert" type="error">自动计划批次存在重复账号（{{ batches.duplicates.length }} 个），请调整分组；游戏任务将跳过，Token刷新会合并去重。</n-alert>
     <n-alert v-if="error" class="auto-alert" type="error">{{ error }}</n-alert>
-    <p class="auto-note">需保持批量日常页面运行、设备唤醒；关闭浏览器或休眠后无法执行。关闭周计划开关只停止新增调度，当前任务继续结束。启用后，每周一北京时间00:10仅刷新已启用A/B/C批次所绑定分组的Token（当前合并去重后{{ batches.allTokenIds.length }}个账号），执行时读取最新分组；未绑定、已禁用分组及未分组账号不参与。每周只有一个刷新计划；缺少原始BIN或来源URL的账号跳过，中断记录待核验，不自动重跑。临时刷新可在“日常”中勾选账号后点击“刷新Token”。超出补执行窗口的任务不会自动补跑。日常和梦境购买沿用账号现有设置。盐场由自行设置的定时任务执行，自动周计划不再安排。</p>
+    <details class="auto-note">
+      <summary>使用说明</summary>
+      <p>需保持批量日常页面运行、设备唤醒；关闭浏览器或休眠后无法执行。关闭周计划开关只停止新增调度，当前任务继续结束。启用后，每周一北京时间00:10仅刷新已启用A/B/C批次所绑定分组的Token（当前合并去重后{{ batches.allTokenIds.length }}个账号），执行时读取最新分组；未绑定、已禁用分组及未分组账号不参与。每周只有一个刷新计划；缺少原始BIN或来源URL的账号跳过，中断记录待核验，不自动重跑。临时刷新可在“日常”中勾选账号后点击“刷新Token”。超出补执行窗口的任务不会自动补跑。日常和梦境购买沿用账号现有设置。盐场由自行设置的定时任务执行，自动周计划不再安排。</p>
+    </details>
     <details open>
       <summary>今日计划</summary>
       <div class="auto-table-wrap">
@@ -83,6 +86,8 @@ const retry = (item) => {
 .auto-settings label { display: grid; gap: 6px; }
 .auto-alert { margin-top: 12px; }
 .auto-note { color: #697586; font-size: 12px; }
+.auto-note summary { cursor: pointer; }
+.auto-note p { margin: 6px 0 0; }
 .auto-table-wrap { overflow: auto; max-height: 500px; margin-top: 12px; }
 table { width: 100%; border-collapse: collapse; font-size: 12px; }
 th, td { border-bottom: 1px solid #cbd5e1; padding: 8px; text-align: left; vertical-align: top; min-width: 85px; }

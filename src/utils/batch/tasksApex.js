@@ -312,7 +312,7 @@ export function createTasksApex(deps) {
 
   const batchApexGuess = async (options = {}) => {
     const selectedIds = [...new Set(selectedTokens.value || [])];
-    if (!selectedIds.length) return;
+    if (!selectedIds.length) return [];
 
     const injectedNowMs =
       options && typeof options === "object" && Number.isFinite(options.nowMs)
@@ -322,6 +322,7 @@ export function createTasksApex(deps) {
       ? () => Date.now()
       : () => injectedNowMs;
     const selection = resolveApexScheduleSelection(options, nowProvider());
+    const accountResults = [];
 
     isRunning.value = true;
     shouldStop.value = false;
@@ -331,15 +332,14 @@ export function createTasksApex(deps) {
 
     try {
       if (!selection.scheduleId) {
+        const detail = `无法识别唯一可竞猜赛程：${selection.error || "赛程ID无效"}；本轮未发送领奖或竞猜请求`;
         selectedIds.forEach((id) => {
           tokenStatus.value[id] = "failed";
+          accountResults.push({ tokenId: id, status: "failed", details: [detail], warnings: [detail] });
         });
-        log(
-          `无法识别唯一可竞猜赛程：${selection.error || "赛程ID无效"}；本轮未发送领奖或竞猜请求`,
-          "warning",
-        );
+        log(detail, "warning");
         message?.warning?.("未识别到唯一有效赛程，已停止新竞猜");
-        return;
+        return accountResults;
       }
 
       const scheduleId = selection.scheduleId;
@@ -373,6 +373,7 @@ export function createTasksApex(deps) {
       const taskPromises = selectedIds.map(async (tokenId) => {
         if (shouldStop.value) {
           tokenStatus.value[tokenId] = "stopped";
+          accountResults.push({ tokenId, status: "stopped", details: ["用户主动停止，未执行"] });
           return;
         }
 
@@ -388,6 +389,7 @@ export function createTasksApex(deps) {
         let guessUnconfirmed = 0;
         let tokenHadFailure = false;
         let tokenHadWarning = false;
+        let accountReason = "";
 
         try {
           await ensureConnection(tokenId);
@@ -401,11 +403,9 @@ export function createTasksApex(deps) {
             accountSeason > 0 &&
             accountSeason !== Number(selection.conf.season)
           ) {
+            accountReason = `${tokenName} 账号赛季为${accountSeason}，与赛程配置赛季${selection.conf.season}不一致；停止竞猜和领奖`;
             tokenStatus.value[tokenId] = "failed";
-            log(
-              `${tokenName} 账号赛季为${accountSeason}，与赛程配置赛季${selection.conf.season}不一致；停止竞猜和领奖`,
-              "warning",
-            );
+            log(accountReason, "warning");
             return;
           }
           const initialPendingClaims = getApexPendingClaims(
@@ -481,15 +481,14 @@ export function createTasksApex(deps) {
 
           if (shouldStop.value) {
             tokenStatus.value[tokenId] = "stopped";
-            log(
-              `${tokenName} 已停止；领奖确认 ${claimSuccess}、待核验 ${claimUnconfirmed}`,
-              "warning",
-            );
+            accountReason = `${tokenName} 已停止；领奖确认 ${claimSuccess}、待核验 ${claimUnconfirmed}`;
+            log(accountReason, "warning");
             return;
           }
           if (tokenHadFailure) {
             tokenStatus.value[tokenId] = "failed";
-            log(`${tokenName} 领奖状态无法可靠回读；为避免使用旧状态，本轮不提交新竞猜`, "warning");
+            accountReason = "领奖状态无法可靠回读；为避免使用旧状态，本轮不提交新竞猜";
+            log(`${tokenName} ${accountReason}`, "warning");
             return;
           }
 
@@ -563,15 +562,15 @@ export function createTasksApex(deps) {
           if (!reachedEnd) {
             tokenHadFailure = true;
             tokenStatus.value[tokenId] = "failed";
-            log(
-              `${tokenName} 赛程 ${scheduleId} 分页未完整：${paginationError || `超过 ${MAX_GUESS_PAGES} 页仍未结束`}；未提交任何新竞猜`,
-              "warning",
-            );
+            accountReason = `赛程 ${scheduleId} 分页未完整：${paginationError || `超过 ${MAX_GUESS_PAGES} 页仍未结束`}；未提交任何新竞猜`;
+            log(`${tokenName} ${accountReason}`, "warning");
             return;
           }
           if (!allGroups.length) {
+            tokenHadWarning = true;
             tokenStatus.value[tokenId] = "completed";
-            log(`${tokenName} 赛程 ${scheduleId} 没有返回对阵；未提交竞猜`, "warning");
+            accountReason = `赛程 ${scheduleId} 没有返回对阵；未提交竞猜`;
+            log(`${tokenName} ${accountReason}`, "warning");
             return;
           }
 
@@ -597,10 +596,8 @@ export function createTasksApex(deps) {
                 currentStatus !== ApexScheduleStatus.Locked
               ) {
                 tokenHadFailure = true;
-                log(
-                  `${tokenName} 赛程 ${scheduleId} 已不处于可竞猜状态（status=${currentStatus}）；停止后续提交`,
-                  "warning",
-                );
+                accountReason = `赛程 ${scheduleId} 已不处于可竞猜状态（status=${currentStatus}）；停止后续提交`;
+                log(`${tokenName} ${accountReason}`, "warning");
                 break;
               }
             }
@@ -710,7 +707,8 @@ export function createTasksApex(deps) {
 
           if (shouldStop.value) {
             tokenStatus.value[tokenId] = "stopped";
-            log(`${tokenName} 已停止；本轮不再提交后续竞猜`, "warning");
+            accountReason = "用户主动停止；本轮不再提交后续竞猜";
+            log(`${tokenName} ${accountReason}`, "warning");
             return;
           }
 
@@ -726,9 +724,19 @@ export function createTasksApex(deps) {
               : "success",
           );
         } catch (error) {
+          accountReason = error?.message || String(error);
           tokenStatus.value[tokenId] = "failed";
-          log(`${tokenName} 逐鹿盐山处理失败：${error.message}`, "error");
+          log(`${tokenName} 逐鹿盐山处理失败：${accountReason}`, "error");
         } finally {
+          const currentStatus = tokenStatus.value[tokenId] || "failed";
+          const finalStatus = currentStatus === "completed" && tokenHadWarning ? "warning" : currentStatus;
+          tokenStatus.value[tokenId] = finalStatus;
+          const summary = `赛程 ${scheduleId}：领奖确认 ${claimSuccess}、待核验 ${claimUnconfirmed}；竞猜确认 ${guessSuccess}、跳过 ${guessSkipped}、失败 ${guessFailed}、待核验 ${guessUnconfirmed}`;
+          const detail = accountReason || summary;
+          accountResults.push({ tokenId, status: finalStatus, details: [detail],
+            warnings: finalStatus === "warning" ? [detail] : [],
+            verificationRequired: claimUnconfirmed > 0 || guessUnconfirmed > 0,
+            verificationDetails: claimUnconfirmed > 0 || guessUnconfirmed > 0 ? [summary] : [] });
           try {
             tokenStore.closeWebSocketConnection(tokenId);
           } finally {
@@ -747,6 +755,7 @@ export function createTasksApex(deps) {
     }
 
     message?.success?.("批量逐鹿盐山竞猜/补领奖结束");
+    return accountResults;
   };
 
   return { batchApexGuess };

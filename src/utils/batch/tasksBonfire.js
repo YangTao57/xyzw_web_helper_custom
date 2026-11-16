@@ -124,7 +124,11 @@ export function createTasksBonfire(d) {
       try {
         lease = await d.acquireLease();
         for (const id of [...new Set(d.selectedTokens.value)]) {
-          if (d.shouldStop.value) break;
+          if (d.shouldStop.value) {
+            d.tokenStatus.value[id] = "stopped";
+            results.push({ tokenId: id, status: "stopped", details: ["用户主动停止，未执行"] });
+            continue;
+          }
           const name = d.tokens.value.find(t => t.id === id)?.name || String(id);
           let connected = false, submitted = false, row;
           const open = async () => {
@@ -155,7 +159,11 @@ export function createTasksBonfire(d) {
             }
           }
           d.tokenStatus.value[id] = row.status === 'unverified' ? 'failed' : row.status;
-          results.push({ tokenId: id, ...row });
+          const reportStatus = row.status === 'unverified' ? 'warning' : row.status;
+          const detail = row.message || '篝火报名已返回，缺少结果说明';
+          results.push({ tokenId: id, status: reportStatus, details: [detail],
+            warnings: ['warning', 'failed'].includes(reportStatus) ? [detail] : [],
+            verificationRequired: row.status === 'unverified', verificationDetails: row.status === 'unverified' ? [detail] : [] });
           log(name, row.message, ['completed', 'skipped'].includes(row.status) ? 'info' : 'warning');
         }
       } finally {

@@ -139,7 +139,7 @@ test('批量入口模拟网络与时钟：每次回包后等待1000ms；仅当�
   try {
     const p=batchPhoenixPrayer(d).finally(()=>{done=true;});
     for(let i=0;i<200&&!done;i++) {for(let j=0;j<30;j++)await Promise.resolve();clock+=999;t.mock.timers.tick(999);for(let j=0;j<30;j++)await Promise.resolve();clock++;t.mock.timers.tick(1);}
-    assert.equal(done,true);await p;
+    assert.equal(done,true);const rows=await p;assert.deepEqual(rows.map(row=>row.status),['completed']);assert.equal(rows[0].tokenId,'A');assert.ok(rows[0].details.length);
     assert.equal(h.calls.filter(([c])=>c==='fight_startareaarena').length,1);assert.equal(closed,1);assert.equal(d.tokenStatus.value.A,'completed');assert.equal(h.s.today,10);
     assert.ok(times.length>5);assert.ok(times.slice(1).every((time,i)=>time-times[i]>=1000));
     assert.equal(d.isRunning.value,false);

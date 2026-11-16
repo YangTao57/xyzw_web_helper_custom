@@ -1,6 +1,6 @@
 # 功能定位与回归入口
 
-更新于 2026-11-14。盐场输入为main e63cd59c（包含凤仪祈愿最终改进），路径相对于项目根目录。
+更新于 2026-11-16。批量任务对齐输入为GitHub main `e877f96587a90fc743d1195fe235c06ff269d4c1`，路径相对于项目根目录。
 
 本页为人工定位表。`maintenance/modules.json` 仅校验其中已登记的路径/测试组，不能保证整份Markdown自动同步；机器索引补齐见TODO-007。全部离线测试由 `pnpm test:unit` 自动枚举。
 
@@ -10,11 +10,12 @@
 |---|---|---|---|
 | 界面统一/周活动免费福利 | `src/router/index.js`、`src/layout/DefaultLayout.vue`、`src/views/TokenImport/index.vue`、`src/components/Test/MessageTester.vue`、`src/utils/dailyTaskRunner.js` | 按北京时间识别周类型，仅生成本周活动7或5/9；商品0严格免费核验；已有周常领奖接口不变；Token入口保留公共访问 | `test/boxWeekBenefit.test.js`；`docs/ui-box-benefit-20261107.md` |
 | Token与配置工具栏 | `src/views/TokenImport/index.vue`、`src/views/BatchDailyTasks.vue` | 按钮换行、迁移独立行、折叠验证说明 | `docs/token-layout-help-20261106.md`；浏览器待验收 |
-| 批量页面与登记 | `src/views/BatchDailyTasks.vue`、`src/utils/batch/index.js`、`src/utils/batch/constants.js` | 页面仍有执行映射；新增按钮不等于已接入定时 | `pnpm test:unit` |
+| 批量页面与登记 | `src/views/BatchDailyTasks.vue`、`src/utils/batch/index.js`、`src/utils/batch/constants.js` | 手动入口、availableTasks、分组、基础/Scoped执行映射需同步；智能发车/一键收车已下线 | `pnpm test:unit`、`test/scheduledTaskAdapters.test.js` |
+| 自建定时任务适配 | `src/utils/batch/scheduledTaskAdapters.js`、`src/views/BatchDailyTasks.vue`、`src/utils/batch/retiredActivities.js` | 篝火、凤仪祈愿、江湖黑市、逐鹿盐山自动识别复用原业务执行器；PushPlus逐账号结果；旧车辆任务配置迁移剔除；不加入自动周计划 | `node scripts/maintenance/test.mjs schedule` |
 | 下线活动兼容 | `src/utils/batch/retiredActivities.js`、`src/views/BatchDailyTasks.vue` | 加载/导入移除旧宝库项；其他任务保留，空计划禁用 | `test/retiredActivities.test.js` |
 | 每日黑市采购 | `src/utils/batch/dailyBlackMarket.js`、`src/utils/dailyTaskRunner.js`、`src/utils/batch/tasksStore.js`、`src/views/BatchDailyTasks.vue` | 4000关分流、本机整组限价（黄金鱼竿默认1999，整组2000跳过）、BON第0页省略字段、首刷与回包核对。服务器清单同步入口仍在 `tasksUpstreamExtras.js` | `node scripts/maintenance/test.mjs daily-market`；`test/dailyBlackMarket.test.js`覆盖限价边界 |
-| 凤仪祈愿 | `src/utils/batch/phoenixPrayer.js`、`tasksPhoenixPrayer.js`（同目录）、`src/views/BatchDailyTasks.vue` | 本期独立手动入口、当日上限10；竞技场未达标只挑战一次、当前账号战斗版本和未决保护；请求回包后间隔1秒；消费未决保护 | `node --test test/phoenixPrayer.test.js test/phoenixLive.test.js` |
-| 江湖黑市 | `src/utils/batch/jianghuMarket.js`、`src/utils/batch/tasksJianghuMarket.js`、`src/components/Batch/JianghuMarketModal.vue` | 活动9、整清单预算、本期目标份数、未决保护；手动专用 | `node --test test/jianghuMarket.test.js` |
+| 凤仪祈愿 | `src/utils/batch/phoenixPrayer.js`、`tasksPhoenixPrayer.js`、`scheduledTaskAdapters.js`、`src/views/BatchDailyTasks.vue` | 手动/自建定时共用执行器，不跑完整日常；当日上限10；竞技场未达标只挑战一次、当前账号战斗版本和未决保护；请求回包后间隔1秒 | `node --test test/phoenixPrayer.test.js test/phoenixLive.test.js`、`node scripts/maintenance/test.mjs schedule` |
+| 江湖黑市 | `src/utils/batch/jianghuMarket.js`、`src/utils/batch/tasksJianghuMarket.js`、`src/utils/batch/scheduledTaskAdapters.js`、`src/components/Batch/JianghuMarketModal.vue` | 活动9、整清单预算、本期目标份数、未决保护；手动入口与自建定时共用，定时读取已保存清单 | `node --test test/jianghuMarket.test.js test/scheduledTaskAdapters.test.js` |
 | 普通灯神计划/执行 | `src/utils/batch/genieChallengePlan.js`、`src/utils/batch/genieChallengePolicy.js`、`src/utils/batch/tasksGenieChallenge.js`、`src/components/Batch/GenieChallengeModal.vue` | 四国2/2/2/4、共享10次、首战核验；不改扫荡/深海/调度 | `pnpm test:unit`，关注 `test/geniePlan.test.js`、`test/genieChallenge.test.js` |
 | 灯神科技 | `src/utils/batch/genieTechnology.js` | 职业映射、置换、多套重建101–108、持久化恢复；不同于回退原多职业等级 | `test/genieTechnology.test.js` |
 | 灯神玩具 | `src/utils/batch/genieWeapon.js` | 库存ID与0，服务器power比较；不枚举不存在ID | `test/genieWeapon.test.js`、`test/genieTransport.test.js` |
@@ -22,7 +23,7 @@
 | 配置迁移与来源恢复 | `src/utils/tokenRefreshSource.js`、`src/stores/tokenStore.ts`、`src/views/BatchDailyTasks.vue` | 日常配置可携带BIN，旧import恢复来源，保留ID/绑定 | `node scripts/maintenance/test.mjs token-config` |
 | Token刷新 | `src/utils/batch/tasksToken.js`、`src/stores/tokenStore.ts`、`src/utils/autoSchedule/batchResolver.js`、`src/views/BatchDailyTasks.vue` | 周一仅启用A/B/C分组并集；日常按钮仅当前勾选；自建定时保留；不进日常链 | `test/tokenRefreshRuntime.test.js`（已纳入 `pnpm test:schedule`） |
 | 日常/盐罐/挂机 | `src/utils/dailyTaskRunner.js`、`src/utils/batch/tasksHangUp.js`、`src/utils/batch/tasksBottle.js`、`src/utils/batch/bottleWorkflow.js`、`src/utils/batch/hangUpWorkflow.js` | 领罐前置、共享结果去重；未知码不推断成功 | `test/bottleConnectionFix.test.js`、`test/dailyNormalResponses.test.js` |
-| 逐鹿盐山竞猜/补领奖 | `src/utils/apexStageMap.js`、`src/utils/apexRules.js`、`src/utils/batch/tasksApex.js`、`src/views/BatchDailyTasks.vue` | 第一赛季stage4～10自动识别；手动ID覆盖默认关闭；APEX_CLAIM_HISTORY_ROUNDS=1（当前期+前N期，最终默认1）；任一方已竞猜跳过；分页按实际组数；全局串行自适应限流 | `node scripts/maintenance/test.mjs apex`；当前期及上一期领奖已通过真实账号验证；更早历史期出现200020，正式范围已限制为当前期+上一期。 |
+| 逐鹿盐山竞猜/补领奖 | `src/utils/apexStageMap.js`、`src/utils/apexRules.js`、`src/utils/batch/tasksApex.js`、`src/utils/batch/scheduledTaskAdapters.js`、`src/views/BatchDailyTasks.vue` | 第一赛季stage4～10自动识别；手动ID覆盖默认关闭；手动/定时共用Web Locks；自建定时固定自动模式；APEX_CLAIM_HISTORY_ROUNDS=1；任一方已竞猜跳过；分页按实际组数；全局串行自适应限流；跨刷新未决账本仍待办 | `node scripts/maintenance/test.mjs apex`、`node scripts/maintenance/test.mjs schedule`；当前期及上一期领奖已通过真实账号验证；更早历史期出现200020，正式范围已限制为当前期+上一期。 |
 | 日常结果分类 | `src/utils/batch/dailyErrorPolicy.js`、`src/utils/batch/taskResult.js` | 错误规则按命令/参数限定，保留待核验 | `test/dailyNormalResponses.test.js`、`test/batchTerminalRuntime.test.js` |
 | 一键答题与领奖 | `src/stores/events/study.ts` 的 `runStudy`、`src/stores/events/role.ts`、`src/components/cards/StudyChallengeCard.vue`、`src/utils/batch/tasksHangUp.js`、`src/utils/studyQuestionsFromJSON.js`、`public/answer.json` | 按账号/连接预检、严格查题和异常诊断、独立领奖回读 | `node scripts/maintenance/test.mjs study` |
 | 页面日志/推送 | `src/utils/batch/logUtils.js`、`src/utils/pushPlusNotifier.js`、`src/views/BatchDailyTasks.vue` | 控制台详细、PushPlus摘要；版本标签和诊断导出见待办 | `test/batchConsole20261023.test.js`、`test/batchTable20261023.test.js` |
@@ -31,7 +32,7 @@
 | 积分开箱 | `src/utils/batch/boxPointsRuntime.js`、`src/utils/batch/tasksItem.js` | 库存核验、积分领奖、有限循环 | `pnpm test:boxes` |
 | 怪异塔综合 | `src/utils/batch/tasksWeirdTowerIntegrated.js`、`src/utils/batch/tasksTower.js` | 钥匙/合成/领奖/免费道具，保留原入口 | `pnpm test:unit` + 活动期证据 |
 | 梦境及购买 | `src/utils/dreamTeam.js`、`src/utils/dreamStatePolicy.js`、`src/utils/batch/tasksDungeon.js`、`src/utils/batch/tasksStore.js` | 吕布阵容、进度、模板和购买边界 | `pnpm test:dream` |
-| 篝火报名 | `src/utils/batch/tasksBonfire.js`、`src/views/BatchDailyTasks.vue`、`src/utils/xyzwWebSocket.js` | 日常独立手动，周五至周日、团长/副团长、赛期回读和未决保护 | `node scripts/maintenance/test.mjs bonfire`；501真实报名与核心跳过 |
+| 篝火报名 | `src/utils/batch/tasksBonfire.js`、`src/utils/batch/scheduledTaskAdapters.js`、`src/views/BatchDailyTasks.vue`、`src/utils/xyzwWebSocket.js` | 手动/自建定时共用，周五至周日、团长/副团长、赛期回读和未决保护 | `node scripts/maintenance/test.mjs bonfire`、`node scripts/maintenance/test.mjs schedule`；501真实报名与核心跳过 |
 | 营地/俱乐部 | `src/utils/batch/tasksCampChallenge.js`、`src/utils/batch/tasksLegionApply.js` | 空投保底/申请俱乐部独立任务 | `pnpm test:unit` + 对应真实反馈 |
 | Token/连接/协议 | `src/stores/tokenStore.ts`、`src/utils/xyzwWebSocket.js`、`src/utils/bonProtocol.js` | 共享层改动需跨模块回归，不能先猜BON | `pnpm test:unit`；通信待办001/002 |
 | 构建/代理 | `vite.config.js`、`worker.js` | 构建成功不等于生产代理/账号连接通过 | `pnpm build` |

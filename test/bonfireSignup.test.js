@@ -70,7 +70,7 @@ test('batch adapter uses selected accounts, releases connection/lease and restor
     openReadOnly:async()=>{opens++;},closeReadOnly:async()=>{closes++;},acquireLease:async()=>1,releaseLease:async()=>{leases++;},
     tokenStore:{sendMessageWithPromise:async(_id,cmd,body)=>h.d.send(cmd,body)}};
   const task=createTasksBonfire(d);const rows=await task.batchBonfireSignup();
-  assert.deepEqual(rows.map(r=>r.status),['completed','skipped']);assert.equal(opens,2);assert.equal(closes,2);assert.equal(leases,1);
+  assert.deepEqual(rows.map(r=>r.status),['completed','skipped']);assert.ok(rows[0].details.length);assert.equal(opens,2);assert.equal(closes,2);assert.equal(leases,1);
   assert.equal(d.isRunning.value,false);assert.equal(d.currentRunningTokenId.value,null);assert.equal(logs.length,2);
   d.isBusy=()=>true;assert.deepEqual(await task.batchBonfireSignup(),[]);assert.equal(opens,2);
 });
