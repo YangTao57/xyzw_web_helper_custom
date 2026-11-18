@@ -39,6 +39,8 @@
     "src/components/Batch/AutoWeeklyPanel.vue",
     "src/utils/batch/tasksToken.js",
     "src/utils/batch/tasksBonfire.js",
+    "src/components/Batch/ConfigExportDialog.vue",
+    "src/utils/binConfigArchive.js",
     "src/utils/tokenRefreshSource.js",
     "src/router/index.js",
     "src/layout/DefaultLayout.vue",

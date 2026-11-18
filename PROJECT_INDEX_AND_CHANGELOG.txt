@@ -1,4 +1,10 @@
 ﻿
+[2026-11-18] Token 管理批量选择账号
+TokenImport/index.vue 接入 TokenAccountPicker.vue，支持多组并集、手动勾选及响应式网格，保留服务器标签、原有操作和确认流程。基线 main db3687a9，同时支持已应用当天配置导出补丁的版本。验证入口：node scripts/maintenance/verify.mjs。
+
+[2026-11-18] 按账号范围导出配置 / 纯 BIN JSON
+基线 db3687a9d97b506a61fb2ae364180ba12ad0a2fc。批量日常支持全选、多分组和逐号选择。保留旧配置导入；仅 BIN 文件可在空设备通过 Token 管理的恢复入口导入，新增账号逐个认证，已有账号按 ID 和相同 BIN 字节识别。相关文件见 docs/MODULE_MAP.md；验证入口 node scripts/maintenance/verify.mjs。真实设备认证待验收。
+
 [2026-11-15] BATCH_SCHEDULE_TASK_ALIGNMENT_20261115_R2 自建定时任务与批量日常对齐
 基线：GitHub main e877f96587a90fc743d1195fe235c06ff269d4c1；按目标文件Git blob内容核验，允许LF/CRLF、BOM和末尾换行差异。
 新增自建定时任务：篝火报名、凤仪祈愿、一键江湖黑市、逐鹿盐山竞猜（固定第一赛季自动识别，不继承手动ID）。复用现有业务执行器；外层调度统一持有抢占租约，篝火/凤仪/江湖/逐鹿盐山保留Web Locks；PushPlus逐账号结果包含状态和明细。江湖黑市从已保存清单读取，清单为空/损坏时零购买。无开放Apex赛程记为跳过，多候选仍停止。

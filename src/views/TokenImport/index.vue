@@ -32,6 +32,9 @@
           </h2>
         </template>
         <div class="card-header">
+          <n-button v-if="!tokenStore.hasTokens" size="small" @click="router.push({ name: 'BatchDailyTasks', query: { restore: '1' } })">
+            从配置 JSON 恢复账号
+          </n-button>
           <!-- 导入方式选择 -->
           <n-radio-group
             v-model:value="importMethod"
@@ -551,6 +554,7 @@
           <i class="mdi:bed-empty"></i>
         </template>
         还没有导入任何Token
+        <a-button type="link" @click="router.push({ name: 'BatchDailyTasks', query: { restore: '1' } })">从配置 JSON 恢复账号</a-button>
         <a-button type="link" @click="openshowImportForm"
           >打开Token管理</a-button
         >
@@ -562,58 +566,15 @@
       v-model:show="showBulkOperationModal"
       preset="card"
       title="批量操作"
-      style="width: min(600px, 92vw)"
+      style="width: min(740px, 94vw)"
     >
       <n-space vertical :size="16">
-        <div
-          style="
-            display: flex;
-            align-items: center;
-            justify-content: space-between;
-            gap: 12px;
-          "
-        >
-          <n-checkbox
-            :checked="isBulkAllSelected"
-            :indeterminate="isBulkIndeterminate"
-            @update:checked="toggleBulkSelectAll"
-          >
-            全选
-          </n-checkbox>
-          <span style="color: var(--text-color-3); font-size: 13px">
-            已选 {{ bulkSelectedTokenIds.length }} /
-            {{ tokenStore.gameTokens.length }} 个账号
-          </span>
-        </div>
-
-        <div
-          style="
-            max-height: 360px;
-            overflow-y: auto;
-            border: 1px solid var(--border-color);
-            border-radius: 8px;
-            padding: 10px 12px;
-          "
-        >
-          <n-checkbox-group v-model:value="bulkSelectedTokenIds">
-            <n-space vertical :size="6">
-              <n-checkbox
-                v-for="token in sortedTokens"
-                :key="token.id"
-                :value="token.id"
-              >
-                <span>{{ token.name }}</span>
-                <n-tag
-                  v-if="token.server"
-                  size="small"
-                  style="margin-left: 8px"
-                >
-                  {{ token.server }}
-                </n-tag>
-              </n-checkbox>
-            </n-space>
-          </n-checkbox-group>
-        </div>
+        <TokenAccountPicker
+          v-if="showBulkOperationModal"
+          v-model="bulkSelectedTokenIds"
+          :accounts="sortedTokens"
+          :groups="tokenStore.tokenGroups"
+        />
 
         <n-select
           v-model:value="selectedBulkAction"
@@ -700,6 +661,7 @@
 </template>
 
 <script setup>
+import TokenAccountPicker from "@/components/Token/TokenAccountPicker.vue";
 import ManualTokenForm from "./manual.vue";
 import UrlTokenForm from "./url.vue";
 import BinTokenForm from "./bin.vue";
@@ -768,16 +730,6 @@ const showBulkOperationModal = ref(false);
 const bulkSelectedTokenIds = ref([]);
 const selectedBulkAction = ref(null);
 
-const isBulkAllSelected = computed(() => {
-  const total = tokenStore.gameTokens.length;
-  return total > 0 && bulkSelectedTokenIds.value.length === total;
-});
-
-const isBulkIndeterminate = computed(() => {
-  const selected = bulkSelectedTokenIds.value.length;
-  const total = tokenStore.gameTokens.length;
-  return selected > 0 && selected < total;
-});
 // 从localStorage读取上次的视图模式，默认为列表视图
 const viewMode = ref(localStorage.getItem("tokenViewMode") || "list");
 const dragIndex = ref(null);
@@ -1420,12 +1372,6 @@ const openBulkOperationModal = () => {
   bulkSelectedTokenIds.value = [];
   selectedBulkAction.value = null;
   showBulkOperationModal.value = true;
-};
-
-const toggleBulkSelectAll = (checked) => {
-  bulkSelectedTokenIds.value = checked
-    ? sortedTokens.value.map((token) => token.id)
-    : [];
 };
 
 const getSelectedBulkTokens = () => {

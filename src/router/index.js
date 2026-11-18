@@ -165,6 +165,7 @@ const router = createRouter({
   history: createWebHistory(),
   routes: my_routes,
   scrollBehavior(to, from, savedPosition) {
+    if (to.name === 'BatchDailyTasks' && to.query.restore === '1') return { el: '#config-transfer' }
     if (savedPosition) {
       return savedPosition
     } else {
@@ -184,9 +185,8 @@ router.beforeEach((to, from, next) => {
     next('/admin/dashboard');
     return;
   }
-  // 检查是否需要Token
-  // if (to.meta.requiresToken  && tokenStore.getWebSocketStatus(tokenStore.selectedToken.id)=="disconnected") {
-    if (to.meta.requiresToken  && !tokenStore.hasTokens) {
+  const restoringConfig = to.name === 'BatchDailyTasks' && to.query.restore === '1'
+  if (to.meta.requiresToken && !tokenStore.hasTokens && !restoringConfig) {
     next('/tokens')
   } else if (to.path === '/' && tokenStore.hasTokens) {
     // 首页重定向逻辑

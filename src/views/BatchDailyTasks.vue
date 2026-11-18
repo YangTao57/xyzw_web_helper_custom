@@ -75,13 +75,10 @@
               <n-button size="small" @click="showTasksModal = true">查看定时任务</n-button>
             </div>
           </div>
-          <div class="batch-tools-row config-transfer-row">
+          <div id="config-transfer" class="batch-tools-row config-transfer-row">
             <span class="batch-tools-label">配置迁移</span>
-            <n-checkbox class="config-bin-option" v-model:checked="includeConfigBin" :disabled="configTransferBusy">
-              包含原始BIN（跨设备刷新）
-            </n-checkbox>
             <div class="batch-tools-buttons">
-              <n-button size="small" :disabled="configTransferBusy" @click="exportConfig">导出配置</n-button>
+              <n-button size="small" :disabled="configTransferBusy" @click="showConfigExport = true">导出配置</n-button>
               <n-upload class="config-upload" :show-file-list="false" :disabled="configTransferBusy" accept=".json" :custom-request="importConfig">
                 <n-button size="small" :disabled="configTransferBusy">导入配置</n-button>
               </n-upload>
@@ -2655,6 +2652,9 @@
       </div>
     </n-modal>
 
+    <ConfigExportDialog v-if="showConfigExport" :accounts="sortedTokens" :groups="tokenGroups"
+      :busy="configTransferBusy" @close="showConfigExport = false" @export="exportConfig" />
+
     <!-- Token Group Management Modal -->
     <n-modal
       v-model:show="showGroupManageModal"
@@ -3000,6 +3000,9 @@ import {
 import { preloadQuestions } from "@/utils/studyQuestionsFromJSON.js";
 import { useMessage } from "naive-ui";
 import useIndexedDB from "@/hooks/useIndexedDB";
+import ConfigExportDialog from "@/components/Batch/ConfigExportDialog.vue";
+import { exportBinArchive, importBinArchive } from "@/utils/binConfigArchive.js";
+import { transformToken } from "@/utils/token";
 import { createTokenBinAccess, exportTokenRecords, importTokenRecords, remapTokenIds } from "@/utils/tokenRefreshSource.js";
 import { Settings } from "@vicons/ionicons5";
 import { DEFAULT_WEIRD_TOWER_MAX_CLIMB } from "@/utils/towerClimbLimit.js";
@@ -4088,21 +4091,45 @@ const deselectAllTasks = () => {
 // Import/Export Config
 // ======================
 
-// Export all tokens and scheduled tasks configuration
-const includeConfigBin = ref(true);
+const showConfigExport = ref(false);
 const configTransferBusy = ref(false);
 const configBinAccess = createTokenBinAccess(useIndexedDB());
-const exportConfig = async () => {
+
+function downloadConfig(data, prefix) {
+  const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = `${prefix}_${new Date().toISOString().slice(0, 10)}.json`;
+  document.body.appendChild(link);
+  try { link.click(); }
+  finally {
+    document.body.removeChild(link);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+}
+
+const exportConfig = async ({ ids, format = "config", includeBin = true } = {}) => {
   if (configTransferBusy.value) return;
   configTransferBusy.value = true;
   try {
-    const exported = await exportTokenRecords(tokens.value, configBinAccess, includeConfigBin.value);
-    // Get all valid token IDs
-    const validTokenIds = new Set(tokens.value.map((t) => t.id));
-
+    const accounts = [...tokens.value];
+    const validTokenIds = new Set(ids ?? accounts.map(account => account.id));
+    const selected = accounts.filter(account => validTokenIds.has(account.id));
+    if (!selected.length) throw new Error("请至少选择一个账号");
+    if (validTokenIds.size !== selected.length) throw new Error("账号列表已变化，请重新打开导出窗口");
+    if (format === "bin") {
+      const archive = await exportBinArchive(selected, accounts, configBinAccess);
+      downloadConfig(archive, "xyzw_bins");
+      showConfigExport.value = false;
+      message.success(`已导出 ${archive.files.length} 份原始 BIN`);
+      return;
+    }
+    const allSelected = selected.length === accounts.length;
+    const exported = await exportTokenRecords(selected, configBinAccess, includeBin, accounts);
     // Filter scheduled tasks: remove invalid token IDs from selectedTokens
     const filteredScheduledTasks = scheduledTasks.value
-      .map((task) => ({
+      .map(({ connectedTokens: _runtimeOnly, ...task }) => ({
         ...task,
         selectedTokens:
           task.selectedTokens?.filter((tokenId) =>
@@ -4113,7 +4140,7 @@ const exportConfig = async () => {
 
     // Gather token settings
     const tokenSettings = [];
-    tokens.value.forEach((token) => {
+    selected.forEach((token) => {
       const settings = localStorage.getItem(`daily-settings:${token.id}`);
       if (settings) {
         try {
@@ -4129,12 +4156,18 @@ const exportConfig = async () => {
 
     const exportData = {
       version: "1.2",
+      ...(allSelected ? {} : { scope: "selected-accounts" }),
       exportTime: new Date().toISOString(),
       tokens: exported.records,
       scheduledTasks: filteredScheduledTasks,
-      autoWeeklySchedule: autoConfig.value,
-      tokenGroups: tokenGroups.value.map((group) => ({ ...group, tokenIds: [...group.tokenIds] })),
-      batchSettings: {
+      tokenGroups: tokenGroups.value.map(group => ({
+        ...group, tokenIds: group.tokenIds.filter(id => validTokenIds.has(id)),
+      })).filter(group => allSelected || group.tokenIds.length),
+      tokenSettings,
+    };
+    if (allSelected) {
+      exportData.autoWeeklySchedule = autoConfig.value;
+      exportData.batchSettings = {
         dreamPurchaseList: [...batchSettings.dreamPurchaseList],
         dreamPurchaseManualEnabled: batchSettings.dreamPurchaseManualEnabled === true,
         dreamPurchaseBlackMarketEnabled: batchSettings.dreamPurchaseBlackMarketEnabled === true,
@@ -4156,28 +4189,18 @@ const exportConfig = async () => {
         longDelay: batchSettings.longDelay,
         maxActive: batchSettings.maxActive,
         tokenListColumns: batchSettings.tokenListColumns,
-      },
-      tokenSettings: tokenSettings,
-    };
+      };
+    }
 
-    const blob = new Blob([JSON.stringify(exportData, null, 2)], {
-      type: "application/json",
-    });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = `xyzw_config_${new Date().toISOString().slice(0, 10)}.json`;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    URL.revokeObjectURL(url);
+    downloadConfig(exportData, "xyzw_config");
+    showConfigExport.value = false;
 
     message.success(
       `导出成功: ${exportData.tokens.length} 个账号, ${exportData.scheduledTasks.length} 个定时任务，含 ${exported.included} 份原始BIN`,
     );
     if (exported.missing) message.warning(`${exported.missing} 个账号缺少原始BIN；目标设备仍需补导BIN`);
-  } catch {
-    message.error("导出失败：无法读取账号原始数据，请刷新页面后重试");
+  } catch (error) {
+    message.error(error.message || "配置导出失败");
   } finally { configTransferBusy.value = false; }
 };
 
@@ -4190,6 +4213,38 @@ const importConfig = async ({ file }) => {
     reader.onload = async (e) => {
       try {
         const importData = JSON.parse(e.target.result);
+
+        if (importData?.format === "xyzw-bin-archive") {
+          const restore = async () => {
+            const original = gameTokens.value;
+            const snapshot = JSON.stringify(original);
+            const saved = localStorage.getItem("gameTokens");
+            const assertCurrent = () => {
+              if (JSON.stringify(gameTokens.value) !== snapshot || localStorage.getItem("gameTokens") !== saved) {
+                throw new Error("导入期间账号列表变化，请重试");
+              }
+            };
+            const result = await importBinArchive(importData, original, configBinAccess, transformToken, assertCurrent);
+            assertCurrent();
+            // useLocalStorage 的异步写入可能超过浏览器配额；在提示成功前确认账号已落盘。
+            try {
+              localStorage.setItem("gameTokens", JSON.stringify(result.tokens));
+            } catch {
+              throw new Error("BIN 已核验，但账号列表保存失败。请检查浏览器存储空间后重新导入同一文件");
+            }
+            gameTokens.value = result.tokens;
+            message.success(`新增 ${result.added} 个账号，已存在或文件内重复 ${result.duplicates} 个，写入 ${result.restoredBins} 份 BIN`);
+          };
+          if (globalThis.navigator?.locks) {
+            await navigator.locks.request("xyzw:bin-config-import", { ifAvailable: true }, lock => {
+              if (!lock) throw new Error("其他标签页正在导入 BIN，请稍后重试");
+              return restore();
+            });
+          } else {
+            await restore();
+          }
+          return;
+        }
 
         // Validate structure
         if (
@@ -4208,13 +4263,20 @@ const importConfig = async ({ file }) => {
         gameTokens.value = restored.tokens;
         const importedTokens = restored.added;
         const mapIds = ids => remapTokenIds(ids, restored.idMap);
+        // 分批迁移两份选区时合并成员；整份旧备份仍保留原有合并规则。
+        const mergeMembers = (local, incoming) => {
+          const members = mapIds(local);
+          if (importData.scope !== "selected-accounts") return members;
+          const imported = (incoming || []).filter(id => restored.idMap.has(id));
+          return [...new Set([...members, ...mapIds(imported)])];
+        };
         let importedTasks = 0;
 
         // Import scheduled tasks
         if (Array.isArray(importData.scheduledTasks)) {
           importData.scheduledTasks.map(removeRetiredTasks).forEach((task) => {
             const existing = scheduledTasks.value.find((t) => t.id === task.id);
-            if (existing) existing.selectedTokens = mapIds(existing.selectedTokens);
+            if (existing) existing.selectedTokens = mergeMembers(existing.selectedTokens, task.selectedTokens);
             if (!existing && task.id) {
               scheduledTasks.value.push({ ...task, selectedTokens: mapIds(task.selectedTokens) });
               importedTasks++;
@@ -4228,7 +4290,7 @@ const importConfig = async ({ file }) => {
           const validIds = new Set(gameTokens.value.map((token) => token.id));
           importData.tokenGroups.forEach((group) => {
             const existing = tokenGroups.value.find(item => item.id === group?.id);
-            if (existing) existing.tokenIds = mapIds(existing.tokenIds).filter(id => validIds.has(id));
+            if (existing) existing.tokenIds = mergeMembers(existing.tokenIds, group.tokenIds).filter(id => validIds.has(id));
             if (typeof group?.id === "string" && typeof group.name === "string" && Array.isArray(group.tokenIds)
               && !tokenGroups.value.some((item) => item.id === group.id)) {
               tokenGroups.value.push({ id: group.id, name: group.name, color: group.color || "#1677ff",
@@ -7249,6 +7311,7 @@ const retryAutoPlan = (plan) => {
 }
 
 .config-transfer-row {
+  scroll-margin-top: 80px;
   margin-top: 12px;
   padding-top: 12px;
   border-top: 1px solid var(--border-light, #e9ecef);
@@ -7264,11 +7327,6 @@ const retryAutoPlan = (plan) => {
 
 .schedule-countdown {
   color: #1677ff;
-}
-
-.config-bin-option {
-  flex: 0 0 auto;
-  max-width: 100%;
 }
 
 .batch-header-actions > *,

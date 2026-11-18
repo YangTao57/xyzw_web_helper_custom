@@ -52,21 +52,22 @@ export function encodeConfigBin(data) {
 }
 export function decodeConfigBin(value) {
   if (typeof value !== 'string' || value.length === 0 || value.length > Math.ceil(MAX_BIN / 3) * 4
-    || !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(value)) {
+    || value.length % 4 !== 0 || /[^A-Za-z0-9+/=]/.test(value)) {
     throw new Error('配置中的BIN编码无效，未导入');
   }
-  const s = atob(value);
+  let s;
+  try { s = atob(value); } catch { throw new Error('配置中的BIN编码无效，未导入'); }
   if (!s.length || s.length > MAX_BIN || btoa(s) !== value) throw new Error('配置中的BIN编码无效，未导入');
   return Uint8Array.from(s, c => c.charCodeAt(0)).buffer;
 }
-export async function exportTokenRecords(tokens, binAccess, includeBin = true) {
+export async function exportTokenRecords(tokens, binAccess, includeBin = true, allTokens = tokens) {
   const records = []; let missing = 0, included = 0;
   for (const t of tokens) {
     const record = {};
     for (const key of ['id','name','token','server','wsUrl','remark','importMethod','sourceUrl','upgradedAt','updatedAt']) record[key] = t[key];
     record.upgradedToPermanent = true;
     // 不勾选BIN时也保留原来源元数据，不强制读取数据库。
-    const source = includeBin ? await resolveTokenRefreshSource(t, binAccess.read, tokens) : null;
+    const source = includeBin ? await resolveTokenRefreshSource(t, binAccess.read, allTokens) : null;
     if (source?.method) record.importMethod = source.method;
     if (source?.sourceUrl) record.sourceUrl = source.sourceUrl;
     if (includeBin && source?.data) { record.binBase64 = encodeConfigBin(source.data); included++; }
@@ -77,11 +78,14 @@ export async function exportTokenRecords(tokens, binAccess, includeBin = true) {
 }
 
 /** 先完整校验，再补齐缺失BIN；已有账号保留ID、当前Token和其他设置。 */
-export async function importTokenRecords(incoming, current, binAccess) {
+export async function importTokenRecords(incoming, current, binAccess, { retainEmbeddedBin = false } = {}) {
   if (!Array.isArray(incoming)) throw new Error('账号配置格式无效');
   const planned = current.map(t => ({ ...t })), idMap = new Map(), seen = new Set(), incomingIds = new Set();
   const writes = []; let added = 0, repaired = 0, missing = 0;
-  const bytesEqual = (a,b) => a.byteLength === b.byteLength && new Uint8Array(a).every((v,i) => v === new Uint8Array(b)[i]);
+  const bytesEqual = (a, b) => {
+    const right = new Uint8Array(b);
+    return a.byteLength === b.byteLength && new Uint8Array(a).every((v, i) => v === right[i]);
+  };
   for (const raw of incoming) {
     if (!raw || typeof raw !== 'object' || !text(raw.token) || !text(raw.id)) throw new Error('账号缺少ID或Token，未导入');
     if (incomingIds.has(raw.id)) throw new Error('配置包含重复账号ID，未导入');
@@ -97,8 +101,9 @@ export async function importTokenRecords(incoming, current, binAccess) {
     const urlOnly = (existing?.importMethod === 'url' && validUrl(existing.sourceUrl))
       || ((!existing || legacy(existing.importMethod)) && (raw.importMethod === 'url' || legacy(raw.importMethod))
         && validUrl(existing?.sourceUrl || raw.sourceUrl));
-    const old = urlOnly ? null : await binAccess.read(id);
+    const old = urlOnly && !retainEmbeddedBin ? null : await binAccess.read(id);
     // 不用旧备份覆盖当前已保存的认证来源。
+    if (retainEmbeddedBin && old && embedded && !bytesEqual(old, embedded)) throw new Error('本地存储与导入的 BIN 冲突');
     let data = old || embedded;
     if (!urlOnly && !data && raw.name && incoming.filter(t => t?.name === raw.name).length === 1 && planned.filter(t => t.name === raw.name && t.id !== id).length === 0
       && !planned.some(t => t.id === raw.name && t.id !== id)) data = await binAccess.read(raw.name);
@@ -112,10 +117,11 @@ export async function importTokenRecords(incoming, current, binAccess) {
       } else if (data) { method = raw.importMethod === 'wxQrcode' || method === 'wxQrcode' ? 'wxQrcode' : 'bin'; }
       else { method = binMethod(raw.importMethod) || raw.importMethod === 'manual' ? raw.importMethod : 'import'; }
     }
-    if (!old && data && binMethod(method)) writes.push({ id, data });
+    if (!old && data && (binMethod(method) || retainEmbeddedBin)) writes.push({ id, data });
     if (!data && (binMethod(method) || legacy(method))) missing++;
     if (existing) {
       if (existing.importMethod !== method || existing.sourceUrl !== sourceUrl || (!old && data && binMethod(method))) repaired++;
+      if (retainEmbeddedBin && !text(existing.token)) existing.token = raw.token;
       Object.assign(existing, { importMethod: method, sourceUrl });
     } else {
       const timestamp = new Date().toISOString();
