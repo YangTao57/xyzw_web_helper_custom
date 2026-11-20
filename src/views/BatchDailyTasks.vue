@@ -292,8 +292,8 @@
                 <n-button size="small" :disabled="isRunning || autoExecutionActive || scheduledExecutionActive" @click="showJianghuMarket = true">一键江湖黑市</n-button>
                 <n-button size="small"
                   :disabled="isRunning || autoExecutionActive || scheduledExecutionActive || !selectedTokens.length"
-                  title="竞技场未完成仅挑战1次；点卯并用现有活动券补足到10抽，领取已达标奖励"
-                  @click="handlePhoenixPrayer">凤仪祈愿（每日10抽）</n-button>
+                  title="竞技场未完成时挑战1次。普通日最多10抽，本期第7天经服务器确认后使用剩余祈愿券"
+                  @click="handlePhoenixPrayer">凤仪祈愿</n-button>
                 <n-button
                   size="small"
                   @click="claimHangUpRewards"

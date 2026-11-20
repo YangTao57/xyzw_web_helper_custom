@@ -50,22 +50,29 @@ export async function batchPhoenixPrayer(d) {
           await d.openReadOnly(id, () => d.shouldStop.value);
           connected = true;
           const token = d.tokens.value.find((item) => item.id === id);
+          let status = "completed";
+          let warnings = [];
           const result = await (d.runPhoenixPrayer || runPhoenixPrayer)({
             storage,
             stopped: () => d.shouldStop.value,
             log,
+            onStatus: (outcome, reasons = []) => {
+              status = outcome; warnings = reasons;
+            },
             expectedRole: token?.roleId,
             send: async (cmd, args) => {
               if (d.shouldStop.value) throw new Error("用户已停止");
-              const reply = await d.tokenStore.sendMessageWithPromise(id, cmd, args, 10000);
-              await new Promise((resolve) => setTimeout(resolve, 1000));
-              return reply;
+              try {
+                return await d.tokenStore.sendMessageWithPromise(id, cmd, args, 10000);
+              } finally {
+                await new Promise((resolve) => setTimeout(resolve, 1000));
+              }
             },
           });
           const detail = String(result || "凤仪祈愿执行完成");
-          d.tokenStatus.value[id] = "completed";
-          results.push({ tokenId: id, status: "completed", details: [detail] });
-          log(detail);
+          d.tokenStatus.value[id] = status;
+          results.push({ tokenId: id, status, details: [detail], warnings });
+          log(detail, status === "warning" ? "warning" : "info");
         } catch (error) {
           const detail = safeError(error);
           const status = d.shouldStop.value ? "stopped" : "failed";

@@ -250,7 +250,7 @@ export class CommandRegistry {
 const phoenixCommands = [
   "activity_claimsignreward", "activity_warorderget", "activity_warordertaskclaim",
   "activity_warorderrewardclaim", "activity_getlotteryinfo", "activity_lottery",
-  "activity_claimlotterycumulative",
+  "activity_claimlotterycumulative", "activity_exchange",
 ];
 
 /** 预注册游戏命令 */

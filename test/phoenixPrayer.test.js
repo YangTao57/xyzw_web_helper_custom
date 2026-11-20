@@ -78,7 +78,14 @@ test('回执序号过期的战令包不会落到旧通行证；旧无序号响�
     const {CommandRegistry,registerDefaultCommands,XyzwWebSocketClient}=await import('../src/utils/xyzwWebSocket.js');
     const registry=new CommandRegistry();registerDefaultCommands(registry);
     assert.equal(registry.build(drawCmd,0,7,{times:10}).seq,7);
+    const order={activityId:2611133,goodsId:261113303,quantity:1};
+    assert.deepEqual(registry.build('activity_exchange',0,17,order).body,order);
     const c=Object.create(XyzwWebSocketClient.prototype);let resolved=false;
+    c.promises={17:{originalCmd:'activity_exchange',resolve:()=>{resolved=true}}};
+    c._handlePromiseResponse({cmd:'common_rewardresp',resp:16,code:0,rawData:{}});
+    assert.equal(resolved,false);
+    c._handlePromiseResponse({cmd:'common_rewardresp',resp:17,code:0,rawData:{}});
+    assert.equal(resolved,true);resolved=false;
     c.promises={12:{originalCmd:'activity_recyclewarorderrewardclaim',resolve:()=>{resolved=true}}};
     c._handlePromiseResponse({cmd:'activity_warorderclaimresp',resp:11,code:0,rawData:{}});
     assert.equal(resolved,false);
