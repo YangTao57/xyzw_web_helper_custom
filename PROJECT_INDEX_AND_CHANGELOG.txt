@@ -1,4 +1,11 @@
 ﻿
+[2026-11-20] RECRUIT_WEEK_BENEFIT_20261120_R2
+基线：GitHub main 6d102f1c15b9c3f785941d92dc5ff0fbae339108。
+共享DailyTaskRunner的claimBoxWeekBenefit新增活动6招募周福利：type=4、buyType=1、商品0免费/限领1、奖励type3/itemId1001/value5（招募令×5）。周分流为黑市周5/9、招募周6、宝箱周7；保留活动期/目录/领取记录/奖励回包/领取后回读、防重键与未决保护；不改activityCycle周期识别及常规task_claimweekreward。
+实服日志：领取前activity_get目录与myStoreInfo[6].complete={}已确认；activity_buystoregoods参数activityId=6/goodsIndex=0/buyNum=1，code=0并返回5个招募令。上传日志未包含领取后activity_get，新增代码的回读仍待部署后现场确认。
+新增recruitWeekBenefit-20261120.json和招募周/三周分流专项回归；同步CURRENT_STATE、MODULE_MAP、TODO、MAINTENANCE。验证由安装器执行node scripts/maintenance/verify.mjs；未发送新游戏请求，未提交/推送/部署。
+交付：patch_recruit_week_benefit_20261120_R2.py，基线SHA与目标文件内容预检、备份、失败回滚、--restore latest。
+
 [2026-11-20] 凤仪祈愿移植到 f6797fca
 基线 f6797fca59bdb3345e23355638cae38ef8eb8d29。普通日最多 10 抽。最后一天核对第 7 格并补齐七天签到，再使用剩券以及实际到账的返券。已完成的盐场周期任务可以领奖。
 自动累计奖励覆盖 5、10、15、20 抽。其余档位和两类商店留待核对。移植版 620 项离线测试及生产构建通过。凤仪业务、手动和定时入口、使用说明见 docs/phoenix-prayer-20261120.md。

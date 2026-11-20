@@ -152,6 +152,8 @@ export class DailyTaskRunner {
     const benefits = {
       7: { name: "宝箱周福利", prefix: "box-week-benefit", buyType: 1,
         rewards: [[3, 1022, 100], [3, 2002, 10]], description: "白玉×100、青铜宝箱×10" },
+      6: { name: "招募周福利", prefix: "recruit-week-benefit", buyType: 1,
+        rewards: [[3, 1001, 5]], description: "招募令×5" },
       5: { name: "金砖商店免费福利", prefix: "diamond-store-benefit", buyType: 1,
         rewards: [[2, 2, 200]], description: "金砖×200" },
       9: { name: "江湖黑市免费福利", prefix: "jianghu-free-benefit", buyType: 3,
@@ -788,6 +790,9 @@ export class DailyTaskRunner {
         execute: () => this.claimBoxWeekBenefit(tokenId, roleData, 5) });
       taskList.push({ name: "领取江湖黑市免费福利",
         execute: () => this.claimBoxWeekBenefit(tokenId, roleData, 9) });
+    } else if (benefitWeek === "recruit") {
+      taskList.push({ name: "领取招募周免费福利",
+        execute: () => this.claimBoxWeekBenefit(tokenId, roleData, 6) });
     }
 
     if (isTodayAvailable(statistics["artifact:normal:lottery:time"])) {

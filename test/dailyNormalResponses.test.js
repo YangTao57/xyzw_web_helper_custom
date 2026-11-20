@@ -202,10 +202,10 @@ test('real runner -> Vue wrapper -> scheduled console and PushPlus yields a norm
   assert.doesNotMatch(report.content, /fixture server response|执行结果未确认/);
 });
 
-test('本周福利按北京时间轮换选择：黑市周不会生成或执行宝箱周领取',async()=>{
+test('三周免费福利按北京时间轮换生成对应任务',async()=>{
  for(const [date,expected] of [
   ['2026-11-14',['领取金砖商店免费福利','领取江湖黑市免费福利']],
-  ['2026-11-21',[]],['2026-11-28',['领取宝箱周免费福利']],
+  ['2026-11-21',['领取招募周免费福利']],['2026-11-28',['领取宝箱周免费福利']],
   ['2026-11-13T11:59:59', ['领取宝箱周免费福利']],
   ['2026-11-13T12:00:00', ['领取金砖商店免费福利','领取江湖黑市免费福利']],
  ]) {

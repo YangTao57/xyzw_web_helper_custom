@@ -118,7 +118,7 @@ function dailyHarness(stopOnCommand, rejectRewards = false) {
 }
 test('three requested daily errors are skipped, not failed, and remaining rewards continue', async () => {
   const h = dailyHarness(null, true); const result = await h.run();
-  assert.equal(result.taskResults.filter(t => t.status === "skipped" && !["领取宝箱周免费福利", "领取金砖商店免费福利", "领取江湖黑市免费福利"].includes(t.name)).length, 3);
+  assert.equal(result.taskResults.filter(t => t.status === "skipped" && !["领取宝箱周免费福利", "领取金砖商店免费福利", "领取江湖黑市免费福利", "领取招募周免费福利"].includes(t.name)).length, 3);
   for (const task of result.taskResults.filter(t => /免费福利/.test(t.name))) assert.equal(task.status, "skipped"); assert.equal(result.failedCount, 0); assert.equal(result.warningCount, 0);
   assert.ok(h.commands.includes('task_claimdailyreward')); assert.equal(h.logs.some(l => l.type === 'error'), false);
 });

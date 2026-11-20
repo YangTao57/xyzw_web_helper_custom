@@ -1,6 +1,6 @@
 # 功能定位与回归入口
 
-更新于 2026-11-16。批量任务对齐输入为GitHub main `e877f96587a90fc743d1195fe235c06ff269d4c1`，路径相对于项目根目录。
+更新于 2026-11-20。当前代码输入为GitHub main `6d102f1c15b9c3f785941d92dc5ff0fbae339108`，路径相对于项目根目录。
 
 本页为人工定位表。`maintenance/modules.json` 仅校验其中已登记的路径/测试组，不能保证整份Markdown自动同步；机器索引补齐见TODO-007。全部离线测试由 `pnpm test:unit` 自动枚举。
 
@@ -8,7 +8,7 @@
 
 | 功能 | 主要入口 | 边界 | 验证入口 |
 |---|---|---|---|
-| 界面统一/周活动免费福利 | `src/router/index.js`、`src/layout/DefaultLayout.vue`、`src/views/TokenImport/index.vue`、`src/components/Test/MessageTester.vue`、`src/utils/dailyTaskRunner.js` | 按北京时间识别周类型，仅生成本周活动7或5/9；商品0严格免费核验；已有周常领奖接口不变；Token入口保留公共访问 | `test/boxWeekBenefit.test.js`；`docs/ui-box-benefit-20261107.md` |
+| 界面统一/三周活动免费福利 | `src/router/index.js`、`src/layout/DefaultLayout.vue`、`src/views/TokenImport/index.vue`、`src/components/Test/MessageTester.vue`、`src/utils/dailyTaskRunner.js`、`src/utils/autoSchedule/activityCycle.js` | 按北京时间分流黑市周活动5/9、招募周活动6、宝箱周活动7；商品0严格免费核验、领取后回读与未决保护；既有周常领奖接口不变 | `test/boxWeekBenefit.test.js`、`test/fixtures/recruitWeekBenefit-20261120.json` |
 | Token与配置工具栏 | `src/views/TokenImport/index.vue`、`src/views/BatchDailyTasks.vue` | 按钮换行、迁移独立行、折叠验证说明 | `docs/token-layout-help-20261106.md`；浏览器待验收 |
 | 批量页面与登记 | `src/views/BatchDailyTasks.vue`、`src/utils/batch/index.js`、`src/utils/batch/constants.js` | 手动入口、availableTasks、分组、基础/Scoped执行映射需同步；智能发车/一键收车已下线 | `pnpm test:unit`、`test/scheduledTaskAdapters.test.js` |
 | 自建定时任务适配 | `src/utils/batch/scheduledTaskAdapters.js`、`src/views/BatchDailyTasks.vue`、`src/utils/batch/retiredActivities.js` | 篝火、凤仪祈愿、江湖黑市、逐鹿盐山自动识别复用原业务执行器；PushPlus逐账号结果；旧车辆任务配置迁移剔除；不加入自动周计划 | `node scripts/maintenance/test.mjs schedule` |

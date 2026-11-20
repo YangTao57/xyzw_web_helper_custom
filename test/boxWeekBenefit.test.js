@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createRouter, createMemoryHistory } from 'vue-router';
 import { dailyConnectionFailure } from '../src/utils/batch/dailyConnectionPolicy.js';
+import { getActivityCycle } from '../src/utils/autoSchedule/activityCycle.js';
 const fixture = JSON.parse(readFileSync(new URL('./fixtures/boxWeekBenefit-20261107.json', import.meta.url), 'utf8'));
+const recruitFixture = JSON.parse(readFileSync(new URL('./fixtures/recruitWeekBenefit-20261120.json', import.meta.url), 'utf8'));
 const raw = readFileSync(new URL('../src/utils/dailyTaskRunner.js', import.meta.url), 'utf8');
 const source = raw.replace(/^import\s[\s\S]*?from\s*["'][^"']+["'];\s*/gm, '').replace('export class DailyTaskRunner', 'class DailyTaskRunner');
 const NOW = Date.parse('2026-11-07T00:12:00+08:00');
@@ -89,3 +91,64 @@ test('金砖商店200与江湖黑市500使用各自免费目录、已领记录�
  assert.equal(shared.values.size,2);
  assert.equal(captured.benefits[5].diamond,11348+200);assert.equal(captured.benefits[9].diamond,11348+200+500);
 });
+
+test('招募周活动6按实服目录领取5个招募令，并保留未决保护', async () => {
+ class RecruitClock extends Date { static now() { return Date.parse('2026-11-20T20:31:00+08:00'); } }
+ const opts = { selectedFixture: recruitFixture, activityId: 6, clock: RecruitClock };
+ const h = harness(opts);
+ assert.equal((await h.run()).taskStatus, 'completed');
+ assert.deepEqual(h.writes().map(c => c.params), [{ activityId: 6, goodsIndex: 0, buyNum: 1 }]);
+ assert.deepEqual(h.calls.map(c => c.cmd), ['activity_get', 'activity_buystoregoods', 'activity_get']);
+ assert.equal(h.store.values.size, 0);
+
+ const already = harness({ ...opts, used: 1 });
+ assert.equal((await already.run()).taskStatus, 'skipped');
+ assert.equal(already.writes().length, 0);
+
+ for (const mutate of [
+  a => a.activity[0].type = 5,
+  a => a.activity[0].data.buyType = 3,
+  a => a.activity[0].data.goodsList[0].price = 1,
+  a => a.activity[0].data.goodsList[0].limit = 2,
+  a => a.activity[0].data.goodsList[0].rewardList[0].type = 2,
+  a => a.activity[0].data.goodsList[0].rewardList[0].itemId = 1002,
+  a => a.activity[0].data.goodsList[0].rewardList[0].value = 6,
+  a => delete a.myStoreInfo['6'],
+  a => a.myStoreInfo['6'].complete = { '0': 2 },
+ ]) {
+  const invalid = harness({ ...opts, mutate });
+  assert.equal((await invalid.run()).taskStatus, 'warning');
+  assert.equal(invalid.writes().length, 0);
+ }
+
+ const shared = storage();
+ const timeout = harness({
+  ...opts, store: shared,
+  fail: cmd => cmd === 'activity_buystoregoods' ? new Error('timeout') : null,
+ });
+ await assert.rejects(timeout.run(), error => error.haltDaily === true);
+ assert.equal(timeout.writes().length, 1);
+ const retry = harness({ ...opts, store: shared });
+ assert.equal((await retry.run()).taskStatus, 'warning');
+ assert.equal(retry.writes().length, 0);
+
+ const unread = harness({ ...opts, afterUsed: 0 });
+ assert.equal((await unread.run()).taskStatus, 'warning');
+ assert.equal(unread.store.values.size, 1);
+});
+
+test('北京时间活动周期分别映射黑市周、招募周和宝箱周', () => {
+ assert.equal(getActivityCycle(Date.parse('2026-11-13T12:00:00+08:00')).type, 'blackMarket');
+ assert.equal(getActivityCycle(Date.parse('2026-11-20T12:00:00+08:00')).type, 'recruit');
+ assert.equal(getActivityCycle(Date.parse('2026-11-27T12:00:00+08:00')).type, 'box');
+
+ const normalizedRaw = raw.replace(/\r\n?/g, '\n');
+ const start = normalizedRaw.indexOf('const benefitWeek = getActivityCycle(Date.now()).type;');
+ const end = normalizedRaw.indexOf('\n\n    if (isTodayAvailable', start);
+ assert.ok(start >= 0 && end > start, 'weekly benefit dispatch block exists');
+ const dispatch = normalizedRaw.slice(start, end);
+ assert.match(dispatch, /benefitWeek === "blackMarket"[\s\S]*claimBoxWeekBenefit\(tokenId, roleData, 5\)[\s\S]*claimBoxWeekBenefit\(tokenId, roleData, 9\)/);
+ assert.match(dispatch, /benefitWeek === "recruit"[\s\S]*claimBoxWeekBenefit\(tokenId, roleData, 6\)/);
+ assert.match(dispatch, /benefitWeek === "box"[\s\S]*claimBoxWeekBenefit\(tokenId, roleData, 7\)/);
+});
+

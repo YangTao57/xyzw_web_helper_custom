@@ -1,10 +1,18 @@
 # 项目维护流程
 
-更新于 2026-11-15。本页记录项目维护与补丁流程。
+更新于 2026-11-20。本页记录项目维护与补丁流程。
 
 ## 凤仪祈愿本期补丁（2026-11-20）
 
 指定基线 `f6797fca59bdb3345e23355638cae38ef8eb8d29`。脚本 `patch_fengyi_f6797fca.py` 支持 `--check`、`--apply` 和 `--rollback`。默认应用时备份目标原件并运行维护检查、全量离线测试与构建。验证、适用期次及商店待核对项见 [本期核验报告](phoenix-prayer-20261120.md)。
+
+## 三周活动免费福利补丁（2026-11-20）
+
+基线为 GitHub main `6d102f1c15b9c3f785941d92dc5ff0fbae339108`。脚本 `patch_recruit_week_benefit_20261120_R2.py` 在现有 `claimBoxWeekBenefit()` 中新增活动6招募周免费商品：活动type=4、buyType=1、goodsIndex=0、price=0、limit=1、奖励招募令（type=3/itemId=1001/value=5）；按既有北京时间周期分流，黑市周活动5/9、招募周活动6、宝箱周活动7。保留原防重键、活动期检查、服务端领取记录、回包核验及领取后activity_get回读，不修改常规task_claimweekreward。
+
+完整实服日志确认了招募周领取前目录、myStoreInfo[6].complete为空，以及activity_buystoregoods code=0和招募令×5回包；日志没有领取后的activity_get。新增fixture与专项测试模拟回读成功、已领取、目录变化、超时未决和三个周的周期分流；实服回读仍待用户应用后验收。R2同时修正batchRuntimeFix.test.js的免费福利排除名单，以及dailyNormalResponses.test.js中招募周应生成活动6任务的旧预期。
+
+项目根目录运行 `python .\patch_recruit_week_benefit_20261120_R2.py --check`、`--apply`。应用前自动备份，并执行 `node scripts/maintenance/verify.mjs`（维护检查、全量离线回归、生产构建）；失败自动回滚。恢复运行 `python .\patch_recruit_week_benefit_20261120_R2.py --restore latest`。备份位于项目根目录同级的 `<项目目录名>_patch_backups/RECRUIT_WEEK_BENEFIT_20261120_R2/`。脚本不发送游戏请求、不提交、不推送、不部署。
 
 ## 批量日常与自建定时任务对齐补丁（2026-11-15）
 
