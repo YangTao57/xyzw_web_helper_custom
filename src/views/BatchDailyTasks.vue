@@ -79,7 +79,8 @@
             <span class="batch-tools-label">配置迁移</span>
             <div class="batch-tools-buttons">
               <n-button size="small" :disabled="configTransferBusy" @click="showConfigExport = true">导出配置</n-button>
-              <n-upload class="config-upload" :show-file-list="false" :disabled="configTransferBusy" accept=".json" :custom-request="importConfig">
+              <n-upload class="config-upload" :show-file-list="false" :disabled="configTransferBusy"
+                accept=".json" :default-upload="false" :file-list="[]" @change="importConfig">
                 <n-button size="small" :disabled="configTransferBusy">导入配置</n-button>
               </n-upload>
             </div>
@@ -3001,7 +3002,7 @@ import { preloadQuestions } from "@/utils/studyQuestionsFromJSON.js";
 import { useMessage } from "naive-ui";
 import useIndexedDB from "@/hooks/useIndexedDB";
 import ConfigExportDialog from "@/components/Batch/ConfigExportDialog.vue";
-import { exportBinArchive, importBinArchive } from "@/utils/binConfigArchive.js";
+import { exportBinArchive, restoreBinArchive } from "@/utils/binConfigArchive.js";
 import { transformToken } from "@/utils/token";
 import { createTokenBinAccess, exportTokenRecords, importTokenRecords, remapTokenIds } from "@/utils/tokenRefreshSource.js";
 import { Settings } from "@vicons/ionicons5";
@@ -4119,10 +4120,10 @@ const exportConfig = async ({ ids, format = "config", includeBin = true } = {}) 
     if (!selected.length) throw new Error("请至少选择一个账号");
     if (validTokenIds.size !== selected.length) throw new Error("账号列表已变化，请重新打开导出窗口");
     if (format === "bin") {
-      const archive = await exportBinArchive(selected, accounts, configBinAccess);
+      const archive = await exportBinArchive(selected, accounts, configBinAccess, tokenGroups.value);
       downloadConfig(archive, "xyzw_bins");
       showConfigExport.value = false;
-      message.success(`已导出 ${archive.files.length} 份原始 BIN`);
+      message.success(`已导出 ${archive.files.length} 份原始 BIN，包含 ${archive.tokenGroups.length} 个分组`);
       return;
     }
     const allSelected = selected.length === accounts.length;
@@ -4216,24 +4217,11 @@ const importConfig = async ({ file }) => {
 
         if (importData?.format === "xyzw-bin-archive") {
           const restore = async () => {
-            const original = gameTokens.value;
-            const snapshot = JSON.stringify(original);
-            const saved = localStorage.getItem("gameTokens");
-            const assertCurrent = () => {
-              if (JSON.stringify(gameTokens.value) !== snapshot || localStorage.getItem("gameTokens") !== saved) {
-                throw new Error("导入期间账号列表变化，请重试");
-              }
-            };
-            const result = await importBinArchive(importData, original, configBinAccess, transformToken, assertCurrent);
-            assertCurrent();
-            // useLocalStorage 的异步写入可能超过浏览器配额；在提示成功前确认账号已落盘。
-            try {
-              localStorage.setItem("gameTokens", JSON.stringify(result.tokens));
-            } catch {
-              throw new Error("BIN 已核验，但账号列表保存失败。请检查浏览器存储空间后重新导入同一文件");
-            }
-            gameTokens.value = result.tokens;
-            message.success(`新增 ${result.added} 个账号，已存在或文件内重复 ${result.duplicates} 个，写入 ${result.restoredBins} 份 BIN`);
+            const result = await restoreBinArchive(importData, {
+              accounts: gameTokens, groups: tokenGroups, storage: localStorage,
+              access: configBinAccess, authenticate: transformToken,
+            });
+            message.success(`新增 ${result.added} 个账号，已存在或文件内重复 ${result.duplicates} 个，写入 ${result.restoredBins} 份 BIN，文件含 ${result.groupCount} 个分组`);
           };
           if (globalThis.navigator?.locks) {
             await navigator.locks.request("xyzw:bin-config-import", { ifAvailable: true }, lock => {

@@ -10,7 +10,7 @@
       <n-checkbox v-if="format === 'config'" v-model:checked="includeBin" :disabled="busy">
         包含原始 BIN（跨设备刷新）
       </n-checkbox>
-      <div v-else>JSON 仅携带账号标识、名称和 BIN 原始字节。新设备导入时需要联网获取登录凭据。</div>
+      <div v-else>随原始 BIN 保存所选账号的分组。全选时也保存空组。新设备通过“导入配置”恢复，首次添加账号需联网认证。</div>
       <div v-if="groups.length">
         <div class="group-label">按分组选择（可多选）</div>
         <n-space size="small">

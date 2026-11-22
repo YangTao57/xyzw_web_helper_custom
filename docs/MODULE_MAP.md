@@ -1,6 +1,6 @@
 # 功能定位与回归入口
 
-更新于 2026-11-20。当前代码输入为GitHub main `6d102f1c15b9c3f785941d92dc5ff0fbae339108`，路径相对于项目根目录。
+更新于 2026-11-22。本轮基线为 GitHub main `81bf37b509cad9d5dd87f1b9b54f5cc63bb020d0`，路径相对于项目根目录。
 
 本页为人工定位表。`maintenance/modules.json` 仅校验其中已登记的路径/测试组，不能保证整份Markdown自动同步；机器索引补齐见TODO-007。全部离线测试由 `pnpm test:unit` 自动枚举。
 
@@ -20,14 +20,14 @@
 | 灯神科技 | `src/utils/batch/genieTechnology.js` | 职业映射、置换、多套重建101–108、持久化恢复；不同于回退原多职业等级 | `test/genieTechnology.test.js` |
 | 灯神玩具 | `src/utils/batch/genieWeapon.js` | 库存ID与0，服务器power比较；不枚举不存在ID | `test/genieWeapon.test.js`、`test/genieTransport.test.js` |
 | 自动周计划 | `src/utils/autoSchedule/weeklyPlan.js`、`src/utils/autoSchedule/planGenerator.js`、`src/utils/autoSchedule/batchResolver.js`、`src/utils/autoSchedule/activityCycle.js`、`src/utils/autoSchedule/scheduler.js`、`src/utils/autoSchedule/useAutoSchedule.js`、`src/components/Batch/AutoWeeklyPanel.vue` | 北京时间、锁、历史、批次；盐场取消，黑市下午综合处理；周刷新仅启用分组并集 | `pnpm test:schedule` |
-| 配置迁移与来源恢复 | `src/components/Batch/ConfigExportDialog.vue`、`src/utils/binConfigArchive.js`、`src/utils/tokenRefreshSource.js`、`src/stores/tokenStore.ts`、`src/views/BatchDailyTasks.vue` | 日常配置可携带BIN，旧import恢复来源，保留ID/绑定 | `node scripts/maintenance/test.mjs token-config` |
+| 配置迁移与来源恢复 | `src/components/Batch/ConfigExportDialog.vue`、`src/utils/binConfigArchive.js`、`src/utils/tokenRefreshSource.js`、`src/stores/tokenStore.ts`、`src/views/BatchDailyTasks.vue` | 账号配置1.1/1.2、纯BIN v1/v2。v2随选区迁移分组，按实际本地账号ID还原，同ID组并集 | `node scripts/maintenance/test.mjs token-config` |
 | Token刷新 | `src/utils/batch/tasksToken.js`、`src/stores/tokenStore.ts`、`src/utils/autoSchedule/batchResolver.js`、`src/views/BatchDailyTasks.vue` | 周一仅启用A/B/C分组并集；日常按钮仅当前勾选；自建定时保留；不进日常链 | `test/tokenRefreshRuntime.test.js`（已纳入 `pnpm test:schedule`） |
 | 日常/盐罐/挂机 | `src/utils/dailyTaskRunner.js`、`src/utils/batch/tasksHangUp.js`、`src/utils/batch/tasksBottle.js`、`src/utils/batch/bottleWorkflow.js`、`src/utils/batch/hangUpWorkflow.js` | 领罐前置、共享结果去重；未知码不推断成功 | `test/bottleConnectionFix.test.js`、`test/dailyNormalResponses.test.js` |
 | 逐鹿盐山竞猜/补领奖 | `src/utils/apexStageMap.js`、`src/utils/apexRules.js`、`src/utils/batch/tasksApex.js`、`src/utils/batch/scheduledTaskAdapters.js`、`src/views/BatchDailyTasks.vue` | 第一赛季stage4～10自动识别；手动ID覆盖默认关闭；手动/定时共用Web Locks；自建定时固定自动模式；APEX_CLAIM_HISTORY_ROUNDS=1；任一方已竞猜跳过；分页按实际组数；全局串行自适应限流；跨刷新未决账本仍待办 | `node scripts/maintenance/test.mjs apex`、`node scripts/maintenance/test.mjs schedule`；当前期及上一期领奖已通过真实账号验证；更早历史期出现200020，正式范围已限制为当前期+上一期。 |
 | 日常结果分类 | `src/utils/batch/dailyErrorPolicy.js`、`src/utils/batch/taskResult.js` | 错误规则按命令/参数限定，保留待核验 | `test/dailyNormalResponses.test.js`、`test/batchTerminalRuntime.test.js` |
 | 一键答题与领奖 | `src/stores/events/study.ts` 的 `runStudy`、`src/stores/events/role.ts`、`src/components/cards/StudyChallengeCard.vue`、`src/utils/batch/tasksHangUp.js`、`src/utils/studyQuestionsFromJSON.js`、`public/answer.json` | 按账号/连接预检、严格查题和异常诊断、独立领奖回读 | `node scripts/maintenance/test.mjs study` |
 | 页面日志/推送 | `src/utils/batch/logUtils.js`、`src/utils/pushPlusNotifier.js`、`src/views/BatchDailyTasks.vue` | 控制台详细、PushPlus摘要；版本标签和诊断导出见待办 | `test/batchConsole20261023.test.js`、`test/batchTable20261023.test.js` |
-| 盐场参与一次 | `src/utils/saltField/`、`src/utils/batch/tasksSaltOnce.js`、`src/components/Batch/SaltDiagnosticsPanel.vue` | 地图13静态道路推导实时据点；R2同批同距离候选均衡与大本营核对日志；逐个尝试、未决防重、v3未提交受限恢复；最近3批JSON，实服待验收 | `pnpm test:salt`（含saltJsonDiagnostics） |
+| 盐场参与一次 | `src/utils/saltField/`、`src/utils/batch/tasksSaltOnce.js`、`src/components/Batch/SaltDiagnosticsPanel.vue` | 地图13静态道路推导实时据点；R2同批同距离候选均衡与大本营核对日志；逐个尝试、未决防重、v3未提交受限恢复；最近3批JSON。地图13已实服确认分流、自然到达和一次攻击结算，异常恢复见TODO-010 | `pnpm test:salt`（含saltJsonDiagnostics） |
 | 盐场地图 | `src/views/LegionWar.vue`、`src/utils/legionWar.js` | 与参与一次任务分开，静态地图不能证明可达 | `pnpm test:salt` + 活动期验证 |
 | 积分开箱 | `src/utils/batch/boxPointsRuntime.js`、`src/utils/batch/tasksItem.js` | 库存核验、积分领奖、有限循环 | `pnpm test:boxes` |
 | 怪异塔综合 | `src/utils/batch/tasksWeirdTowerIntegrated.js`、`src/utils/batch/tasksTower.js` | 钥匙/合成/领奖/免费道具，保留原入口 | `pnpm test:unit` + 活动期证据 |

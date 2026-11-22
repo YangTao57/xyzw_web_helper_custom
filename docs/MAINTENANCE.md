@@ -1,6 +1,10 @@
 # 项目维护流程
 
-更新于 2026-11-20。本页记录项目维护与补丁流程。
+更新于 2026-11-22。本页记录项目维护与补丁流程。
+
+## 原始 BIN 分组迁移与盐场台账（2026-11-22）
+
+基线 `81bf37b509cad9d5dd87f1b9b54f5cc63bb020d0`。在项目根目录运行 `python patch_bin_groups_salt_20261122.py --check` 预检，去掉 `--check` 即备份、应用并执行 `node scripts/maintenance/verify.mjs`。恢复用 `python patch_bin_groups_salt_20261122.py --restore latest`。配置专项为 `node scripts/maintenance/test.mjs token-config`。盐场实服结论在 [当前维护状态](CURRENT_STATE.md)，后续观察在 [TODO-010](TODO.md#todo-010)。
 
 ## 凤仪祈愿本期补丁（2026-11-20）
 

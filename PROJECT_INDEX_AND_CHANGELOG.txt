@@ -1,4 +1,10 @@
 ﻿
+[2026-11-22] 原始 BIN 分组迁移与盐场实服进展
+基线 GitHub main 81bf37b509cad9d5dd87f1b9b54f5cc63bb020d0。
+配置迁移的“仅原始 BIN”新增分组，部分导出裁剪成员，全选保留空组。导入按目标设备实际保留的账号 ID 恢复成员。同 ID 组保留本地名称、颜色及成员并补齐选区，兼容旧 v1 文件。
+11 月 21 日普通盐场实服日志确认，大本营选址、同距离据点分流、自然到达和一次攻击结算已跑通。后续优先观察途中易主和断线、刷新后的防重复提交，再按实际异常补测试与修正。
+代码入口为 src/utils/binConfigArchive.js、src/utils/tokenRefreshSource.js、src/views/BatchDailyTasks.vue、src/components/Batch/ConfigExportDialog.vue。修正同页连续选文件时重复处理上一份配置的问题。626 项离线回归、维护检查和生产构建通过，Chromium 页面已用模拟认证验证跨设备分组恢复。专项命令为 node scripts/maintenance/test.mjs token-config。
+
 [2026-11-20] RECRUIT_WEEK_BENEFIT_20261120_R2
 基线：GitHub main 6d102f1c15b9c3f785941d92dc5ff0fbae339108。
 共享DailyTaskRunner的claimBoxWeekBenefit新增活动6招募周福利：type=4、buyType=1、商品0免费/限领1、奖励type3/itemId1001/value5（招募令×5）。周分流为黑市周5/9、招募周6、宝箱周7；保留活动期/目录/领取记录/奖励回包/领取后回读、防重键与未决保护；不改activityCycle周期识别及常规task_claimweekreward。

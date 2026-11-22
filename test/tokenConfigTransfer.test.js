@@ -1,4 +1,4 @@
-import { BIN_ARCHIVE, exportBinArchive, importBinArchive } from "../src/utils/binConfigArchive.js";
+import { BIN_ARCHIVE, exportBinArchive, importBinArchive, restoreBinArchive } from "../src/utils/binConfigArchive.js";
 import { removeRetiredTasks } from "../src/utils/batch/retiredActivities.js";
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -79,14 +79,23 @@ test('actual Vue import/export handlers round trip BIN and preserve existing bin
  assert.ok(!logs.some(([type])=>type==='error'),JSON.stringify(logs));
 });
 
-test('pure BIN archive contains only file metadata and bytes; missing or ambiguous originals block the download', async () => {
+test('pure BIN exports only selected files and group metadata; missing or ambiguous originals block the download', async () => {
   const db = database();
   db.rows.set('a', buffer());
   const accounts = [token(), { ...token('b'), name: 'old' }, { ...token('c'), name: 'old' }];
   db.rows.set('old', buffer());
-  const archive = await exportBinArchive([accounts[0]], accounts, db.access);
-  assert.deepEqual(Object.keys(archive).sort(), ['files', 'format', 'version']);
+  const groups = [{ id:'A', name:'甲', color:'#123456', tokenIds:['a','b','a'], privateNote:'omit' },
+    { id:'B', name:'乙', tokenIds:['a','c'] }, { id:'C', name:'空组', tokenIds:[] }];
+  const archive = await exportBinArchive([accounts[0]], accounts, db.access, groups);
+  assert.equal(archive.version, 2);
+  assert.deepEqual(Object.keys(archive).sort(), ['files', 'format', 'tokenGroups', 'version']);
   assert.deepEqual(archive.files, [{ id: 'a', name: '账号a', binBase64: encodeConfigBin(buffer()) }]);
+  assert.deepEqual(archive.tokenGroups, [{ id:'A', name:'甲', color:'#123456', tokenIds:['a'] },
+    { id:'B', name:'乙', color:'#1677ff', tokenIds:['a'] }]);
+  const all = await exportBinArchive([accounts[0]], [accounts[0]], db.access, groups);
+  assert.deepEqual(all.tokenGroups[2], { id:'C', name:'空组', color:'#1677ff', tokenIds:[] });
+  assert.deepEqual(groups[0].tokenIds, ['a','b','a']);
+  await assert.rejects(exportBinArchive([accounts[0]], accounts, db.access, [groups[0],groups[0]]), /重复的分组/);
   await assert.rejects(exportBinArchive([accounts[1]], accounts, db.access), /缺少原始 BIN/);
   assert.equal((await exportTokenRecords([accounts[1]], db.access, true, accounts)).included, 0);
 });
@@ -150,6 +159,9 @@ test('pure import can restore a missing BIN beside a valid URL without replacing
 
 test('page handlers export only selected references, merge successive subsets and import raw BIN into an empty device', async () => {
   const vue = readFileSync(new URL('../src/views/BatchDailyTasks.vue', import.meta.url), 'utf8');
+  const picker = vue.match(/<n-upload\b[^>]*class="config-upload"[^>]*>/)?.[0] || '';
+  assert.match(picker, /@change="importConfig"/);
+  assert.match(picker, /:default-upload="false"/);
   const source = vue.slice(vue.indexOf('const showConfigExport ='), vue.indexOf('// Scheduled Tasks Countdown'));
   const db = database(), storage = new Map(), errors = [], globals = [];
   const accounts = { value: [token('a'), token('b'), token('c')] };
@@ -162,7 +174,7 @@ test('page handlers export only selected references, merge successive subsets an
   let blob, read, auth = 0;
   const deps = { ref:value=>({value}), tokens:accounts, gameTokens:accounts, tokenGroups:groups, scheduledTasks:tasks,
     createTokenBinAccess:()=>db.access, useIndexedDB:()=>({}), batchSettings:{dreamPurchaseList:[]},
-    autoConfig:{value:{enabled:false}}, remapTokenIds, exportBinArchive, importBinArchive, exportTokenRecords, importTokenRecords,
+    autoConfig:{value:{enabled:false}}, remapTokenIds, exportBinArchive, restoreBinArchive, exportTokenRecords, importTokenRecords,
     removeRetiredTasks, transformToken:async () => `fixture-login-${++auth}`,
     URL:{createObjectURL:b=>{blob=b;return 'blob:fixture'}, revokeObjectURL(){}}, Blob,
     document:{createElement:()=>({click(){}}),body:{appendChild(){},removeChild(){}}},
@@ -177,6 +189,7 @@ test('page handlers export only selected references, merge successive subsets an
   const x = await download({ids:['a'],format:'config'});
   const y = await download({ids:['b'],format:'config'});
   const pure = await download({ids:['c'],format:'bin'});
+  const nextPure = await download({ids:['a'],format:'bin'});
   assert.deepEqual(x.tokens.map(t=>t.id), ['a']);
   assert.deepEqual(x.tokenGroups[0].tokenIds, ['a']);
   assert.deepEqual(x.scheduledTasks[0].selectedTokens, ['a']);
@@ -189,13 +202,105 @@ test('page handlers export only selected references, merge successive subsets an
   assert.deepEqual(errors, []);
   assert.equal(auth,1);
   assert.deepEqual(JSON.parse(storage.get('gameTokens')).map(t=>t.id), ['c']);
-  assert.deepEqual([...storage.keys()], ['gameTokens']);
-  assert.equal(tasks.value.length+groups.value.length,0);
+  assert.deepEqual([...storage.keys()], ['gameTokens','tokenGroups']);
+  assert.deepEqual(JSON.parse(storage.get('tokenGroups')), groups.value);
+  assert.deepEqual(groups.value, [{ id:'G', name:'G', color:'#1677ff', tokenIds:['c'] }]);
+  assert.equal(tasks.value.length,0);
   assert.deepEqual(db.rows.get('c'), Uint8Array.of(2,255).buffer);
+  await upload(nextPure);
+  assert.equal(auth, 2);
+  assert.deepEqual(groups.value[0].tokenIds, ['c','a']);
   await upload(x); await upload(y); await upload(x);
   assert.deepEqual(errors, []);
   assert.deepEqual(accounts.value.map(t=>t.id), ['c','a','b']);
-  assert.deepEqual(groups.value[0].tokenIds,['a','b']);
+  assert.deepEqual(groups.value[0].tokenIds,['c','a','b']);
   assert.deepEqual(tasks.value[0].selectedTokens,['a','b']);
   assert.deepEqual(globals,[]);
+});
+
+test('all archive aliases map to the final local ID; importing subsets merges only groups with the same ID', async () => {
+  const db = database(), existing = [token('local'), token('untouched')];
+  const original = { id:'g', name:'本地名称', color:'#123456', tokenIds:['untouched'], createdAt:'keep' };
+  const source = { id:'src', name:'同名', binBase64:encodeConfigBin(buffer()) };
+  const archive = { format:BIN_ARCHIVE, version:2, files:[source, { ...source, id:'alias' }],
+    tokenGroups:[{ id:'g', name:'旧名称', color:'#abcdef', tokenIds:['alias','src'] },
+      { id:'new', name:'本地名称', tokenIds:['alias'] }, { id:'empty', name:'空组', tokenIds:[] }] };
+  let calls = 0;
+  const authenticate = async () => { calls++; return existing[0].token; };
+  const first = await importBinArchive(archive, existing, db.access, authenticate, undefined, { groups:[original] });
+  assert.deepEqual([first.idMap.get('src'), first.idMap.get('alias')], ['local','local']);
+  assert.equal(first.added, 0);
+  assert.deepEqual(first.tokenGroups, [{ ...original, tokenIds:['untouched','local'] },
+    { id:'new', name:'本地名称', color:'#1677ff', tokenIds:['local'] },
+    { id:'empty', name:'空组', color:'#1677ff', tokenIds:[] }]);
+  assert.deepEqual(original.tokenIds, ['untouched']);
+  assert.deepEqual([...db.rows.keys()], ['local']);
+  const second = await importBinArchive(archive, first.tokens, db.access, authenticate, undefined, { groups:first.tokenGroups });
+  assert.equal(calls, 1);
+  assert.equal(second.restoredBins, 0);
+  assert.deepEqual(second.tokenGroups, first.tokenGroups);
+});
+
+test('v2 rejects broken groups and outside references before authentication or writes', async () => {
+  const file = { id:'a', name:'甲', binBase64:encodeConfigBin(buffer()) };
+  const group = { id:'g', name:'甲组', tokenIds:['a'] };
+  for (const tokenGroups of [undefined, {}, [null], [group,group], [{...group, name:' '}],
+    [{...group, tokenIds:['local-only']}], [{...group, color:{}}]]) {
+    const db = database();
+    let authentications = 0;
+    const archive = { format:BIN_ARCHIVE, version:2, files:[file], tokenGroups };
+    await assert.rejects(importBinArchive(archive, [token('local-only')], db.access,
+      async () => { authentications++; return 'fixture'; }), /分组/);
+    assert.equal(authentications, 0);
+    assert.equal(db.rows.size, 0);
+  }
+});
+
+test('old archives and ungrouped accounts leave existing local group storage alone', async () => {
+  for (const version of [1,2]) {
+    const db = database(), accounts = { value:[] }, groups = { value:[{ id:'keep', name:'已有分组', tokenIds:[] }] };
+    const rows = new Map([['tokenGroups', JSON.stringify(groups.value)], ['autoWeeklySchedule','keep']]);
+    const storage = { getItem:k=>rows.get(k)??null, setItem(k,v){ assert.equal(k,'gameTokens'); rows.set(k,v); } };
+    const file = { id:'a', name:'甲', binBase64:encodeConfigBin(buffer()) };
+    const archive = { format:BIN_ARCHIVE, version, files:[file], ...(version === 2 ? {tokenGroups:[]} : {}) };
+    const r = await restoreBinArchive(archive, { accounts, groups, storage, access:db.access, authenticate:async ()=>'fixture' });
+    assert.equal(r.groupCount, 0);
+    assert.deepEqual(groups.value[0].tokenIds, []);
+    assert.equal(rows.get('autoWeeklySchedule'), 'keep');
+    assert.deepEqual(db.rows.get('a'), buffer());
+  }
+});
+
+test('failed group persistence and concurrent edits roll back new BINs; the same archive can be retried', async () => {
+  const file = { id:'a', name:'甲', binBase64:encodeConfigBin(buffer()) };
+  const group = { id:'g', name:'迁移组', color:'#123456', tokenIds:['a'] };
+  const archive = { format:BIN_ARCHIVE, version:2, files:[file], tokenGroups:[group] };
+  for (const failure of ['quota-first-install', 'quota-existing', 'memory-edit', 'other-tab']) {
+    const db = database(), accounts = { value:[] }, groups = { value:[] };
+    const initialTokens = failure === 'quota-existing' ? '[]' : null;
+    const rows = new Map(initialTokens === null ? [] : [['gameTokens',initialTokens]]);
+    let inject = true;
+    const storage = { getItem:k=>rows.get(k)??null, removeItem:k=>rows.delete(k), setItem(k,v){
+      if (inject && k === 'tokenGroups' && failure.startsWith('quota')) throw Error('quota');
+      rows.set(k,v);
+    }};
+    const access = { ...db.access, async write(k,v) {
+      await db.access.write(k,v);
+      if (inject && failure === 'memory-edit') groups.value.push({ id:'other', name:'新建组', tokenIds:[] });
+      if (inject && failure === 'other-tab') rows.set('tokenGroups','[ ]');
+    }};
+    const run = () => restoreBinArchive(archive, { accounts, groups, storage, access, authenticate:async ()=>'fixture' });
+    await assert.rejects(run(), /保存失败|已变化/);
+    assert.deepEqual(accounts.value, []);
+    assert.equal(rows.get('gameTokens') ?? null, initialTokens);
+    assert.equal(db.rows.size, 0);
+    if (failure === 'other-tab') assert.equal(rows.get('tokenGroups'), '[ ]');
+    if (failure === 'memory-edit') assert.equal(groups.value[0].id, 'other');
+    inject = false;
+    await run();
+    assert.deepEqual(db.rows.get('a'), buffer());
+    assert.deepEqual(groups.value.find(g=>g.id==='g'), group);
+    if (failure === 'memory-edit') assert.equal(groups.value[0].id, 'other');
+    assert.deepEqual(JSON.parse(rows.get('tokenGroups')), groups.value);
+  }
 });

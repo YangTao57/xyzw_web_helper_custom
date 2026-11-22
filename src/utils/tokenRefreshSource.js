@@ -78,7 +78,7 @@ export async function exportTokenRecords(tokens, binAccess, includeBin = true, a
 }
 
 /** 先完整校验，再补齐缺失BIN；已有账号保留ID、当前Token和其他设置。 */
-export async function importTokenRecords(incoming, current, binAccess, { retainEmbeddedBin = false } = {}) {
+export async function importTokenRecords(incoming, current, binAccess, { retainEmbeddedBin = false, commit } = {}) {
   if (!Array.isArray(incoming)) throw new Error('账号配置格式无效');
   const planned = current.map(t => ({ ...t })), idMap = new Map(), seen = new Set(), incomingIds = new Set();
   const writes = []; let added = 0, repaired = 0, missing = 0;
@@ -132,6 +132,7 @@ export async function importTokenRecords(incoming, current, binAccess, { retainE
     }
   }
   const attempted = [];
+  let binsVerified = false;
   try {
     for (const entry of writes) {
       // 只补缺失项；异步期间若已有数据变化则停止，不覆盖。
@@ -141,11 +142,16 @@ export async function importTokenRecords(incoming, current, binAccess, { retainE
       const saved = await binAccess.read(entry.id);
       if (!saved || !bytesEqual(saved, entry.data)) throw new Error('原始BIN保存后核验失败');
     }
-  } catch {
+    binsVerified = true;
+    const result = { tokens: planned, idMap, added, repaired, missing, restoredBins: writes.length };
+    return commit ? await commit(result) : result;
+  } catch (error) {
     let restored = true;
     for (const id of attempted.reverse()) { try { await binAccess.remove(id); } catch { restored = false; } }
-    throw new Error(restored ? '原始BIN导入失败，本次新增BIN已撤回，账号配置未修改' : '原始BIN导入失败且清理未完成，账号配置未修改，请刷新后检查');
+    if (!restored) throw new Error(binsVerified ? '配置提交失败且新增BIN清理未完成，请刷新后检查'
+      : '原始BIN导入失败且清理未完成，账号配置未修改，请刷新后检查');
+    if (binsVerified) throw error;
+    throw new Error('原始BIN导入失败，本次新增BIN已撤回，账号配置未修改');
   }
-  return { tokens: planned, idMap, added, repaired, missing, restoredBins: writes.length };
 }
 export const remapTokenIds = (ids, idMap) => Array.isArray(ids) ? [...new Set(ids.map(id => idMap.get(id) || id))] : [];
