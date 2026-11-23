@@ -1,4 +1,13 @@
 ﻿
+[2026-11-23] 自动周计划 A/B/C 批次内部独立任务开关
+基线 GitHub main 972d79dab9b23b187f29d656ce30bdb792ae09c1。
+13 条 WEEKLY_RULES 按 rule.id 分别保存到每批 taskEnabled。每格控制整条计划，周五和常规日分别设置。旧 v1 配置和新增规则默认开启，关闭整批保留选择。全量配置随 autoWeeklySchedule 迁移。
+周一北京时间 00:10 仍为一个 tokenRefresh:TOKENS。开始前重新读取参与批次及分组，合并账号去重。三批全关时不发请求。普通任务按参与批次查重，已排队后关闭记终态跳过，运行中允许结束。执行键及默认五分钟补执行窗口沿用原约定。
+下午备用窗口从最后一个启用的相关塔时段结束后开放，全部关闭时为 15:30–18:30。夜间仍为 21:00–24:00。
+修改文件为 src/utils/autoSchedule/ 下的 weeklyPlan.js、planGenerator.js、batchResolver.js、scheduleGuard.js、scheduleStorage.js、scheduler.js、useAutoSchedule.js，以及 src/components/Batch/AutoWeeklyPanel.vue、src/views/BatchDailyTasks.vue。回归扩展 test/autoSchedule.test.js、test/autoScheduleRuntime.test.js、test/tokenRefreshRuntime.test.js。同步更新本文及 docs/CURRENT_STATE.md、docs/MODULE_MAP.md、docs/TODO.md。
+离线验证中，pnpm test:schedule 通过 93/93，pnpm verify 通过维护检查、640/640 项测试和生产构建。Chromium 双标签同时修改、重载及今日/本周展示通过。pnpm lint:check 未通过，补丁后 41426 个错误、1268 个警告，基线为 41438 个错误、1268 个警告。
+使用时需保持批量日常页面运行。下午和夜间备用窗口的独立自定义任务配置、进一步完善自动周计划模板列入 TODO-005。
+
 [2026-11-22] 原始 BIN 分组迁移与盐场实服进展
 基线 GitHub main 81bf37b509cad9d5dd87f1b9b54f5cc63bb020d0。
 配置迁移的“仅原始 BIN”新增分组，部分导出裁剪成员，全选保留空组。导入按目标设备实际保留的账号 ID 恢复成员。同 ID 组保留本地名称、颜色及成员并补齐选区，兼容旧 v1 文件。

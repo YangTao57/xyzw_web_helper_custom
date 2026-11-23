@@ -1,6 +1,6 @@
-import { BATCH_IDS } from "./weeklyPlan.js";
+import { BATCH_IDS, isBatchTaskEnabled } from "./weeklyPlan.js";
 
-export function resolveBatches(config, groups, tokens) {
+export function resolveBatches(config, groups, tokens, ruleId) {
   const validIds = new Set(tokens.map((token) => token.id));
   const batches = {};
   const owners = new Map();
@@ -8,8 +8,9 @@ export function resolveBatches(config, groups, tokens) {
   for (const batchId of BATCH_IDS) {
     const binding = config.batches?.[batchId];
     const group = groups.find((item) => item.id === binding?.groupId);
-    const ids = binding?.enabled === false ? [] : [...new Set(group?.tokenIds || [])].filter((id) => validIds.has(id));
-    batches[batchId] = { tokenIds: ids, groupName: group?.name || "未绑定", enabled: binding?.enabled !== false };
+    const enabled = isBatchTaskEnabled(config, batchId, ruleId);
+    const ids = enabled ? [...new Set(group?.tokenIds || [])].filter((id) => validIds.has(id)) : [];
+    batches[batchId] = { tokenIds: ids, groupName: group?.name || "未绑定", enabled };
     ids.forEach((id) => {
       if (owners.has(id))
         duplicates.add(id);
@@ -19,7 +20,7 @@ export function resolveBatches(config, groups, tokens) {
   return { batches, valid: duplicates.size === 0, duplicates: [...duplicates], allTokenIds: [...new Set(BATCH_IDS.flatMap((id) => batches[id].tokenIds))] };
 }
 export function resolvePlanTokens(plan, config, groups, tokens) {
-  const result = resolveBatches(config, groups, tokens);
+  const result = resolveBatches(config, groups, tokens, plan.scheduleId);
   if (plan.scheduleId === "tokenRefresh" && plan.batchId === "TOKENS") {
     // Keep the existing execution key; refresh only the live union of enabled batches.
     // Overlapping groups refresh an account once, while game tasks still reject overlap.

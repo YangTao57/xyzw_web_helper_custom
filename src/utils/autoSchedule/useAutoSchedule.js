@@ -28,13 +28,23 @@ export function useAutoSchedule({ groups, tokens, enqueue, execute, waitForIdle,
     runtimeState.value = state;
     refresh();
   } });
-  const save = (value) => {
+  const save = async (value) => {
     try {
-      config.value = storage.saveConfig(value);
+      // Serialize the short read-modify-write across tabs, independently of scheduler leadership.
+      const persist = () => {
+        config.value = storage.saveConfig(value);
+      };
+      const locks = globalThis.navigator?.locks;
+      if (locks?.request)
+        await locks.request(`${CONFIG_KEY}:write`, persist);
+      else
+        persist();
       runtime.clearError();
       runtime.poll();
+      return true;
     } catch (error) {
       storageError.value = `自动计划配置保存失败：${error.message}`;
+      return false;
     }
   };
   const today = computed(() => generateDayPlan(getGameDateKey(now.value), config.value));

@@ -34,7 +34,7 @@ function harness(options = {}) {
     getGroups: () => groups, getTokens: () => ["1", "2", "3"].map((id) => ({ id })),
     enqueue: (plan, key, run) => { queued.push(key); chain = chain.then(run); return chain; },
     execute: async (task, key) => { executed.push(task); return options.execute ? options.execute(task, key) : { status: "completed" }; },
-    waitForIdle: options.waitForIdle, uuid: () => String(queued.length) });
+    waitForIdle: options.waitForIdle, log: options.log, uuid: () => String(queued.length) });
   return { runtime, storage, groups, queued, executed, setTime: (time) => { clock = time; }, drain: () => chain };
 }
 
@@ -253,18 +253,174 @@ test("实际旧配置导入保留已有计划，新增配置导入只合并缺�
     gameTokens: { value: [{ id: "1", token: "offline" }] }, scheduledTasks: { value: [{ id: "old" }] },
     tokenGroups: { value: [{ id: "a", name: "existing", tokenIds: ["1"] }] }, batchSettings: {},
     normalizeExtrasSettings: () => {}, saveBatchSettings: () => {}, saveScheduledTasks: () => {},
-    saveAutoConfig: (v) => saved.push(v), localStorage: memoryStorage(), message: { error: (v) => errors.push(v), success: () => {} },
+    saveAutoConfig: async (v) => { saved.push(createScheduleStorage(deps.localStorage).saveConfig(v)); }, localStorage: memoryStorage(), message: { error: (v) => errors.push(v), success: () => {} },
   };
   const run = new Function(...Object.keys(deps), `${code}; return importConfig;`)(...Object.values(deps));
   content = { version: "1.1", tokens: [], scheduledTasks: [{ id: "new", runType: "cron" }] };
   await run({ file: { file: {} } }); await reading; assert.deepEqual(saved, []); assert.deepEqual(deps.scheduledTasks.value.map((t) => t.id), ["old", "new"]);
   content = { ...content, autoWeeklySchedule: { enabled: false }, tokenGroups: [{ id: "a", name: "overwrite", tokenIds: [] }, { id: "b", name: "new", tokenIds: ["1", "missing"] }] };
   await run({ file: { file: {} } }); await reading; assert.equal(saved.length, 1); assert.deepEqual(deps.tokenGroups.value[0].tokenIds, ["1"]); assert.deepEqual(deps.tokenGroups.value[1].tokenIds, ["1"]); assert.deepEqual(errors, []);
+  assert.equal(saved[0].batches.A.taskEnabled.camp, true);
+  content.autoWeeklySchedule = { enabled: true, batches: { A: { groupId: "a", taskEnabled: { dream: false } } } };
+  await run({ file: { file: {} } }); await reading;
+  const restored = createScheduleStorage(deps.localStorage).loadConfig();
+  assert.equal(restored.batches.A.taskEnabled.dream, false);
+  assert.equal(restored.batches.B.taskEnabled.dream, true);
+  assert.equal(restored.batches.A.groupId, "a");
+  assert.deepEqual(errors, []);
 });
 test("历史明细压缩保留executionKey/状态/重试，运行中不压缩", () => {
   const storage = createScheduleStorage(memoryStorage());
   storage.put("old", { dateKey: "2026-10-11", status: "partial", entries: [{ status: "failed" }] });
   storage.put("retry", { dateKey: "2026-10-11", parentExecutionKey: "old", status: "running", entries: [1] });
   storage.compactHistory("2026-10-13"); assert.equal(storage.get("old").status, "partial"); assert.equal(storage.get("old").detailCount, 1); assert.equal(storage.get("retry").entries.length, 1);
+});
+
+
+function switchWeeklyTask(storage, batch, rule, value) {
+  storage.saveConfig(config => {
+    config.batches[batch].taskEnabled[rule] = value;
+    return config;
+  });
+}
+
+test("执行队列遵从各批独立选择，已关闭的格子没有历史记录", async () => {
+  const h = harness(), date = "2026-10-14";
+  for (const [batch, rule] of [["A", "morningDaily"], ["A", "nightTower"], ["B", "dream"]])
+    switchWeeklyTask(h.storage, batch, rule, false);
+  const ids = { A: "1", B: "2", C: "3" };
+  const plans = generateDayPlan(date, h.storage.loadConfig()).filter(p => p.type === "task");
+  for (const p of plans) {
+    h.setTime(p.scheduledAt); h.runtime.poll(); await h.drain();
+    const record = h.storage.get(p.executionKey);
+    if (p.enabled) {
+      assert.equal(record.status, "completed");
+      assert.deepEqual(h.executed.find(task => task.id === p.executionKey).selectedTokens, [ids[p.batchId]]);
+    } else {
+      assert.equal(record, null);
+      assert.ok(!h.queued.includes(p.executionKey));
+    }
+  }
+  h.runtime.dispose();
+});
+
+test("关闭期间不排队、不记错过，重新开启按五分钟边界处理", async () => {
+  for (const [offset, expected] of [[300000, "completed"], [300001, "missed"]]) {
+    const h = harness(), at = gameTimestamp("2026-10-13", 30), key = "autoWeekly:20261013:nightLight:A";
+    switchWeeklyTask(h.storage, "A", "nightLight", false);
+    h.runtime.poll(); h.setTime(at + offset); h.runtime.tick();
+    assert.equal(h.storage.get(key), null); assert.deepEqual(h.queued, []);
+    switchWeeklyTask(h.storage, "A", "nightLight", true);
+    h.runtime.tick(); await h.drain(); h.runtime.tick();
+    assert.equal(h.storage.get(key).status, expected);
+    assert.equal(h.executed.length, expected === "completed" ? 1 : 0);
+    h.runtime.dispose();
+  }
+});
+
+test("入队后关闭任务或批次，执行前静默跳过，重新启用和手动重试均不会重放", async () => {
+  for (const master of [false, true]) {
+    let resume; const logs = [];
+    const gate = new Promise(resolve => { resume = resolve; });
+    const h = harness({ waitForIdle: () => gate, log: (...args) => logs.push(args) });
+    const p = generateDayPlan("2026-10-13").find(p => p.scheduleId === "nightLight" && p.batchId === "A");
+    h.runtime.poll(); await flush(); assert.equal(h.storage.get(p.executionKey).status, "queued");
+    const cfg = h.storage.loadConfig();
+    if (master) cfg.batches.A.enabled = false;
+    else cfg.batches.A.taskEnabled.nightLight = false;
+    h.storage.saveConfig(cfg);
+    resume(); await h.drain();
+    assert.equal(h.storage.get(p.executionKey).status, "skipped");
+    assert.equal(h.storage.get(p.executionKey).disabledBeforeStart, true);
+    assert.match(h.storage.get(p.executionKey).reason, /已关闭/); assert.deepEqual(logs, []);
+    assert.throws(() => h.runtime.retry(p), /已关闭/);
+    cfg.batches.A.enabled = true; cfg.batches.A.taskEnabled.nightLight = true;
+    h.storage.saveConfig(cfg); h.runtime.tick();
+    assert.throws(() => h.runtime.retry(p), /不可重复重试/);
+    assert.deepEqual(h.queued, [p.executionKey]); assert.deepEqual(h.executed, []);
+    h.runtime.dispose();
+  }
+});
+
+test("运行中关闭单项允许安全结束，普通失败仅在该项重开后可手动重试", async () => {
+  let finish; const gate = new Promise(resolve => { finish = resolve; });
+  const h = harness({ execute: async () => { await gate; return { status: "failed" }; } });
+  const p = generateDayPlan("2026-10-13").find(p => p.scheduleId === "nightLight" && p.batchId === "A");
+  h.runtime.poll(); await flush();
+  assert.equal(h.storage.get(p.executionKey).status, "running");
+  switchWeeklyTask(h.storage, "A", p.scheduleId, false); h.runtime.tick();
+  assert.equal(h.storage.get(p.executionKey).status, "running");
+  finish(); await h.drain(); assert.equal(h.storage.get(p.executionKey).status, "failed");
+  assert.throws(() => h.runtime.retry(p), /已关闭/); assert.equal(h.queued.length, 1);
+  switchWeeklyTask(h.storage, "A", p.scheduleId, true);
+  assert.equal(h.runtime.retry(p), true); await h.drain();
+  assert.equal(h.storage.get(h.queued[1]).parentExecutionKey, p.executionKey);
+  assert.ok(h.queued[1].startsWith(p.executionKey + ":retry:")); h.runtime.dispose();
+});
+
+test("重复账号仅阻止同项参与批次，移动开关后也不能跨批重复执行", async () => {
+  const h = harness(), day = "2026-10-13";
+  h.groups[1].tokenIds = ["1", "2"];
+  switchWeeklyTask(h.storage, "B", "nightLight", false);
+  h.runtime.poll(); await h.drain(); assert.deepEqual(h.executed[0].selectedTokens, ["1"]);
+  h.setTime(gameTimestamp(day, 50)); h.runtime.tick(); await h.drain();
+  assert.match(h.storage.get("autoWeekly:20261013:nightTower:A").reason, /重复账号/);
+  switchWeeklyTask(h.storage, "A", "nightLight", false);
+  switchWeeklyTask(h.storage, "B", "nightLight", true);
+  h.setTime(gameTimestamp(day, 90)); h.runtime.tick(); await h.drain();
+  assert.match(h.storage.get("autoWeekly:20261013:nightLight:B").reason, /已开始处理重复账号/);
+  assert.equal(h.executed.length, 1);
+  h.setTime(gameTimestamp(day, 150)); h.runtime.tick(); await h.drain();
+  assert.deepEqual(h.executed.map(task => task.selectedTokens), [["1"], ["3"]]); h.runtime.dispose();
+});
+
+test("完整配置经实际导出入口保留 39 个选择，选区导出保持原范围", async () => {
+  const storage = createScheduleStorage(memoryStorage());
+  const autoConfig = { value: storage.saveConfig({ batches: { A: { taskEnabled: { nightTower: false } }, C: { taskEnabled: { tokenRefresh: false } } } }) };
+  const output = [], errors = [];
+  const deps = {
+    configTransferBusy: { value: false }, tokens: { value: [{ id: "1" }, { id: "2" }] },
+    configBinAccess: {}, exportTokenRecords: async records => ({ records, included: 0, missing: 0 }),
+    scheduledTasks: { value: [] }, localStorage: memoryStorage(), tokenGroups: { value: [] },
+    autoConfig, batchSettings: { dreamPurchaseList: [] }, showConfigExport: { value: true },
+    downloadConfig: data => output.push(JSON.parse(JSON.stringify(data))),
+    message: { error: e => errors.push(e), success() {} },
+  };
+  const source = vue.slice(vue.indexOf("const exportConfig ="), vue.indexOf("const importConfig ="));
+  const run = new Function(...Object.keys(deps), source + ";return exportConfig;")(...Object.values(deps));
+  await run({ includeBin: false }); await run({ ids: ["2"], includeBin: false });
+  assert.deepEqual(errors, []);
+  assert.deepEqual(output[0].autoWeeklySchedule, autoConfig.value);
+  assert.deepEqual(createScheduleStorage(memoryStorage()).saveConfig(output[0].autoWeeklySchedule), autoConfig.value);
+  assert.equal(output[1].autoWeeklySchedule, undefined);
+  assert.equal(output[1].scope, "selected-accounts");
+});
+
+test("中断恢复时已关闭的排队项记跳过，运行中的项仍待核验", async () => {
+  const h = harness(), date = "2026-10-13";
+  for (const [batchId, status] of [["A", "queued"], ["B", "running"]]) {
+    const p = generateDayPlan(date).find(p => p.batchId === batchId && p.scheduleId === "nightLight");
+    h.storage.put(p.executionKey, { ...p, status });
+    switchWeeklyTask(h.storage, batchId, p.scheduleId, false);
+  }
+  h.runtime.poll(); await h.drain();
+  assert.equal(h.storage.get("autoWeekly:20261013:nightLight:A").disabledBeforeStart, true);
+  assert.equal(h.storage.get("autoWeekly:20261013:nightLight:A").status, "skipped");
+  assert.equal(h.storage.get("autoWeekly:20261013:nightLight:B").status, "warning");
+  assert.deepEqual(h.executed, []); h.runtime.dispose();
+});
+
+test("跨午夜排队保留同一规则其他批次的防重证据，队列结束后可压缩", () => {
+  const storage = createScheduleStorage(memoryStorage());
+  const prior = { dateKey: "2026-10-13", scheduleId: "eveningDaily" };
+  const a = "autoWeekly:20261013:eveningDaily:A", b = "autoWeekly:20261013:eveningDaily:B";
+  storage.put(a, { ...prior, batchId: "A", status: "completed", startedAt: 1, startedTokenIds: ["x"], entries: [] });
+  storage.put(b, { ...prior, batchId: "B", status: "queued" });
+  storage.compactHistory("2026-10-14");
+  assert.deepEqual(storage.get(a).startedTokenIds, ["x"]);
+  storage.put(b, { ...prior, batchId: "B", status: "skipped" });
+  storage.compactHistory("2026-10-15");
+  assert.equal(storage.get(a).startedTokenIds, undefined);
+  assert.equal(storage.get(a).status, "completed");
 });
 

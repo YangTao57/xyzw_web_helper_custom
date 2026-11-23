@@ -5,6 +5,7 @@ import { getActivityCycle, gameTimestamp } from "../src/utils/autoSchedule/activ
 import { generateDayPlan, generateWeekPlan } from "../src/utils/autoSchedule/planGenerator.js";
 import { resolveBatches, resolvePlanTokens } from "../src/utils/autoSchedule/batchResolver.js";
 import { createScheduleStorage, normalizeConfig } from "../src/utils/autoSchedule/scheduleStorage.js";
+import { BATCH_IDS, WEEKLY_RULES } from "../src/utils/autoSchedule/weeklyPlan.js";
 import { getDueState, summarizeEntries } from "../src/utils/autoSchedule/scheduleGuard.js";
 const tasks = (date, override = "auto") => generateDayPlan(date, { manualCycleOverride: override }).filter((p) => p.type === "task");
 const slots = (date, id, override) => tasks(date, override).filter((p) => p.scheduleId === id).map((p) => (p.scheduledAt - gameTimestamp(date)) / 60000);
@@ -17,7 +18,7 @@ for (const [date, type] of [["2025-12-12", "blackMarket"], ["2025-12-19", "recru
 }
 test("切换前后1秒", () => { const time = gameTimestamp("2025-12-19", 720); assert.equal(getActivityCycle(time - 1000).type, "blackMarket"); assert.equal(getActivityCycle(time + 1000).type, "recruit"); });
 test("不同宿主时区计划相同", () => {
-  const script = 'import {generateDayPlan} from "./src/utils/autoSchedule/planGenerator.js"; console.log(JSON.stringify(generateDayPlan("2026-01-02")))';
+  const script = 'import {generateDayPlan} from "./src/utils/autoSchedule/planGenerator.js"; console.log(JSON.stringify([{}, {batches:{A:{enabled:false},B:{taskEnabled:{fridayAfternoonWeirdIntegrated:false}}}}].map(c=>generateDayPlan("2026-01-02",c))))';
   const outputs = ["UTC", "America/Los_Angeles", "Asia/Shanghai"].map((TZ) => execFileSync(process.execPath, ["--input-type=module", "-e", script], { env: { ...process.env, TZ }, cwd: new URL("..", import.meta.url), encoding: "utf8" }));
   assert.equal(outputs[0], outputs[1]); assert.equal(outputs[0], outputs[2]);
 });
@@ -89,4 +90,86 @@ test('black market afternoon reserve gets integrated tower for all batches witho
   for(const p of integrated)assert.ok(!plan.some(q=>q!==p&&q.scheduledAt<p.scheduledAt+30*60000&&q.scheduledAt+q.reservedMinutes*60000>p.scheduledAt));
  }
  for(const date of ['2025-12-19','2025-12-26'])assert.equal(generateDayPlan(date).some(p=>p.taskChain.includes('batchWeirdTowerIntegrated')),false);
+});
+
+test("旧 v1、稀疏配置和完整配置按规则 ID 归一化，各批次独立回读", () => {
+  const bytes = memoryStorage();
+  const first = createScheduleStorage(bytes), second = createScheduleStorage(bytes);
+  bytes.setItem("auto-weekly-schedule:v1", JSON.stringify({ enabled: true, batches: { A: { groupId: "g" } } }));
+  const legacy = first.loadConfig();
+  const ids = WEEKLY_RULES.map(rule => rule.id);
+  for (const id of BATCH_IDS) {
+    assert.deepEqual(Object.keys(legacy.batches[id].taskEnabled), ids);
+    assert.ok(Object.values(legacy.batches[id].taskEnabled).every(value => value === true));
+  }
+  assert.notEqual(legacy.batches.A.taskEnabled, legacy.batches.B.taskEnabled);
+  first.saveConfig(config => {
+    config.batches.A.taskEnabled.morningDaily = false;
+    return config;
+  });
+  second.saveConfig(config => {
+    config.batches.B.taskEnabled.dream = false;
+    return config;
+  });
+  const saved = JSON.parse(bytes.getItem("auto-weekly-schedule:v1"));
+  assert.equal(saved.scheduleVersion, 1);
+  assert.equal(saved.batches.A.groupId, "g");
+  assert.equal(saved.batches.A.taskEnabled.morningDaily, false);
+  assert.equal(saved.batches.B.taskEnabled.dream, false);
+  assert.equal(saved.batches.C.taskEnabled.dream, true);
+  const imported = normalizeConfig({ ...saved, batches: { ...saved.batches, C: { taskEnabled: { camp: false, obsolete: true } } } });
+  assert.deepEqual(Object.keys(imported.batches.C.taskEnabled), ids);
+  assert.equal(imported.batches.C.taskEnabled.nightTower, true);
+  assert.equal(imported.batches.C.taskEnabled.camp, false);
+});
+
+test("七日计划逐个验证所有开关、现有执行键、任务链、时间及周五规则", () => {
+  const start = gameTimestamp("2026-01-05"), base = { manualCycleOverride: "blackMarket" };
+  const baseline = generateWeekPlan(start, base).flatMap(day => day.items.filter(p => p.type === "task"));
+  assert.deepEqual(new Set(baseline.map(p => p.scheduleId)), new Set(WEEKLY_RULES.map(r => r.id)));
+  for (const { id: ruleId } of WEEKLY_RULES) {
+    for (const batchId of BATCH_IDS) {
+      const config = { ...base, batches: { [batchId]: { taskEnabled: { [ruleId]: false } } } };
+      const plans = generateWeekPlan(start, config).flatMap(day => day.items.filter(p => p.type === "task"));
+      assert.equal(plans.length, baseline.length);
+      for (const [i, item] of plans.entries()) {
+        const off = item.scheduleId === ruleId && item.batchId === batchId;
+        assert.deepEqual(item, { ...baseline[i], enabled: !off, disabledReason: off ? `${batchId} 批次的本项任务已关闭` : "" });
+      }
+    }
+  }
+});
+
+test("批次主开关暂停整批，再开启恢复该批此前的每项选择", () => {
+  const cfg = normalizeConfig({ batches: { A: { enabled: false, taskEnabled: { morningDaily: false } } } });
+  const day = () => generateDayPlan("2026-10-14", cfg).filter(item => item.type === "task");
+  assert.ok(day().filter(p => p.batchId === "A").every(p => !p.enabled && p.disabledReason.includes("批次已关闭")));
+  assert.ok(day().filter(p => p.batchId !== "A").every(p => p.enabled));
+  cfg.batches.A.enabled = true;
+  assert.deepEqual(day().filter(p => !p.enabled).map(p => p.scheduleId), ["morningDaily"]);
+});
+
+test("下午备用窗口按最后一个启用塔时段释放，常规日和周五分别计算", () => {
+  const regular = "afternoonWeirdIntegrated", friday = "fridayAfternoonWeirdIntegrated", early = "fridayWeirdTower";
+  for (const [date, allowed, start] of [
+    ["2026-01-03", [], 930], ["2026-01-03", [regular + "A"], 960],
+    ["2026-01-03", [regular + "B"], 990], ["2026-01-03", [regular + "C"], 1020],
+    ["2026-01-02", [], 930], ["2026-01-02", [early + "B"], 990],
+    ["2026-01-02", [early + "C"], 1020], ["2026-01-02", [friday + "A"], 1050],
+    ["2026-01-02", [early + "A", friday + "B"], 1080], ["2026-01-02", [friday + "C"], 1110],
+  ]) {
+    const batches = Object.fromEntries(BATCH_IDS.map(id => [id, { taskEnabled: Object.fromEntries(
+      [regular, friday, early].map(rule => [rule, allowed.includes(rule + id)]),
+    ) }]));
+    const plan = generateDayPlan(date, { batches });
+    const reserve = plan.find(p => p.scheduleId === "afternoonReserve");
+    if (start === 1110) assert.equal(reserve, undefined);
+    else {
+      assert.equal(reserve.scheduledAt, gameTimestamp(date, start));
+      assert.equal(reserve.reservedMinutes, 1110 - start);
+    }
+    const night = plan.find(p => p.scheduleId === "nightReserve");
+    assert.equal(night.scheduledAt, gameTimestamp(date, 1260));
+    assert.equal(night.reservedMinutes, 180);
+  }
 });

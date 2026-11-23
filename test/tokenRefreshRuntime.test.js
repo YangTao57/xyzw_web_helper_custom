@@ -184,3 +184,51 @@ test('legacy configuration imports recover URL/BIN refresh without losing accoun
   else {assert.match(r.reason,/缺少原始 BIN/);assert.equal(h.auth,0);}
  }
 });
+
+test('周一统一刷新验证 A/B/C 全部八种开关组合、原键、去重和全关零入队', async () => {
+  const ids = ['A', 'B', 'C'];
+  const groups = ids.map(id => ({ id, tokenIds: [id, 'shared', 'deleted'] }));
+  for (let mask = 0; mask < 8; mask++) {
+    const selected = ids.filter((_, i) => mask & (1 << i));
+    const batches = Object.fromEntries(ids.map(id => [id, { groupId: id, taskEnabled: { tokenRefresh: selected.includes(id) } }]));
+    const storage = createScheduleStorage(memory());
+    storage.saveConfig({ enabled: true, batches });
+    const [plan, ...extra] = generateDayPlan('2026-10-19', { batches }).filter(p => p.scheduleId === 'tokenRefresh');
+    assert.deepEqual(extra, []); assert.equal(plan.executionKey, 'autoWeekly:20261019:tokenRefresh:TOKENS');
+    assert.equal(plan.enabled, selected.length > 0);
+    const queued = [], calls = []; let now = plan.scheduledAt;
+    const runtime = createAutoScheduler({ storage, locks: locks(), now: () => now,
+      getGroups: () => groups, getTokens: () => [...ids, 'shared'].map(id => ({ id })),
+      enqueue: (p, key, run) => { queued.push(key); return run(); },
+      execute: async task => { calls.push(task.selectedTokens); return { status: 'completed' }; },
+    });
+    runtime.poll(); await flush(); now += 360000; runtime.tick(); await flush();
+    const expected = [...new Set(selected.flatMap(id => [id, 'shared']))];
+    assert.deepEqual(calls, mask ? [expected] : []); assert.deepEqual(queued, mask ? [plan.executionKey] : []);
+    assert.equal(storage.get(plan.executionKey)?.status ?? null, mask ? 'completed' : null);
+    runtime.dispose(); await flush();
+  }
+});
+
+test('排队后的统一刷新重新读取各批单项开关，全部关闭则静默跳过', async () => {
+  for (const any of [true, false]) {
+    const storage = createScheduleStorage(memory()), calls = [], logs = [];
+    const groups = ['A', 'B', 'C'].map(id => ({ id, tokenIds: [id] }));
+    storage.saveConfig({ enabled: true, batches: Object.fromEntries(groups.map(({ id }) => [id, { groupId: id }])) });
+    let runQueued;
+    const runtime = createAutoScheduler({ storage, locks: locks(), now: () => gameTimestamp('2026-10-19', 10),
+      getGroups: () => groups, getTokens: () => groups, log: (...args) => logs.push(args),
+      enqueue: (p, key, run) => new Promise(resolve => { runQueued = async () => { await run(); resolve(); }; }),
+      execute: async task => { calls.push(task.selectedTokens); return { status: 'completed' }; },
+    });
+    runtime.poll(); await flush();
+    const config = storage.loadConfig();
+    for (const { id } of groups) config.batches[id].taskEnabled.tokenRefresh = any && id !== 'A';
+    storage.saveConfig(config); await runQueued();
+    assert.deepEqual(calls, any ? [['B', 'C']] : []);
+    const result = storage.get('autoWeekly:20261019:tokenRefresh:TOKENS');
+    assert.equal(result.status, any ? 'completed' : 'skipped');
+    if (!any) { assert.equal(result.disabledBeforeStart, true); assert.deepEqual(logs, []); }
+    runtime.dispose(); await flush();
+  }
+});

@@ -4287,7 +4287,8 @@ const importConfig = async ({ file }) => {
           });
         }
         if (importData.autoWeeklySchedule && typeof importData.autoWeeklySchedule === "object") {
-          saveAutoConfig(importData.autoWeeklySchedule);
+          if ((await saveAutoConfig(importData.autoWeeklySchedule)) === false)
+            throw new Error("自动周计划配置保存失败");
         }
 
         // Import batch settings if provided

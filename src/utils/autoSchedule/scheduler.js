@@ -2,7 +2,7 @@ import { formatGameTime, getGameDateKey } from "./activityCycle.js";
 import { resolvePlanTokens } from "./batchResolver.js";
 import { generateDayPlan } from "./planGenerator.js";
 import { canRetry, getDueState } from "./scheduleGuard.js";
-import { isRetiredSaltPlan, RETIRED_SALT_REASON } from "./weeklyPlan.js";
+import { BATCH_IDS, getPlanDisabledReason, isRetiredSaltPlan, RETIRED_SALT_REASON } from "./weeklyPlan.js";
 
 export const SCHEDULER_LOCK = "xyzw-auto-weekly-scheduler-v1";
 
@@ -38,10 +38,16 @@ export function createAutoScheduler({ storage, locks, enqueue, execute, getGroup
     finish?.();
   };
   const recover = () => {
+    const config = storage.loadConfig();
     for (const record of storage.list()) {
       if (["queued", "running"].includes(record.status)) {
         if (isRetiredSaltPlan(record)) {
           write(record.executionKey, { status: "skipped", retiredPreviousStatus: record.status, endedAt: now(), reason: `${RETIRED_SALT_REASON}；旧记录保留，历史执行结果仍需核验` });
+          continue;
+        }
+        const reason = record.status === "queued" && getPlanDisabledReason(config, record.scheduleId, record.batchId);
+        if (reason) {
+          write(record.executionKey, { status: "skipped", disabledBeforeStart: true, endedAt: now(), reason });
           continue;
         }
         write(record.executionKey, { status: "warning", recoveredAt: now(), reason: "页面中断，执行结果待核验；不会自动重跑" });
@@ -57,7 +63,12 @@ export function createAutoScheduler({ storage, locks, enqueue, execute, getGroup
       }
       const config = storage.loadConfig();
       if (disposed || draining || error || !config.enabled) {
-        write(key, { status: "skipped", endedAt: now(), reason: "自动周计划已关闭" });
+        write(key, { status: "skipped", disabledBeforeStart: !config.enabled, endedAt: now(), reason: "自动周计划已关闭" });
+        return;
+      }
+      const disabledReason = getPlanDisabledReason(config, plan.scheduleId, plan.batchId);
+      if (disabledReason) {
+        write(key, { status: "skipped", disabledBeforeStart: true, endedAt: now(), reason: disabledReason });
         return;
       }
       // Never read a token snapshot captured at enqueue time.
@@ -67,8 +78,24 @@ export function createAutoScheduler({ storage, locks, enqueue, execute, getGroup
         log(`[自动计划][${plan.batchId}] ${plan.label}跳过：${resolved.reason}`, "warning");
         return;
       }
+      // Rebinding or disabling an earlier batch must not give its accounts a second run.
+      const ordinary = BATCH_IDS.includes(plan.batchId);
+      if (ordinary) {
+        const prefix = plan.executionKey.slice(0, plan.executionKey.lastIndexOf(":") + 1);
+        const selected = new Set(resolved.tokenIds);
+        const overlap = storage.list(prefix).some((record) => {
+          if (record.batchId === plan.batchId || record.startedAt == null)
+            return false;
+          const priorIds = record.startedTokenIds ?? record.entries?.map((entry) => entry.tokenId) ?? [];
+          return priorIds.some((id) => selected.has(id));
+        });
+        if (overlap) {
+          write(key, { status: "skipped", endedAt: now(), reason: "该任务的其他批次已开始处理重复账号" });
+          return;
+        }
+      }
       const startedAt = now();
-      write(key, { status: "running", startedAt, tokenCount: resolved.tokenIds.length });
+      write(key, { status: "running", startedAt, tokenCount: resolved.tokenIds.length, ...(ordinary && { startedTokenIds: resolved.tokenIds }) });
       const delay = Math.floor((startedAt - plan.scheduledAt) / 60000);
       log(`[自动计划][${plan.batchId}] ${plan.label}开始${delay > 0 ? `，原计划${formatGameTime(plan.scheduledAt).slice(11, 16)}，延迟${delay}分` : ""}`, "info");
       const result = await execute({ id: key, name: `[自动计划][${plan.batchId}] ${plan.label}`, source: "autoWeekly", selectedTokens: resolved.tokenIds, selectedTasks: [...plan.taskChain], manualCycleOverride: config.manualCycleOverride }, key);
@@ -180,10 +207,14 @@ export function createAutoScheduler({ storage, locks, enqueue, execute, getGroup
   function retry(plan) {
     if (isRetiredSaltPlan(plan))
       throw new Error(RETIRED_SALT_REASON);
-    if (!leader || draining || disposed || error || !storage.loadConfig().enabled)
+    const config = storage.loadConfig();
+    if (!leader || draining || disposed || error || !config.enabled)
       throw new Error("请在持有调度权且已开启自动计划的标签页重试");
     if (plan.type !== "task" || plan.dateKey !== getGameDateKey(now()))
       throw new Error("仅支持重试今日游戏任务");
+    const disabledReason = getPlanDisabledReason(config, plan.scheduleId, plan.batchId);
+    if (disabledReason)
+      throw new Error(disabledReason);
     const records = storage.list();
     const root = plan.executionKey;
     const latest = records.filter((r) => r.executionKey === root || r.parentExecutionKey === root).sort((a, b) => (b.queuedAt || b.updatedAt) - (a.queuedAt || a.updatedAt))[0];
