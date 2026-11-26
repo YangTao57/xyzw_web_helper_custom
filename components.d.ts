@@ -70,6 +70,7 @@ declare module 'vue' {
     RouterLink: typeof import('vue-router')['RouterLink']
     RouterView: typeof import('vue-router')['RouterView']
     SaltDiagnosticsPanel: typeof import('./src/components/Batch/SaltDiagnosticsPanel.vue')['default']
+    SaltTestDiagnosticsPanel: typeof import('./src/components/Batch/SaltTestDiagnosticsPanel.vue')['default']
     ServerRankListPageCard: typeof import('./src/components/cards/ServerRankListPageCard.vue')['default']
     ServerRoleList: typeof import('./src/components/ServerRoleList.vue')['default']
     Signin: typeof import('./src/components/Club/Signin.vue')['default']

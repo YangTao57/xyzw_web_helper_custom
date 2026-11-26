@@ -17,6 +17,20 @@
         </n-card>
 
         <SaltDiagnosticsPanel />
+        <n-card v-if="saltTestRows.length" title="盐场测试（自动占领）" size="small" style="margin-bottom: 12px">
+          <p>独立盐场测试模块：支持加速行军、连续攻击（默认6秒间隔）、HP归零占领确认、他团驻守拦截、死亡停号与多军团独立调度。不影响“盐场参与一次”。</p>
+          <div v-for="row in saltTestRows" :key="row.tokenId" style="margin-bottom: 6px; overflow-wrap: anywhere">
+            {{ tokens.find(t => t.id === row.tokenId)?.name || row.tokenId }}：
+            {{ ({pending:'待准备',preparing:'布阵中',targeting:'选址中',submitting:'提交行军中',marching:'行军中',accelerating:'加速行军中',waiting_arrival:'等待到达',ready:'待攻击',attacking:'连续攻击中',attack_unknown:'攻击结果待核验',occupation_pending:'占领待确认',occupied:'已占领',dead:'角色已死亡（已停止）',blocked:'目标受阻',failed:'失败',stopped:'已停止'})[row.state] || row.state }}
+            <span v-if="row.legionId != null"> · 军团 {{ row.legionId }}</span>
+            <span v-if="row.target"> · 目标 {{ row.target.buildingId }}</span>
+            <span v-if="row.attackRound"> · 已攻 {{ row.attackRound }} 轮</span>
+            <span v-if="row.occupiedTargets?.length"> · 已占领 {{ row.occupiedTargets.length }} 个</span>
+            <span v-if="row.error"> · {{ row.error }}</span>
+          </div>
+          <n-button size="small" :disabled="!isSaltTestRunning()" @click="stopSaltTest">停止盐场测试</n-button>
+        </n-card>
+        <SaltTestDiagnosticsPanel />
         <AutoWeeklyPanel
           :config="autoConfig" :now="autoNow" :activity="autoActivity"
           :batches="autoBatches" :groups="tokenGroups" :today="autoToday" :week="autoWeek"
@@ -397,6 +411,8 @@
                 <n-button size="small" :disabled="isRunning || autoExecutionActive || scheduledExecutionActive || !selectedTokens.length" @click="showGenieChallenge = true">普通灯神挑战</n-button>
                 <n-button size="small" @click="batchSaltOnce"
                   :disabled="(isRunning || autoExecutionActive || scheduledExecutionActive) || selectedTokens.length === 0">盐场参与一次</n-button>
+                <n-button size="small" type="info" secondary @click="batchSaltTest"
+                  :disabled="(isRunning || autoExecutionActive || scheduledExecutionActive) || selectedTokens.length === 0">盐场测试</n-button>
                 <n-button size="small" @click="batchCampChallengePet({ manual: true })"
                   :disabled="(isRunning || autoExecutionActive || scheduledExecutionActive) || selectedTokens.length === 0">营地空投保底</n-button>
                 <n-button
@@ -2981,6 +2997,7 @@ import {
 } from "vue";
 import AutoWeeklyPanel from "@/components/Batch/AutoWeeklyPanel.vue";
 import SaltDiagnosticsPanel from "@/components/Batch/SaltDiagnosticsPanel.vue";
+import SaltTestDiagnosticsPanel from "@/components/Batch/SaltTestDiagnosticsPanel.vue";
 import { getActivityCycle, getGameNow, isAutoTaskOpen } from "@/utils/autoSchedule/activityCycle.js";
 import { getVerificationMetadata } from "@/utils/batch/taskResult.js";
 import { summarizeEntries } from "@/utils/autoSchedule/scheduleGuard.js";
@@ -3058,6 +3075,7 @@ import {
   createTasksLegionApply,
   createTasksCampChallenge,
   createTasksSaltOnce,
+  createTasksSaltTest,
   normalizeLegionId,
   normalizeRedeemCodes,
 } from "@/utils/batch";
@@ -3244,6 +3262,7 @@ const warGuessActivityTip = computed(() => {
 const selectedTokens = ref([]);
 const tokenStatus = ref({}); // { tokenId: 'waiting' | 'running' | 'completed' | 'failed' }
 const saltOnceRows = ref([]);
+const saltTestRows = ref([]);
 const isRunning = ref(false);
 const autoExecutionActive = ref(false);
 const scheduledExecutionActive = ref(false);
@@ -3725,6 +3744,7 @@ const taskGroupDefinitions = [
     tasks: [
       "climbTower",
       "batchSaltOnce", // SALT_SCHEDULE_V1
+      "batchSaltTest", // SALT_TEST_SCHEDULE_V1
       "batchCampChallengePet",
       "batchmengjing",
       "skinChallenge",
@@ -4776,6 +4796,7 @@ onActivated(() => {
 onBeforeUnmount(() => {
   stopGenieChallenge();
   stopSaltOnce();
+  stopSaltTest();
   if (preparedPreemption) {
     releasePreemptionLease(preparedPreemption, "batch-page-unmounted").catch((error) => {
       console.error("批量日常页面卸载时恢复推图失败", error);
@@ -5169,6 +5190,7 @@ const createScopedScheduledTaskFunctions = (scopedTokenStatus, bottleTaskContext
     ...createScheduledAdapters(deps),
     // Reuse the page instance: preserve stop/unmount/health-check ownership.
     batchSaltOnce: () => batchSaltOnce({ tokenStatusRef: scopedTokenStatus }),
+    batchSaltTest: () => batchSaltTest({ tokenStatusRef: scopedTokenStatus }),
   };
 };
 
@@ -5199,6 +5221,7 @@ const resolveScheduledTaskFunction = (taskName, options = {}) => {
         batchclubsign,
         batchApplyLegion,
         batchSaltOnce,
+        batchSaltTest,
         batchCampChallenge,
         batchCampChallengePet,
         batchCampClaimTasks,
@@ -6747,6 +6770,7 @@ const { batchRedeemCodes, store_syncpurchaseconfig } = createTasksUpstreamExtras
 const { queryLegionById, batchApplyLegion } = createTasksLegionApply(createTaskDeps());
 const { batchCampChallenge, batchCampChallengePet, batchCampClaimTasks } = createTasksCampChallenge(createTaskDeps());
 const { batchSaltOnce, stopSaltOnce, isSaltOnceRunning } = createTasksSaltOnce({ ...createTaskDeps(), saltOnceRows });
+const { batchSaltTest, stopSaltTest, isSaltTestRunning } = createTasksSaltTest({ ...createTaskDeps(), saltTestRows });
 const { batchFormationDispatch } = createTasksFormationDispatch(createTaskDeps());
 
 // Manual four-nation plan; preflight runs after the single Start action.
@@ -7190,6 +7214,7 @@ const startBatch = async (options = {}) => {
 const stopBatch = () => {
   stopGenieChallenge();
   stopSaltOnce();
+  stopSaltTest();
   shouldStop.value = true;
   addLog({
     time: new Date().toLocaleTimeString(),

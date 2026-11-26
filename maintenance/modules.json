@@ -52,7 +52,15 @@
     "src/utils/apexRules.js",
     "src/utils/batch/scheduledTaskAdapters.js",
     "src/utils/batch/tasksPhoenixPrayer.js",
-    "src/utils/batch/tasksJianghuMarket.js"
+    "src/utils/batch/tasksJianghuMarket.js",
+    "src/utils/saltTest/model.js",
+    "src/utils/saltTest/session.js",
+    "src/utils/saltTest/accelerator.js",
+    "src/utils/saltTest/coordinator.js",
+    "src/utils/saltTest/runner.js",
+    "src/utils/saltTest/diagnostics.js",
+    "src/utils/batch/tasksSaltTest.js",
+    "src/components/Batch/SaltTestDiagnosticsPanel.vue"
   ],
   "groups": {
     "salt": [
@@ -61,7 +69,9 @@
       "test/saltOnce.test.js",
       "test/saltOnceDiagnostics.test.js",
       "test/saltOnceTransport.test.js",
-      "test/saltJsonDiagnostics.test.js"
+      "test/saltJsonDiagnostics.test.js",
+      "test/saltTest.test.js",
+      "test/saltTestCompat.test.js"
     ],
     "schedule": [
       "test/autoSchedule.test.js",
@@ -101,6 +111,10 @@
     ],
     "box-benefit": [
       "test/boxWeekBenefit.test.js"
+    ],
+    "salt-test": [
+      "test/saltTest.test.js",
+      "test/saltTestCompat.test.js"
     ]
   }
 }

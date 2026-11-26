@@ -30,3 +30,4 @@ export { createTasksCampChallenge } from './tasksCampChallenge.js';
 
 
 export { createTasksSaltOnce } from './tasksSaltOnce.js';
+export { createTasksSaltTest } from './tasksSaltTest.js';

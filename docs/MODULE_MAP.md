@@ -28,6 +28,7 @@
 | 一键答题与领奖 | `src/stores/events/study.ts` 的 `runStudy`、`src/stores/events/role.ts`、`src/components/cards/StudyChallengeCard.vue`、`src/utils/batch/tasksHangUp.js`、`src/utils/studyQuestionsFromJSON.js`、`public/answer.json` | 按账号/连接预检、严格查题和异常诊断、独立领奖回读 | `node scripts/maintenance/test.mjs study` |
 | 页面日志/推送 | `src/utils/batch/logUtils.js`、`src/utils/pushPlusNotifier.js`、`src/views/BatchDailyTasks.vue` | 控制台详细、PushPlus摘要；版本标签和诊断导出见待办 | `test/batchConsole20261023.test.js`、`test/batchTable20261023.test.js` |
 | 盐场参与一次 | `src/utils/saltField/`、`src/utils/batch/tasksSaltOnce.js`、`src/components/Batch/SaltDiagnosticsPanel.vue` | 地图13静态道路推导实时据点；R2同批同距离候选均衡与大本营核对日志；逐个尝试、未决防重、v3未提交受限恢复；最近3批JSON。地图13已实服确认分流、自然到达和一次攻击结算，异常恢复见TODO-010 | `pnpm test:salt`（含saltJsonDiagnostics） |
+| 盐场测试 | `src/utils/saltTest/`、`src/utils/batch/tasksSaltTest.js`、`src/components/Batch/SaltTestDiagnosticsPanel.vue` | 与盐场参与一次完全隔离；独立存储 `xyzw_salt_test_v1` 与诊断库；支持 `war_speedup` 单次加速、6s 冷却连续攻击、HP 归零占领确认、他团驻守失败关闭、死亡停号与多军团独立协调；待活动期实服验证 | `node --test test/saltTest.test.js test/saltTestCompat.test.js`、`docs/salt-test.md` |
 | 盐场地图 | `src/views/LegionWar.vue`、`src/utils/legionWar.js` | 与参与一次任务分开，静态地图不能证明可达 | `pnpm test:salt` + 活动期验证 |
 | 积分开箱 | `src/utils/batch/boxPointsRuntime.js`、`src/utils/batch/tasksItem.js` | 库存核验、积分领奖、有限循环 | `pnpm test:boxes` |
 | 怪异塔综合 | `src/utils/batch/tasksWeirdTowerIntegrated.js`、`src/utils/batch/tasksTower.js` | 钥匙/合成/领奖/免费道具，保留原入口 | `pnpm test:unit` + 活动期证据 |

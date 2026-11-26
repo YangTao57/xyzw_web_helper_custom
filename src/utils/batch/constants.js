@@ -52,6 +52,7 @@ export const availableTasks = [
   { label: "同步黑市采购清单", value: "store_syncpurchaseconfig" },
   { label: "一键梦境", value: "batchmengjing" },
   { label: "盐场参与一次", value: "batchSaltOnce" }, // SALT_SCHEDULE_V1
+  { label: "盐场测试", value: "batchSaltTest" }, // SALT_TEST_SCHEDULE_V1
   { label: "营地空投保底（周二至周四）", value: "batchCampChallengePet" },
   { label: "一键俱乐部签到", value: "batchclubsign" },
   { label: "批量申请俱乐部", value: "batchApplyLegion" },

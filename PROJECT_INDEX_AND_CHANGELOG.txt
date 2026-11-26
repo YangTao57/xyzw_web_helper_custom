@@ -1,3 +1,8 @@
+﻿[2026-11-26] SALT_TEST_V1_20261126 新增独立「盐场测试（Salt Test）」模块（基线 main 1ecd74d9343bcd155b217ae439664ac1d3ba47ca）
+- 新增独立目录 src/utils/saltTest/{model,session,accelerator,coordinator,runner,diagnostics}.js、src/utils/batch/tasksSaltTest.js、src/components/Batch/SaltTestDiagnosticsPanel.vue 及 docs/salt-test.md；
+- 最小兼容接入 src/utils/batch/index.js、src/views/BatchDailyTasks.vue 与 maintenance/modules.json；原「盐场参与一次」零改动、存储与诊断完全隔离；
+- 新增离线测试 test/saltTest.test.js 与 test/saltTestCompat.test.js；离线通过不代表活动期实服验证通过。
+
 ﻿
 [2026-11-23] 自动周计划 A/B/C 批次内部独立任务开关
 基线 GitHub main 972d79dab9b23b187f29d656ce30bdb792ae09c1。
