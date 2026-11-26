@@ -48,10 +48,15 @@ for(const phase of ['before','claim','after'])test('salt failure phase '+phase+'
  }};
  if(phase==='after'){
   const result=await runBottleAction(options);assert.equal(result.status,'warning');assert.match(result.consoleDetail,/领取后状态核验/);assert.match(result.consoleDetail,/命令=role_getroleinfo/);
+ }else if(phase==='before'){
+  for(let i=0;i<2;i++){
+   const result=await runBottleAction(options);
+   assert.equal(result.status,'skipped');assert.equal(result.verificationRequired,false);assert.match(result.detail,/已按规则忽略.*200350/);
+  }
  }else{
   for(let i=0;i<2;i++)await assert.rejects(runBottleAction(options),e=>{
-   assert.equal(e.code,200350);assert.match(e.message,new RegExp('阶段='+(phase==='before'?'领取前状态查询':'发送盐罐领取')));
-   assert.match(e.message,new RegExp('本轮领取请求'+(phase==='before'?0:1)+'次'));return true;
+   assert.equal(e.code,200350);assert.match(e.message,/阶段=发送盐罐领取/);
+   assert.match(e.message,/本轮领取请求1次/);return true;
   });
  }
  assert.equal(calls.filter(c=>c==='bottlehelper_claim').length,phase==='before'?0:1);

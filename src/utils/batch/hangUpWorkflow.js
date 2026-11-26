@@ -56,6 +56,11 @@ export async function runHangUpShare(options) {
     detail: result.reused ? `复用本轮分享/加钟结果：${result.detail}` : result.detail };
 }
 
+const isIgnoredAddTime400340 = result =>
+  !result?.haltDaily &&
+  result?.requestCmd === "system_mysharecallback" &&
+  (Number(result?.code) === 400340 || /(?:^|[：:\s])服务器错误\s*[:：]\s*400340(?:\D|$)/.test(String(result?.detail || "")));
+
 export async function runHangUpAddTime(options) {
   let confirmed = 0, newlyConfirmed = 0, reused = 0;
   for (let i = 0; i < 4; i++) {
@@ -65,6 +70,11 @@ export async function runHangUpAddTime(options) {
     if (result.confirmed) {
       confirmed++;
       if (!result.reused) newlyConfirmed++;
+    } else if (isIgnoredAddTime400340(result)) {
+      const detail = `加钟：本轮已确认 ${confirmed}/4 次（本入口新增 ${newlyConfirmed} 次）；已按规则忽略 400340（${result.detail}）；后续 ${3 - i} 次未发送`;
+      return { ...result, status: newlyConfirmed ? "completed" : "skipped",
+        confirmed, newlyConfirmed, reused: reused > 0, detail,
+        verificationRequired: false, verificationDetails: [] };
     } else {
       const detail = `加钟：本轮已确认 ${confirmed}/4 次（本入口新增 ${newlyConfirmed} 次）；${result.detail}；后续 ${3 - i} 次未发送`;
       return { ...result, status: result.status === "warning" ? "warning" : confirmed ? "partial" : "failed",

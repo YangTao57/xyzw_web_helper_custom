@@ -599,8 +599,8 @@ export class DailyTaskRunner {
             "开始竞技场",
           );
 
-          for (let i = 1; i <= 3; i++) {
-            this.log(`竞技场战斗 ${i}/3`);
+          for (let i = 1; i <= 6; i++) {
+            this.log(`竞技场战斗 ${i}/6`);
             let targets;
             try {
               targets = await this.executeGameCommand(

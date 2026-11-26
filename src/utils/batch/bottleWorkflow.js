@@ -86,7 +86,19 @@ export async function runBottleAction({ context, tokenId, kind, send, connect = 
       return { status: "completed", detail: "盐罐计时重置已确认（本轮仅执行一次）" };
     }
     if (kind !== "claim") throw new Error("不支持的盐罐操作");
-    const before = await readRole("领取前状态查询");
+    let before;
+    try {
+      before = await readRole("领取前状态查询");
+    } catch (error) {
+      if (!error?.stopped && !error?.haltDaily && errorCode(error) === 200350 && error?.requestCmd === "role_getroleinfo") {
+        return {
+          status: "skipped",
+          verificationRequired: false,
+          detail: `已按规则忽略盐罐领取前状态查询错误 200350（${error.message || "服务器错误: 200350"}），本次未发送领取`,
+        };
+      }
+      throw error;
+    }
     const beforeSnapshot = bottleSnapshot(before);
     const preflight = inspectBottleState(before, context.dailyGoal);
     if (preflight.status !== "request") return { ...preflight, detail: `${preflight.detail}；${bottleStateSummary(before)}` };

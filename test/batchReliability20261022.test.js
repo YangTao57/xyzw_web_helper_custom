@@ -49,12 +49,12 @@ test('new chain and other accounts are never suppressed by an earlier chain', as
   await hang.runHangUpLegacy({...h.options,context:hang.createHangUpTaskContext()});
   assert.equal(h.calls.length,3);
 });
-test('400340 stops the remaining shares; later entry inherits failure without sending again', async () => {
+test('400340 stops the remaining shares and is ignored as skipped; later entry reuses without sending again', async () => {
   let count=0;
   const h=harness({send:async()=>{count++;throw Object.assign(new Error('服务器错误: 400340 - 未知错误'),{code:400340});}});
   for(let i=0;i<2;i++) {
     const r=await hang.runHangUpAddTime(h.options);
-    assert.equal(r.status,'failed'); assert.equal(r.verificationRequired,false); assert.match(r.detail,/后续 3 次未发送/);
+    assert.equal(r.status,'skipped'); assert.equal(r.verificationRequired,false); assert.match(r.detail,/已按规则忽略 400340/); assert.match(r.detail,/后续 3 次未发送/);
   }
   assert.equal(count,1);
 });
