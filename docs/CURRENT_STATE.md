@@ -12,7 +12,7 @@
 
 ## 盐场测试（Salt Test，2026-11-26）
 
-在保留既有「批量日常 → 副本 → 盐场参与一次」零改动的前提下，新增完全独立的「盐场测试」模块（`src/utils/saltTest/*`、`src/utils/batch/tasksSaltTest.js`、`src/components/Batch/SaltTestDiagnosticsPanel.vue`），使用独立存储 `xyzw_salt_test_v1`、独立 IndexedDB 诊断库 `xyzw-salt-test-diagnostics-v1`（诊断版本 `SALT_TEST_V1_20261126`）与独立停止控制，并已接入自建定时任务列表与执行映射（`batchSaltTest`，不加入自动周计划），通过跨标签锁与原盐场参与一次互斥。
+在保留既有「批量日常 → 副本 → 盐场参与一次」零改动的前提下，新增完全独立的「盐场测试」模块（`src/utils/saltTest/*`、`src/utils/batch/tasksSaltTest.js`、`src/components/Batch/SaltTestDiagnosticsPanel.vue`），使用独立存储 `xyzw_salt_test_v1`、独立 IndexedDB 诊断库 `xyzw-salt-test-diagnostics-v1`（诊断版本 `SALT_TEST_V2_20261126`）与独立停止控制，并已接入自建定时任务列表与执行映射（`batchSaltTest`，不加入自动周计划），通过跨标签锁与原盐场参与一次互斥。
 
 结合 2026-11-14 实操抓包日志（`server-monitor-main-1794658322542.json`）证实 `war_speedup({ battlefieldId, marchId })` 加速指令及约 5.05s 同号连续攻击间隔，新模块实现：单次行军最多 1 次加速（剩余 <=10s 不加速、缺字段失败关闭）、默认 6s（硬下限 5s）跨刷新持久化攻击冷却、逐轮攻击意图持久化与 HP 实读核验、HP 归零停攻与归属确认、中立据点他团驻守失败关闭、角色死亡立即停号以及按 `battlefieldId + legionID` 的多军团独立分组/集火/跨团冲突避让。详见 [盐场测试说明](salt-test.md)。本轮已完成离线模拟回归、Vue 编译与生产构建；加速回包/marches 剩余时间字段、驻守字段与连续占领实服边界仍待活动期实战验证。
 

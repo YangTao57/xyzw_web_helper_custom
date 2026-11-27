@@ -6,7 +6,7 @@ import {
   targetLegal,
 } from './model.js';
 
-// SALT_TEST_V1_20261126
+// SALT_TEST_V2_20261126
 
 export function legionGroupKey(battlefieldId, legionId) {
   return `${String(battlefieldId)}:${String(legionId)}`;
@@ -15,8 +15,9 @@ export function legionGroupKey(battlefieldId, legionId) {
 /**
  * 多军团协调器：
  * 1. 按 battlefieldId + legionID 严格隔离不同俱乐部的账号、目标、HP、攻击次数与占领记录；
- * 2. 同一军团内优先集中攻击同一个目标，HP 归零/确认占领后统一进入下一个目标；
- * 3. 同战场跨军团维护目标占用表，检测并避让不同军团对同一中立据点的冲突。
+ * 2. 同一军团内优先集中攻击同一个目标，通过目标级发攻许可与在途计数防止残血并发溢出；
+ * 3. 支持军团内错峰槽位分配，实现同军团账号轮流攻击；
+ * 4. 同战场跨军团维护目标占用表，检测并避让不同军团对同一中立据点的冲突。
  */
 export class SaltTestCoordinator {
   constructor({ occupancyOptions = {}, diagnostic = null } = {}) {
@@ -49,11 +50,12 @@ export class SaltTestCoordinator {
         battlefieldId: String(battlefieldId),
         legionId: Number(legionId),
         strongholdId: null,
-        accounts: new Map(), // roleCodeId -> { tokenId, state }
+        accounts: new Map(), // roleCodeId -> { tokenId, state, slotIndex }
         currentTarget: null,
         targetHp: null,
         targetMaxHp: null,
         captureState: 'idle', // idle | attacking | pending | occupied
+        inFlightAttacks: new Map(), // buildingId -> Set<roleCodeId>
         attackCount: 0,
         occupiedTargets: [],
         blockedTargets: new Set(),
@@ -67,10 +69,14 @@ export class SaltTestCoordinator {
 
   registerRole({ battlefieldId, legionId, roleCodeId, tokenId, role = null, snapshot = null }) {
     const group = this.getGroup(battlefieldId, legionId);
-    group.accounts.set(String(roleCodeId), {
+    const id = String(roleCodeId);
+    const existing = group.accounts.get(id);
+    const slotIndex = existing ? existing.slotIndex : group.accounts.size;
+    group.accounts.set(id, {
       tokenId,
-      roleCodeId: String(roleCodeId),
+      roleCodeId: id,
       state: role?.state ?? 'unknown',
+      slotIndex,
     });
     if (!group.strongholdId && role && snapshot?.buildingData) {
       const origin = originEvidence(role, snapshot.buildingData, snapshot);
@@ -81,10 +87,74 @@ export class SaltTestCoordinator {
     return group;
   }
 
+  /**
+   * 为同军团账号分配错峰偏移（例如 3 个号按 0ms / 2000ms / 4000ms 错开），避免同毫秒齐射。
+   */
+  getRoleStaggerMs(battlefieldId, legionId, roleCodeId, attackIntervalMs = 6000) {
+    const group = this.getGroup(battlefieldId, legionId);
+    const acc = group.accounts.get(String(roleCodeId));
+    const activeCount = Math.max(1, group.accounts.size - group.deadRoles.size - group.failedRoles.size);
+    if (!acc || activeCount <= 1) return 0;
+    const step = Math.floor(attackIntervalMs / activeCount);
+    return (acc.slotIndex % activeCount) * step;
+  }
+
+  /**
+   * 申请目标级发攻许可（串行门闩 + 残血保护）：
+   * - 同军团同一目标同一时刻只允许 1 个账号处于发攻临界区，防止并发齐射；
+   * - 若已知目标剩余 HP <= 当前在途攻击数（例如 HP=1 且已有队友在发攻），拒绝并发溢出。
+   */
+  tryAcquireAttackPermit(battlefieldId, legionId, buildingId, roleCodeId, observedHp = null) {
+    const group = this.getGroup(battlefieldId, legionId);
+    if (group.occupiedTargets.some(item => item.buildingId === buildingId)) {
+      return { granted: false, reason: 'already-occupied' };
+    }
+    if (group.currentTarget?.buildingId === buildingId && group.captureState === 'pending') {
+      return { granted: false, reason: 'capture-pending' };
+    }
+    if (observedHp != null && group.currentTarget?.buildingId === buildingId) {
+      group.targetHp = group.targetHp == null ? observedHp : Math.min(group.targetHp, observedHp);
+    }
+    const effectiveHp = observedHp != null ? observedHp : group.targetHp;
+    if (effectiveHp != null && effectiveHp <= 0) {
+      return { granted: false, reason: 'hp-zero' };
+    }
+
+    let inFlight = group.inFlightAttacks.get(buildingId);
+    if (!inFlight) {
+      inFlight = new Set();
+      group.inFlightAttacks.set(buildingId, inFlight);
+    }
+    const id = String(roleCodeId);
+    if (inFlight.has(id)) return { granted: true, reason: 'already-held' };
+    // 同一时刻仅允许 1 个账号进入发攻临界区，且绝不超过已知剩余 HP
+    if (inFlight.size >= 1) {
+      return { granted: false, reason: 'teammate-attacking', inFlightCount: inFlight.size };
+    }
+    if (effectiveHp != null && inFlight.size >= effectiveHp) {
+      return { granted: false, reason: 'remaining-hp-reserved', inFlightCount: inFlight.size, effectiveHp };
+    }
+    inFlight.add(id);
+    return { granted: true, reason: 'acquired' };
+  }
+
+  releaseAttackPermit(battlefieldId, legionId, buildingId, roleCodeId) {
+    const group = this.getGroup(battlefieldId, legionId);
+    const inFlight = group.inFlightAttacks.get(buildingId);
+    if (!inFlight) return;
+    inFlight.delete(String(roleCodeId));
+    if (inFlight.size === 0) group.inFlightAttacks.delete(buildingId);
+  }
+
+  blockTarget(battlefieldId, legionId, buildingId) {
+    const group = this.getGroup(battlefieldId, legionId);
+    group.blockedTargets.add(buildingId);
+    this.releaseTarget(battlefieldId, legionId, buildingId);
+  }
+
   claimTarget(battlefieldId, legionId, buildingId) {
     const bf = this.getBattlefield(battlefieldId);
     const lKey = String(legionId);
-    // 释放本军团之前认领的其他目标
     for (const [bId, claimants] of bf.targetClaims.entries()) {
       if (bId !== buildingId) {
         claimants.delete(lKey);
@@ -101,9 +171,10 @@ export class SaltTestCoordinator {
     const claimants = bf.targetClaims.get(buildingId);
     if (claimants) {
       claimants.delete(lKey);
-      if (claimants.size === 0) bf.targetClaims.delete(buildingId);
+      if (claimants.size === 0) bf.targetClaims.delete(bIdOr(buildingId));
     }
     const group = this.getGroup(battlefieldId, legionId);
+    group.inFlightAttacks.delete(buildingId);
     if (group.currentTarget?.buildingId === buildingId) {
       group.currentTarget = null;
       group.targetHp = null;
@@ -130,7 +201,6 @@ export class SaltTestCoordinator {
     const denied = new Set([...excluded, ...group.blockedTargets]);
     const buildingData = snapshot?.buildingData || {};
 
-    // 1. 若本军团已有集火目标且仍可攻击，直接复用实现军团内协作
     if (group.currentTarget && group.captureState !== 'pending' && group.captureState !== 'occupied') {
       const existingId = group.currentTarget.buildingId;
       if (!denied.has(existingId)) {
@@ -138,7 +208,7 @@ export class SaltTestCoordinator {
         const tileForCheck = bState.exists
           ? { id: existingId, type: bState.type, belongsLegionId: bState.belongsLegionId, liveConfirmed: true }
           : null;
-        const legal = targetLegal(tileForCheck, legionId) && (bState.hP == null || bState.hP > 0);
+        const legal = targetLegal(tileForCheck, legionId) && bState.hP != null && bState.hP > 0;
         const occupancy = legal
           ? inspectBuildingOccupancy(existingId, legionId, snapshot, this.occupancyOptions)
           : { blocked: true, reason: 'target-no-longer-legal' };
@@ -154,18 +224,20 @@ export class SaltTestCoordinator {
             crossLegionConflicts: [],
           };
         }
-        // 目标已失效/受阻/发生冲突，释放本军团旧目标
         this.releaseTarget(battlefieldId, legionId, existingId);
       }
     }
 
-    // 2. 通过动态地图 BFS 生成候选据点并逐个核验驻守与跨军团冲突
     const plan = navigationPlan(role, buildingData, [...denied], snapshot);
     const blockedCandidates = [];
     const crossLegionConflicts = [];
 
     for (const candidate of plan.candidates) {
       const bState = readBuildingState(snapshot, candidate.buildingId);
+      if (bState.hP == null) {
+        blockedCandidates.push({ buildingId: candidate.buildingId, reason: 'building-hp-missing' });
+        continue;
+      }
       if (bState.hP === 0) {
         blockedCandidates.push({ buildingId: candidate.buildingId, reason: 'hp-already-zero' });
         continue;
@@ -279,6 +351,7 @@ export class SaltTestCoordinator {
   markRoleDead(battlefieldId, legionId, roleCodeId) {
     const group = this.getGroup(battlefieldId, legionId);
     group.deadRoles.add(String(roleCodeId));
+    for (const set of group.inFlightAttacks.values()) set.delete(String(roleCodeId));
     const acc = group.accounts.get(String(roleCodeId));
     if (acc) acc.state = 'dead';
   }
@@ -286,6 +359,7 @@ export class SaltTestCoordinator {
   markRoleFailed(battlefieldId, legionId, roleCodeId) {
     const group = this.getGroup(battlefieldId, legionId);
     group.failedRoles.add(String(roleCodeId));
+    for (const set of group.inFlightAttacks.values()) set.delete(String(roleCodeId));
     const acc = group.accounts.get(String(roleCodeId));
     if (acc) acc.state = 'failed';
   }
@@ -311,4 +385,8 @@ export class SaltTestCoordinator {
     }
     return summary;
   }
+}
+
+function bIdOr(id) {
+  return id;
 }

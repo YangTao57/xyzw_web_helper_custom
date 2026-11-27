@@ -425,3 +425,92 @@ test('角色死亡判定与死亡后立即停止该账号，不影响同军团�
   assert.equal(sim.storage.raw.has(SALT_TEST_STORAGE_KEY), true);
   assert.equal(sim.storage.raw.has('xyzw_salt_once_v1'), false);
 });
+
+test('连续2轮攻击后HP无下降时立即停攻保护，不空打至轮次上限', async () => {
+  const sim = createSimulation({
+    buildings: { '1_2': { id: '1_2', type: 1, hP: 5, maxHP: 5, belongsLegionId: -1 } },
+    onSend: ({ cmd }) => {
+      if (cmd === 'war_startattackbuilding') {
+        // 模拟据点处于保护期或攻击无效：服务器接受但 HP 不降
+        return { ok: true };
+      }
+      return undefined;
+    },
+  });
+  const runner = sim.makeRunner('A', { legionID: 7 });
+  await runSaltTestBatch([runner], sim.controller.signal, {
+    occupancyOptions: { allowSingleRoleSnapshot: true },
+    diagnostic: sim.diagnostic,
+  });
+  assert.equal(sim.calls.filter(c => c.cmd === 'war_startattackbuilding').length, 2);
+  assert.equal(runner.record.state, 'blocked');
+  assert.match(runner.record.error, /HP 未下降/);
+});
+
+test('war_speedup返回成功但剩余时间未缩短时保守回退120秒检查且不重发加速', async () => {
+  const sim = createSimulation({
+    buildings: { '1_2': { id: '1_2', type: 1, hP: 1, maxHP: 1, belongsLegionId: -1 } },
+    onSend: ({ cmd }) => {
+      if (cmd === 'war_speedup') return { ok: true }; // 不缩短 marches 中的 endTime
+      return undefined;
+    },
+  });
+  const runner = sim.makeRunner('A', { legionID: 7 });
+  await runSaltTestBatch([runner], sim.controller.signal, {
+    occupancyOptions: { allowSingleRoleSnapshot: true },
+  });
+  assert.equal(sim.calls.filter(c => c.cmd === 'war_speedup').length, 1);
+  assert.equal(runner.record.accelerationSucceeded, false);
+  assert.equal(runner.record.marchWaitMs, MIN_MARCH_MS);
+  assert.equal(runner.record.state, 'occupied');
+});
+
+test('同军团残血保护：HP=1时多账号协同只发出1次有效攻击，无并发溢出', async () => {
+  const sim = createSimulation({
+    buildings: { '1_2': { id: '1_2', type: 1, hP: 1, maxHP: 1, belongsLegionId: -1 } },
+  });
+  const a1 = sim.makeRunner('A1', { legionID: 10 });
+  const a2 = sim.makeRunner('A2', { legionID: 10 });
+  const a3 = sim.makeRunner('A3', { legionID: 10 });
+  await runSaltTestBatch([a1, a2, a3], sim.controller.signal, {
+    occupancyOptions: { allowSingleRoleSnapshot: true },
+  });
+  assert.equal(sim.calls.filter(c => c.cmd === 'war_startattackbuilding').length, 1);
+  assert.equal(sim.buildings['1_2'].belongsLegionId, 10);
+});
+
+test('冷却期间释放连接槽位避免maxActive饿死，且到达后中立据点被他团驻守时自动换点', async () => {
+  let closeCount = 0;
+  const sim = createSimulation({
+    buildings: {
+      '1_2': { id: '1_2', type: 1, hP: 2, maxHP: 2, belongsLegionId: -1 },
+      '1_1': { id: '1_1', type: 1, hP: 2, maxHP: 2, belongsLegionId: -1 },
+    },
+  });
+  const origMake = sim.makeRunner;
+  const runner = origMake('A', { legionID: 7 });
+  const origConnect = runner.connect;
+  runner.connect = async (...args) => {
+    const sess = await origConnect(...args);
+    const origClose = sess.close;
+    sess.close = () => { closeCount++; origClose(); };
+    // 当 A 到达 1_2 后，模拟他团玩家出现在 1_2 触发拦截与自动换点至 2_1
+    const origRefresh = sess.refresh;
+    sess.refresh = async () => {
+      const role = await origRefresh();
+      if (role.state === 'idle' && role.position.x === 1 && role.position.y === 2) {
+        sim.roles.enemy = { state: 'idle', position: { x: 1, y: 2 }, legionID: 88 };
+      }
+      return role;
+    };
+    return sess;
+  };
+
+  await runSaltTestBatch([runner], sim.controller.signal, {
+    occupancyOptions: { allowSingleRoleSnapshot: true },
+  });
+  assert.ok(closeCount >= 2, `期望在等待与冷却期间释放连接，实际 closeCount=${closeCount}`);
+  assert.equal(sim.calls.filter(c => c.cmd === 'war_startattackbuilding' && c.params.buildingId === '1_2').length, 0);
+  assert.equal(sim.buildings['1_1'].belongsLegionId, 7);
+  assert.equal(runner.record.state, 'occupied');
+});

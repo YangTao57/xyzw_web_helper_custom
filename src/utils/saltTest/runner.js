@@ -1,6 +1,5 @@
 import { abortError, wait } from '../saltField/runner.js';
 import {
-  ACCELERATED_MARCH_CHECK_MS,
   ATTACK_INTERVAL_MS,
   MAX_ATTEMPTS,
   MIN_MARCH_MS,
@@ -13,14 +12,18 @@ import {
   detectRoleDeath,
   inspectBuildingOccupancy,
   readBuildingState,
-  samePosition,
   targetLegal,
 } from './model.js';
-import { tryAccelerateMarch } from './accelerator.js';
+import { computeMarchCheckDeadlineMs, tryAccelerateMarch } from './accelerator.js';
 import { SaltTestCoordinator } from './coordinator.js';
 
-// SALT_TEST_V1_20261126
+// SALT_TEST_V2_20261126
 export { abortError, wait };
+
+const MAX_CONSECUTIVE_ZERO_HP_ROUNDS = 2;
+const MAX_BLOCKED_RESELECTS = 3;
+const SETTLEMENT_POLL_ATTEMPTS = 3;
+const SETTLEMENT_POLL_INTERVAL_MS = 800;
 
 export class SaltTestRunner {
   constructor({
@@ -39,6 +42,7 @@ export class SaltTestRunner {
     maxRoundsPerTarget = 120,
     arrivalPollTimeoutMs = 60000,
     captureConfirmTimeoutMs = 20000,
+    releaseConnectionDuringCooldown = true,
     occupancyOptions = {},
   }) {
     Object.assign(this, {
@@ -57,11 +61,13 @@ export class SaltTestRunner {
       maxRoundsPerTarget: Math.max(1, Number(maxRoundsPerTarget) || 120),
       arrivalPollTimeoutMs,
       captureConfirmTimeoutMs,
+      releaseConnectionDuringCooldown,
       occupancyOptions,
     });
     this.record = null;
     this.entryFailures = 0;
     this.lastObservedState = null;
+    this.staggerApplied = false;
   }
 
   check() {
@@ -153,9 +159,6 @@ export class SaltTestRunner {
     return role;
   }
 
-  /**
-   * 核查角色是否死亡；若首次检测到无 d 增长的 over，则二次刷新复核，避免误把普通 over 当死亡。
-   */
   async checkRoleDeath(session, role, baseline = null) {
     const first = detectRoleDeath(role, baseline, session.snapshot);
     if (first.isDead) {
@@ -289,7 +292,6 @@ export class SaltTestRunner {
     role = deathCheck.role;
     if (!this.record.deathBaseline) this.save({ deathBaseline: counters(role) });
 
-    // 若已有未决攻击或已确认行军，直接进入后续核验阶段
     if (this.record.pendingAttack) return { done: false, readyForOccupy: true };
     if (this.record.marchIntentAt) {
       if (arrived(role, this.record.target)) {
@@ -306,6 +308,17 @@ export class SaltTestRunner {
           marchStartedAt: this.record.marchStartedAt || this.now(),
           marchAccepted: true,
         });
+        // 刷新恢复后若本次行军尚未尝试加速，允许受控尝试一次（受单次防重与10s阈值约束）
+        if (!this.record.accelerationAttempted && !this.record.accelerationIntentAt) {
+          await tryAccelerateMarch({
+            session,
+            record: this.record,
+            save: patch => this.save(patch),
+            now: this.now,
+            diagnostic: this.diagnostic,
+            enableAcceleration: this.enableAcceleration,
+          });
+        }
         return { done: false, readyForOccupy: true };
       }
       throw Object.assign(new Error('此前行军提交结果不明；没有可证明未执行的证据，停止重发'), { uncertain: true });
@@ -315,7 +328,6 @@ export class SaltTestRunner {
     if (!role || this.record.state === 'dead') return { done: true, reason: 'dead' };
     if (role.state !== 'idle') throw new Error('角色尚未空闲，未提交行军');
 
-    // 选择目标（受多军团协调器与中立据点驻守规则约束）
     this.save({ state: 'targeting', target: null, error: null });
     const selection = this.coordinator.selectTarget({
       battlefieldId: session.battlefieldId,
@@ -328,14 +340,13 @@ export class SaltTestRunner {
     if (!selection.target) {
       const hasBlocked = selection.blockedCandidates.length > 0 || selection.crossLegionConflicts.length > 0;
       const reason = hasBlocked
-        ? `全部候选据点均被其他俱乐部驻守、无法核验或跨军团冲突（已拦截 ${selection.blockedCandidates.length + selection.crossLegionConflicts.length} 个）`
+        ? `全部候选据点均被其他俱乐部驻守、缺HP、无法核验或跨军团冲突（已拦截 ${selection.blockedCandidates.length + selection.crossLegionConflicts.length} 个）`
         : '未找到动态地图确认且合法的可达目标据点';
       this.save({ state: hasBlocked ? 'blocked' : 'failed', error: reason });
       return { done: true, reason: hasBlocked ? 'blocked' : 'no-target' };
     }
 
     const target = selection.target;
-    // 若角色已经位于目标坐标且空闲，直接进入攻击阶段
     if (arrived(role, target)) {
       this.save({
         target,
@@ -347,11 +358,11 @@ export class SaltTestRunner {
         accelerationAttempted: false,
         accelerationIntentAt: null,
         accelerationSucceeded: false,
+        acceleratedAt: null,
       });
       return { done: false, readyForOccupy: true };
     }
 
-    // 持久化行军意图后再发送 war_startmarch
     this.save({
       target,
       state: 'submitting',
@@ -361,6 +372,7 @@ export class SaltTestRunner {
       accelerationIntentAt: null,
       accelerationAttempted: false,
       accelerationSucceeded: false,
+      acceleratedAt: null,
       marchWaitMs: MIN_MARCH_MS,
       error: null,
     });
@@ -401,7 +413,6 @@ export class SaltTestRunner {
       throw error;
     }
 
-    // 读取最新行军状态并按规则决定是否加速一次
     await this.fresh(session).catch(() => null);
     await tryAccelerateMarch({
       session,
@@ -419,9 +430,6 @@ export class SaltTestRunner {
     return { done: false, readyForOccupy: true };
   }
 
-  /**
-   * 核验上次未决攻击（超时/断线/刷新后回查），禁止盲目重发。
-   */
   async reconcilePendingAttack(session) {
     const pending = this.record.pendingAttack;
     if (!pending) return { resolved: true };
@@ -444,6 +452,7 @@ export class SaltTestRunner {
         targetId: pending.targetId,
         hpBefore: pending.hpBefore,
         hpAfter: bState.hP,
+        hpDelta: pending.hpBefore != null && bState.hP != null ? pending.hpBefore - bState.hP : null,
         aBBefore: pending.aBBefore,
         aBAfter: afterCounters.aB,
         dBefore: pending.dBefore,
@@ -468,7 +477,6 @@ export class SaltTestRunner {
       return { resolved: true, hpAfter: bState.hP, captured };
     }
 
-    // 仍无法证实上次攻击是否已执行：保持 attack_unknown，禁止盲目重发
     this.save({
       state: 'attack_unknown',
       error: '上次攻击结果仍不明，已停止继续攻击（禁止盲目重发）',
@@ -477,8 +485,29 @@ export class SaltTestRunner {
   }
 
   /**
-   * HP 归零后进入占领待确认流程：刷新地图核验 belongsLegionId 变化，期间绝不发送攻击。
+   * 攻击接受后短轮询等待结算落地，避免单次 fresh() 过早读到未更新的 HP/aB。
    */
+  async waitForAttackSettlement(session, targetId, hpBefore, beforeCounters) {
+    let afterRole = null;
+    let bAfter = null;
+    for (let poll = 0; poll < SETTLEMENT_POLL_ATTEMPTS; poll++) {
+      afterRole = await this.fresh(session);
+      const afterCounters = counters(afterRole);
+      bAfter = readBuildingState(session.snapshot, targetId);
+      const hpDropped = hpBefore != null && bAfter.hP != null && bAfter.hP < hpBefore;
+      const aBIncreased = beforeCounters.aB != null && afterCounters.aB != null && afterCounters.aB > beforeCounters.aB;
+      const dIncreased = beforeCounters.d != null && afterCounters.d != null && afterCounters.d > beforeCounters.d;
+      const captured = bAfter.belongsLegionId === this.record.legionId;
+      if (hpDropped || aBIncreased || dIncreased || captured || bAfter.hP === 0) {
+        return { afterRole, afterCounters, bAfter, polls: poll + 1 };
+      }
+      if (poll + 1 < SETTLEMENT_POLL_ATTEMPTS) {
+        await this.sleep(SETTLEMENT_POLL_INTERVAL_MS, this.signal);
+      }
+    }
+    return { afterRole, afterCounters: counters(afterRole), bAfter, polls: SETTLEMENT_POLL_ATTEMPTS };
+  }
+
   async confirmOccupation(session, buildingId, previousOwner) {
     this.coordinator.markCapturePending(session.battlefieldId, this.record.legionId, buildingId);
     this.save({ state: 'occupation_pending', error: null });
@@ -531,6 +560,7 @@ export class SaltTestRunner {
           accelerationIntentAt: null,
           accelerationAttempted: false,
           accelerationSucceeded: false,
+          acceleratedAt: null,
           error: null,
         });
         this.diagnostic?.record('occupation.capture.confirmed', captureInfo);
@@ -549,12 +579,11 @@ export class SaltTestRunner {
           reason: 'captured-by-other-legion',
           actualOwner: lastBuilding.belongsLegionId,
         });
-        return { confirmed: false, reason: 'captured-by-other-legion' };
+        return { confirmed: false, reason: 'captured-by-other-legion', reselectable: true };
       }
       await this.sleep(1500, this.signal);
     } while (this.now() < end);
 
-    // HP 已归零但归属尚未更新：保持 occupation_pending，绝不继续发送攻击
     this.save({
       state: 'occupation_pending',
       error: `据点 ${buildingId} HP 已归零但归属尚未更新，已停止攻击等待确认`,
@@ -567,23 +596,37 @@ export class SaltTestRunner {
       hP: lastBuilding.hP,
       belongsLegionId: lastBuilding.belongsLegionId,
     });
-    return { confirmed: false, reason: 'owner-update-timeout' };
+    return { confirmed: false, reason: 'owner-update-timeout', reselectable: false };
+  }
+
+  /**
+   * 冷却或错峰等待期间释放连接槽位，避免在 maxActive 较小时饿死同军团或其他军团账号。
+   */
+  async sleepReleasingSession(sessionRef, waitMs) {
+    if (waitMs <= 0) return;
+    if (this.releaseConnectionDuringCooldown && waitMs >= 2000 && sessionRef.current) {
+      sessionRef.current.close();
+      sessionRef.current = null;
+      await this.sleep(waitMs, this.signal);
+      sessionRef.current = await this.open();
+      return;
+    }
+    await this.sleep(waitMs, this.signal);
   }
 
   /**
    * 到达核验 + 连续攻击与自动占领循环。
    */
-  async occupyTarget(session) {
+  async occupyTarget(sessionRef) {
     if (this.record.state === 'dead') return { status: 'dead' };
 
-    // 1. 优先核验遗留的未决攻击
     if (this.record.pendingAttack) {
-      const rec = await this.reconcilePendingAttack(session);
+      const rec = await this.reconcilePendingAttack(sessionRef.current);
       if (rec.dead) return { status: 'dead' };
       if (!rec.resolved) return { status: 'attack_unknown' };
       if (rec.hpAfter === 0) {
-        const res = await this.confirmOccupation(session, this.record.target?.buildingId, -1);
-        return { status: res.confirmed ? 'occupied' : 'occupation_pending' };
+        const res = await this.confirmOccupation(sessionRef.current, this.record.target?.buildingId, -1);
+        return { status: res.confirmed ? 'occupied' : 'occupation_pending', reselectable: res.reselectable };
       }
     }
 
@@ -592,29 +635,50 @@ export class SaltTestRunner {
     }
 
     const targetId = this.record.target.buildingId;
-    const waitMs = this.record.marchWaitMs ?? (this.record.accelerationSucceeded ? ACCELERATED_MARCH_CHECK_MS : MIN_MARCH_MS);
-    const remainingWait = (this.record.marchStartedAt || 0) + waitMs - this.now();
+    const deadlineMs = computeMarchCheckDeadlineMs(this.record);
+    const remainingWait = deadlineMs - this.now();
     if (remainingWait > 0) {
-      await this.sleep(remainingWait, this.signal);
+      await this.sleepReleasingSession(sessionRef, remainingWait);
     }
 
-    // 2. 必须通过真实坐标与 state=idle 核验到达（60s/120s 仅是检查时间点）
     const arrival = await this.waitUntil(
-      session,
+      sessionRef.current,
       r => arrived(r, this.record.target),
       this.arrivalPollTimeoutMs,
       'march.arrival.check',
     );
     if (arrival.dead) return { status: 'dead' };
 
+    // 若抵达前同军团队友已占领该目标，直接清理本目标并允许切往下一目标
+    const preStop = this.coordinator.isTargetStoppedForGroup(sessionRef.current.battlefieldId, this.record.legionId, targetId);
+    if (preStop === 'occupied') {
+      this.save({ state: 'occupied', target: null, marchIntentAt: null, marchStartedAt: null, marchAccepted: false });
+      return { status: 'occupied' };
+    }
+
     this.save({ state: 'ready', error: null });
 
-    // 3. 连续攻击状态机循环
+    // 同军团多号首次进入攻击前做轻量错峰，避免所有队友在同一毫秒齐射
+    if (!this.staggerApplied) {
+      this.staggerApplied = true;
+      const staggerMs = this.coordinator.getRoleStaggerMs(
+        sessionRef.current.battlefieldId,
+        this.record.legionId,
+        sessionRef.current.roleCodeId,
+        this.attackIntervalMs,
+      );
+      if (staggerMs > 0) {
+        await this.sleepReleasingSession(sessionRef, staggerMs);
+      }
+    }
+
     let roundsOnThisTarget = 0;
+    let consecutiveZeroHpRounds = 0;
+
     while (roundsOnThisTarget < this.maxRoundsPerTarget) {
       this.check();
+      const session = sessionRef.current;
 
-      // 检查同军团其他账号是否已将该据点打到 HP=0 或已占领
       const groupStop = this.coordinator.isTargetStoppedForGroup(session.battlefieldId, this.record.legionId, targetId);
       if (groupStop === 'occupied') {
         this.save({ state: 'occupied', target: null, marchIntentAt: null, marchStartedAt: null, marchAccepted: false });
@@ -625,58 +689,7 @@ export class SaltTestRunner {
         return { status: 'occupation_pending' };
       }
 
-      const role = await this.fresh(session);
-      const deathCheck = await this.checkRoleDeath(session, role, this.record.deathBaseline || null);
-      if (deathCheck.dead) return { status: 'dead' };
-      const currentRole = deathCheck.role;
-
-      if (!arrived(currentRole, this.record.target)) {
-        throw new Error(`角色状态(${currentRole?.state})或坐标已不在目标 ${targetId}，停止攻击`);
-      }
-
-      // 检查目标据点实时状态与 HP
-      const bBefore = readBuildingState(session.snapshot, targetId);
-      if (bBefore.belongsLegionId === this.record.legionId) {
-        const res = await this.confirmOccupation(session, targetId, this.record.target.belongsLegionId);
-        return { status: res.confirmed ? 'occupied' : 'occupation_pending' };
-      }
-      const tileForCheck = bBefore.exists
-        ? { id: targetId, type: bBefore.type, belongsLegionId: bBefore.belongsLegionId, liveConfirmed: true }
-        : null;
-      if (!targetLegal(tileForCheck, this.record.legionId)) {
-        this.coordinator.releaseTarget(session.battlefieldId, this.record.legionId, targetId);
-        this.save({ state: 'blocked', error: `目标 ${targetId} 已不满足合法攻击条件` });
-        return { status: 'blocked' };
-      }
-      if (bBefore.hP === 0) {
-        const res = await this.confirmOccupation(session, targetId, bBefore.belongsLegionId);
-        return { status: res.confirmed ? 'occupied' : 'occupation_pending' };
-      }
-
-      // 每次攻击前检查中立据点驻守玩家（其他俱乐部玩家存在或不可核验则禁止攻击）
-      const occupancy = inspectBuildingOccupancy(targetId, this.record.legionId, session.snapshot, this.occupancyOptions);
-      if (occupancy.blocked) {
-        this.save({
-          state: 'blocked',
-          blockedTargets: [...new Set([...(this.record.blockedTargets || []), targetId])],
-          error: `中立据点 ${targetId} 禁止攻击（${occupancy.reason}）`,
-        });
-        this.diagnostic?.record('occupation.target.blocked', {
-          battlefieldId: session.battlefieldId,
-          roleCodeId: session.roleCodeId,
-          legionID: this.record.legionId,
-          buildingId: targetId,
-          buildingType: bBefore.type,
-          hP: bBefore.hP,
-          belongsLegionId: bBefore.belongsLegionId,
-          reason: occupancy.reason,
-          otherLegions: occupancy.otherLegions,
-          evidence: occupancy.evidence,
-        });
-        return { status: 'blocked' };
-      }
-
-      // 遵守跨刷新持久化攻击冷却（默认 6s，硬下限 5s）
+      // 优先检查跨刷新冷却；若需等待 >= 2s，先释放连接槽位再等，不空占 maxActive
       const cooldownMs = computeAttackCooldownMs(this.record, this.now(), this.attackIntervalMs);
       if (cooldownMs > 0) {
         this.diagnostic?.record('occupation.attack.cooldown', {
@@ -688,205 +701,331 @@ export class SaltTestRunner {
           lastAttackRequestAt: this.record.lastAttackRequestAt,
           nextAllowedAttackAt: this.record.nextAllowedAttackAt,
         });
-        await this.sleep(cooldownMs, this.signal);
-        // 冷却等待后再次检查，防止等待期间同军团已打穿或角色已死亡
+        await this.sleepReleasingSession(sessionRef, cooldownMs);
         continue;
       }
 
-      // 先持久化攻击意图，再发送 war_startattackbuilding
-      const beforeCounters = counters(currentRole);
-      const round = (this.record.attackRound || 0) + 1;
-      const requestAt = this.now();
-      const prevAttackAt = Math.max(this.record.lastAttackRequestAt || 0, this.record.lastAttackAcceptedAt || 0);
-      const intervalSincePrevMs = prevAttackAt > 0 ? requestAt - prevAttackAt : null;
+      const activeSession = sessionRef.current;
+      const role = await this.fresh(activeSession);
+      const deathCheck = await this.checkRoleDeath(activeSession, role, this.record.deathBaseline || null);
+      if (deathCheck.dead) return { status: 'dead' };
+      const currentRole = deathCheck.role;
 
-      // 守卫：绝不允许因定时器误差使两次有效攻击间隔 < 5000ms
-      if (intervalSincePrevMs != null && intervalSincePrevMs < MIN_RULE_ATTACK_INTERVAL_MS) {
-        await this.sleep(MIN_RULE_ATTACK_INTERVAL_MS - intervalSincePrevMs, this.signal);
-        continue;
+      if (!arrived(currentRole, this.record.target)) {
+        throw new Error(`角色状态(${currentRole?.state})或坐标已不在目标 ${targetId}，停止攻击`);
       }
 
-      const pendingAttack = {
-        round,
-        targetId,
-        hpBefore: bBefore.hP,
-        maxHP: bBefore.maxHP,
-        aBBefore: beforeCounters.aB ?? null,
-        dBefore: beforeCounters.d ?? null,
-        requestAt,
-      };
-      this.save({
-        state: 'attacking',
-        attackRound: round,
-        lastAttackRequestAt: requestAt,
-        nextAllowedAttackAt: requestAt + this.attackIntervalMs,
-        pendingAttack,
-        error: null,
-      });
-      this.diagnostic?.record('occupation.attack.start', {
-        battlefieldId: session.battlefieldId,
-        roleCodeId: session.roleCodeId,
-        legionID: this.record.legionId,
-        buildingId: targetId,
-        round,
-        hpBefore: bBefore.hP,
-        lastAttackAt: prevAttackAt || null,
-        intervalMs: intervalSincePrevMs,
-      });
+      const bBefore = readBuildingState(activeSession.snapshot, targetId);
+      if (bBefore.belongsLegionId === this.record.legionId) {
+        const res = await this.confirmOccupation(activeSession, targetId, this.record.target.belongsLegionId);
+        return { status: res.confirmed ? 'occupied' : 'occupation_pending', reselectable: res.reselectable };
+      }
+      const tileForCheck = bBefore.exists
+        ? { id: targetId, type: bBefore.type, belongsLegionId: bBefore.belongsLegionId, liveConfirmed: true }
+        : null;
+      if (!targetLegal(tileForCheck, this.record.legionId)) {
+        this.coordinator.releaseTarget(activeSession.battlefieldId, this.record.legionId, targetId);
+        this.save({ state: 'blocked', error: `目标 ${targetId} 已不满足合法攻击条件` });
+        return { status: 'blocked', reselectable: true, reason: 'target-no-longer-legal' };
+      }
+      if (bBefore.hP == null) {
+        this.save({ state: 'blocked', error: `目标 ${targetId} 缺少服务器 HP 字段，失败关闭停止攻击` });
+        return { status: 'blocked', reselectable: false, reason: 'building-hp-missing' };
+      }
+      if (bBefore.hP === 0) {
+        const res = await this.confirmOccupation(activeSession, targetId, bBefore.belongsLegionId);
+        return { status: res.confirmed ? 'occupied' : 'occupation_pending', reselectable: res.reselectable };
+      }
 
-      let acceptedResp;
-      try {
-        this.check();
-        acceptedResp = await session.send('war_startattackbuilding', { buildingId: targetId });
-        const acceptedAt = this.now();
+      const occupancy = inspectBuildingOccupancy(targetId, this.record.legionId, activeSession.snapshot, this.occupancyOptions);
+      if (occupancy.blocked) {
+        const targetLevelBlock = [
+          'other-legion-occupant-detected',
+          'other-legion-in-building-field',
+          'building-occupant-legion-unverifiable',
+        ].includes(occupancy.reason);
+        if (targetLevelBlock) {
+          this.coordinator.blockTarget(activeSession.battlefieldId, this.record.legionId, targetId);
+        }
         this.save({
-          lastAttackAcceptedAt: acceptedAt,
-          nextAllowedAttackAt: Math.max(this.record.nextAllowedAttackAt || 0, acceptedAt + this.attackIntervalMs),
+          state: 'blocked',
+          blockedTargets: [...new Set([...(this.record.blockedTargets || []), targetId])],
+          error: `中立据点 ${targetId} 禁止攻击（${occupancy.reason}）`,
         });
-        this.diagnostic?.record('occupation.attack.accepted', {
-          battlefieldId: session.battlefieldId,
-          roleCodeId: session.roleCodeId,
+        this.diagnostic?.record('occupation.target.blocked', {
+          battlefieldId: activeSession.battlefieldId,
+          roleCodeId: activeSession.roleCodeId,
+          legionID: this.record.legionId,
+          buildingId: targetId,
+          buildingType: bBefore.type,
+          hP: bBefore.hP,
+          belongsLegionId: bBefore.belongsLegionId,
+          reason: occupancy.reason,
+          otherLegions: occupancy.otherLegions,
+          evidence: occupancy.evidence,
+        });
+        return { status: 'blocked', reselectable: targetLevelBlock, reason: occupancy.reason };
+      }
+
+      // 申请同军团目标级发攻许可（防止残血并发溢出与同毫秒齐射）
+      const permit = this.coordinator.tryAcquireAttackPermit(
+        activeSession.battlefieldId,
+        this.record.legionId,
+        targetId,
+        activeSession.roleCodeId,
+        bBefore.hP,
+      );
+      if (!permit.granted) {
+        if (['already-occupied', 'capture-pending', 'hp-zero'].includes(permit.reason)) {
+          continue;
+        }
+        await this.sleep(500, this.signal);
+        continue;
+      }
+
+      try {
+        const beforeCounters = counters(currentRole);
+        const round = (this.record.attackRound || 0) + 1;
+        const requestAt = this.now();
+        const prevAttackAt = Math.max(this.record.lastAttackRequestAt || 0, this.record.lastAttackAcceptedAt || 0);
+        const intervalSincePrevMs = prevAttackAt > 0 ? requestAt - prevAttackAt : null;
+
+        if (intervalSincePrevMs != null && intervalSincePrevMs < MIN_RULE_ATTACK_INTERVAL_MS) {
+          await this.sleep(MIN_RULE_ATTACK_INTERVAL_MS - intervalSincePrevMs, this.signal);
+          continue;
+        }
+
+        const pendingAttack = {
+          round,
+          targetId,
+          hpBefore: bBefore.hP,
+          maxHP: bBefore.maxHP,
+          aBBefore: beforeCounters.aB ?? null,
+          dBefore: beforeCounters.d ?? null,
+          requestAt,
+        };
+        this.save({
+          state: 'attacking',
+          attackRound: round,
+          lastAttackRequestAt: requestAt,
+          nextAllowedAttackAt: requestAt + this.attackIntervalMs,
+          pendingAttack,
+          error: null,
+        });
+        this.diagnostic?.record('occupation.attack.start', {
+          battlefieldId: activeSession.battlefieldId,
+          roleCodeId: activeSession.roleCodeId,
           legionID: this.record.legionId,
           buildingId: targetId,
           round,
-          requestSeq: session.lastSeq ?? null,
-          acceptedAt,
-          responseKeys: Object.keys(acceptedResp || {}),
+          hpBefore: bBefore.hP,
+          lastAttackAt: prevAttackAt || null,
+          intervalMs: intervalSincePrevMs,
         });
-      } catch (error) {
-        if (error.serverRejected) {
+
+        let acceptedResp;
+        try {
+          this.check();
+          acceptedResp = await activeSession.send('war_startattackbuilding', { buildingId: targetId });
+          const acceptedAt = this.now();
           this.save({
-            state: 'ready',
-            pendingAttack: null,
-            error: `第 ${round} 轮攻击被服务器拒绝（错误码 ${error.code ?? '?'}）：${error.message}`,
+            lastAttackAcceptedAt: acceptedAt,
+            nextAllowedAttackAt: Math.max(this.record.nextAllowedAttackAt || 0, acceptedAt + this.attackIntervalMs),
           });
-          this.diagnostic?.record('occupation.attack.rejected', {
-            battlefieldId: session.battlefieldId,
-            roleCodeId: session.roleCodeId,
+          this.diagnostic?.record('occupation.attack.accepted', {
+            battlefieldId: activeSession.battlefieldId,
+            roleCodeId: activeSession.roleCodeId,
             legionID: this.record.legionId,
             buildingId: targetId,
             round,
-            code: error.code ?? null,
-            message: error.message,
-            serverResponse: error.serverResponse ?? null,
+            requestSeq: activeSession.lastSeq ?? null,
+            acceptedAt,
+            responseKeys: Object.keys(acceptedResp || {}),
           });
-          return { status: 'rejected', error };
+        } catch (error) {
+          if (error.serverRejected) {
+            this.save({
+              state: 'ready',
+              pendingAttack: null,
+              error: `第 ${round} 轮攻击被服务器拒绝（错误码 ${error.code ?? '?'}）：${error.message}`,
+            });
+            this.diagnostic?.record('occupation.attack.rejected', {
+              battlefieldId: activeSession.battlefieldId,
+              roleCodeId: activeSession.roleCodeId,
+              legionID: this.record.legionId,
+              buildingId: targetId,
+              round,
+              code: error.code ?? null,
+              message: error.message,
+              serverResponse: error.serverResponse ?? null,
+            });
+            return { status: 'rejected', error };
+          }
+          this.save({
+            state: 'attack_unknown',
+            error: `第 ${round} 轮攻击响应不明，禁止重发：${error.message}`,
+          });
+          this.diagnostic?.record('occupation.attack.unknown', {
+            battlefieldId: activeSession.battlefieldId,
+            roleCodeId: activeSession.roleCodeId,
+            legionID: this.record.legionId,
+            buildingId: targetId,
+            round,
+            message: error.message,
+            requiresVerification: true,
+          });
+          return { status: 'attack_unknown', error };
         }
-        // 超时/断线/响应不明：保留 pendingAttack，绝不盲目重发，先回查结果
-        this.save({
-          state: 'attack_unknown',
-          error: `第 ${round} 轮攻击响应不明，禁止重发：${error.message}`,
-        });
-        this.diagnostic?.record('occupation.attack.unknown', {
-          battlefieldId: session.battlefieldId,
-          roleCodeId: session.roleCodeId,
-          legionID: this.record.legionId,
-          buildingId: targetId,
+
+        // 短轮询核验攻击结算（HP 下降 / aB 增长 / 归属变化 / 死亡）
+        const settled = await this.waitForAttackSettlement(activeSession, targetId, bBefore.hP, beforeCounters);
+        const { afterRole, afterCounters, bAfter, polls } = settled;
+        const settledAt = this.now();
+        const hpDelta = bBefore.hP != null && bAfter.hP != null ? bBefore.hP - bAfter.hP : null;
+
+        const roundRecord = {
           round,
-          message: error.message,
-          requiresVerification: true,
-        });
-        return { status: 'attack_unknown', error };
-      }
-
-      // 攻击被接受后刷新战场地图，读取真实 HP 变化与角色状态
-      const afterRole = await this.fresh(session);
-      const afterCounters = counters(afterRole);
-      const bAfter = readBuildingState(session.snapshot, targetId);
-      const settledAt = this.now();
-
-      const roundRecord = {
-        round,
-        targetId,
-        hpBefore: bBefore.hP,
-        hpAfter: bAfter.hP,
-        hpDelta: bBefore.hP != null && bAfter.hP != null ? bBefore.hP - bAfter.hP : null,
-        aBBefore: beforeCounters.aB ?? null,
-        aBAfter: afterCounters.aB ?? null,
-        dBefore: beforeCounters.d ?? null,
-        dAfter: afterCounters.d ?? null,
-        requestAt,
-        acceptedAt: this.record.lastAttackAcceptedAt,
-        settledAt,
-      };
-      this.save({
-        pendingAttack: null,
-        lastAttackSettledAt: settledAt,
-        attackHistory: [...(this.record.attackHistory || []), roundRecord],
-      });
-      void this.records.archiveRound?.({
-        id: `${session.battlefieldId}:${session.roleCodeId}:${round}:${requestAt}`,
-        battlefieldId: session.battlefieldId,
-        roleCodeId: session.roleCodeId,
-        legionId: this.record.legionId,
-        ...roundRecord,
-      });
-
-      this.coordinator.recordAttackProgress(session.battlefieldId, this.record.legionId, targetId, bAfter.hP);
-      this.diagnostic?.record('occupation.attack.settlement', {
-        battlefieldId: session.battlefieldId,
-        roleCodeId: session.roleCodeId,
-        legionID: this.record.legionId,
-        ...roundRecord,
-      });
-      if (bBefore.hP !== bAfter.hP) {
-        this.diagnostic?.record('occupation.hp.changed', {
-          battlefieldId: session.battlefieldId,
-          legionID: this.record.legionId,
-          buildingId: targetId,
-          buildingType: bAfter.type,
+          targetId,
           hpBefore: bBefore.hP,
           hpAfter: bAfter.hP,
-          belongsLegionId: bAfter.belongsLegionId,
+          hpDelta,
+          hpDeltaMatchesSingleHit: hpDelta === 1,
+          settlementPolls: polls,
+          aBBefore: beforeCounters.aB ?? null,
+          aBAfter: afterCounters.aB ?? null,
+          dBefore: beforeCounters.d ?? null,
+          dAfter: afterCounters.d ?? null,
+          requestAt,
+          acceptedAt: this.record.lastAttackAcceptedAt,
+          settledAt,
+        };
+        this.save({
+          pendingAttack: null,
+          lastAttackSettledAt: settledAt,
+          attackHistory: [...(this.record.attackHistory || []), roundRecord],
         });
+        void this.records.archiveRound?.({
+          id: `${activeSession.battlefieldId}:${activeSession.roleCodeId}:${round}:${requestAt}`,
+          battlefieldId: activeSession.battlefieldId,
+          roleCodeId: activeSession.roleCodeId,
+          legionId: this.record.legionId,
+          ...roundRecord,
+        });
+
+        this.coordinator.recordAttackProgress(activeSession.battlefieldId, this.record.legionId, targetId, bAfter.hP);
+        this.diagnostic?.record('occupation.attack.settlement', {
+          battlefieldId: activeSession.battlefieldId,
+          roleCodeId: activeSession.roleCodeId,
+          legionID: this.record.legionId,
+          ...roundRecord,
+        });
+        if (bBefore.hP !== bAfter.hP) {
+          this.diagnostic?.record('occupation.hp.changed', {
+            battlefieldId: activeSession.battlefieldId,
+            legionID: this.record.legionId,
+            buildingId: targetId,
+            buildingType: bAfter.type,
+            hpBefore: bBefore.hP,
+            hpAfter: bAfter.hP,
+            hpDelta,
+            belongsLegionId: bAfter.belongsLegionId,
+          });
+        }
+
+        const postDeath = await this.checkRoleDeath(activeSession, afterRole, beforeCounters);
+        if (postDeath.dead) return { status: 'dead' };
+
+        if (bAfter.belongsLegionId === this.record.legionId || bAfter.hP === 0) {
+          const res = await this.confirmOccupation(activeSession, targetId, bBefore.belongsLegionId);
+          return { status: res.confirmed ? 'occupied' : 'occupation_pending', reselectable: res.reselectable };
+        }
+
+        // 连续无扣血保护：避免据点免疫/保护期/无效攻击导致空转 120 轮
+        if (hpDelta == null || hpDelta <= 0) {
+          consecutiveZeroHpRounds++;
+          if (consecutiveZeroHpRounds >= MAX_CONSECUTIVE_ZERO_HP_ROUNDS) {
+            this.save({
+              state: 'blocked',
+              error: `连续 ${consecutiveZeroHpRounds} 轮攻击后目标 ${targetId} HP 未下降（${bBefore.hP}→${bAfter.hP}），已停止空打待核验`,
+            });
+            this.diagnostic?.record('occupation.target.blocked', {
+              battlefieldId: activeSession.battlefieldId,
+              roleCodeId: activeSession.roleCodeId,
+              legionID: this.record.legionId,
+              buildingId: targetId,
+              reason: 'consecutive-zero-hp-delta',
+              consecutiveZeroHpRounds,
+              hpBefore: bBefore.hP,
+              hpAfter: bAfter.hP,
+              protectTime: bAfter.protectTime,
+            });
+            return { status: 'blocked', reselectable: false, reason: 'consecutive-zero-hp-delta' };
+          }
+        } else {
+          consecutiveZeroHpRounds = 0;
+        }
+
+        roundsOnThisTarget++;
+        this.save({ state: 'ready' });
+      } finally {
+        this.coordinator.releaseAttackPermit(
+          activeSession.battlefieldId,
+          this.record.legionId,
+          targetId,
+          activeSession.roleCodeId,
+        );
       }
-
-      // 攻击后立即检测是否死亡
-      const postDeath = await this.checkRoleDeath(session, afterRole, beforeCounters);
-      if (postDeath.dead) return { status: 'dead' };
-
-      // 判定 HP 是否归零或归属是否已变化
-      if (bAfter.belongsLegionId === this.record.legionId || bAfter.hP === 0) {
-        const res = await this.confirmOccupation(session, targetId, bBefore.belongsLegionId);
-        return { status: res.confirmed ? 'occupied' : 'occupation_pending' };
-      }
-
-      roundsOnThisTarget++;
-      this.save({ state: 'ready' });
     }
 
     return { status: 'round_limit_reached' };
   }
 
   /**
-   * 单账号完整运行入口：支持占领成功后继续自动选择下一个目标（受 maxTargets 控制）。
+   * 单账号完整运行入口：支持占领成功后自动选择下一目标，以及目标级受阻后受限重选。
    */
   async run() {
     let completedTargets = 0;
+    let blockedReselects = 0;
     while (completedTargets < this.maxTargets) {
-      let session;
+      const sessionRef = { current: null };
       try {
         this.check();
-        session = await this.open();
+        sessionRef.current = await this.open();
         if (this.record.state === 'dead') return;
         if (this.record.state === 'attack_unknown' && !this.record.pendingAttack) return;
 
-        const prep = await this.prepareAndMarch(session);
+        const prep = await this.prepareAndMarch(sessionRef.current);
         if (prep.done) return;
 
-        // 行军等待期关闭连接释放并发槽位，到达检查时间点前再回连
-        const waitMs = this.record.marchWaitMs ?? (this.record.accelerationSucceeded ? ACCELERATED_MARCH_CHECK_MS : MIN_MARCH_MS);
-        const remainingWait = (this.record.marchStartedAt || 0) + waitMs - this.now();
+        const deadlineMs = computeMarchCheckDeadlineMs(this.record);
+        const remainingWait = deadlineMs - this.now();
         if (remainingWait > 2000 && !this.record.pendingAttack) {
-          session.close();
-          session = null;
-          await this.sleep(remainingWait, this.signal);
-          session = await this.open();
+          await this.sleepReleasingSession(sessionRef, remainingWait);
         }
 
-        const result = await this.occupyTarget(session);
+        const result = await this.occupyTarget(sessionRef);
         if (result.status === 'occupied') {
           completedTargets++;
+          this.staggerApplied = false;
+          continue;
+        }
+        if (result.status === 'blocked' && result.reselectable && blockedReselects < MAX_BLOCKED_RESELECTS) {
+          blockedReselects++;
+          this.staggerApplied = false;
+          this.save({
+            target: null,
+            marchIntentAt: null,
+            marchStartedAt: null,
+            marchAccepted: false,
+            marchId: null,
+            accelerationIntentAt: null,
+            accelerationAttempted: false,
+            accelerationSucceeded: false,
+            acceleratedAt: null,
+            excluded: [...new Set([...(this.record.excluded || []), ...(this.record.blockedTargets || [])])],
+            state: 'targeting',
+            error: null,
+          });
           continue;
         }
         return;
@@ -918,7 +1057,7 @@ export class SaltTestRunner {
         }
         if (this.record) this.save({ attempts: attempts + 1 });
       } finally {
-        session?.close();
+        sessionRef.current?.close();
       }
       try {
         await this.sleep(1500, this.signal);
@@ -933,11 +1072,6 @@ export class SaltTestRunner {
   }
 }
 
-/**
- * 批量调度入口：
- * - 第一阶段串行准备、布阵、识别军团分组、选址、行军与加速（遵守单连接峰值/槽位控制）；
- * - 第二阶段按军团独立并发推进（不同军团之间互不阻塞，单个军团失败或某角色死亡不影响其他军团）。
- */
 export async function runSaltTestBatch(runners, signal, options = {}) {
   const coordinator = options.coordinator || new SaltTestCoordinator({
     occupancyOptions: options.occupancyOptions || {},
@@ -945,7 +1079,6 @@ export async function runSaltTestBatch(runners, signal, options = {}) {
   });
   for (const runner of runners) runner.coordinator = coordinator;
 
-  // 第一阶段：逐号进场准备、自动识别军团并出发（含单次加速判断）
   for (const runner of runners) {
     if (signal.aborted) break;
     let session;
@@ -978,7 +1111,6 @@ export async function runSaltTestBatch(runners, signal, options = {}) {
 
   if (signal.aborted) return coordinator;
 
-  // 第二阶段：按 battlefieldId + legionId 分组，不同军团独立并行，同军团内各账号协作轮攻
   const runnersByLegion = new Map();
   for (const runner of runners) {
     const rec = runner.record;

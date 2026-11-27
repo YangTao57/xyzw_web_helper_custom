@@ -5,7 +5,7 @@ import {
   pick,
 } from './model.js';
 
-// SALT_TEST_V1_20261126
+// SALT_TEST_V2_20261126
 // 实操日志 server-monitor-main-1794658322542.json 已证实加速命令：
 // cmd = "war_speedup", params = { battlefieldId, marchId }
 // 由于实操日志中 war_* 为 ws-noresp，marchId 与剩余时间在回包/marches 中的精确字段仍按保守提取 + 失败关闭处理。
@@ -18,7 +18,6 @@ const numeric = value => {
 
 function normalizeRemainingMs(entry, nowMs) {
   if (!entry || typeof entry !== 'object') return null;
-  // 1. 直接剩余时长字段（秒或毫秒）
   for (const key of ['remainMs', 'leftMs', 'remainingMs']) {
     const val = numeric(entry[key]);
     if (val != null && val >= 0) return val;
@@ -27,7 +26,6 @@ function normalizeRemainingMs(entry, nowMs) {
     const val = numeric(entry[key]);
     if (val != null && val >= 0) return val > 10000 ? val : val * 1000;
   }
-  // 2. 到达时间戳字段（秒级或毫秒级 Unix 时间戳）
   for (const key of ['endTime', 'arriveTime', 'endAt', 'finishTime', 'reachTime']) {
     const raw = numeric(entry[key]);
     if (raw == null || raw <= 0) continue;
@@ -116,10 +114,24 @@ export function evaluateAcceleration({ record, marchInfo, enabled = true }) {
 }
 
 /**
+ * 计算行军等待截止时间戳：
+ * - 加速成功且确认加速时间时，从 acceleratedAt 起等待 60s（仍须由真实坐标核验到达）；
+ * - 否则从 marchStartedAt 起等待 120s。
+ */
+export function computeMarchCheckDeadlineMs(record) {
+  if (record?.marchWaitMs === 0) return Number(record.marchStartedAt) || 0;
+  if (record?.accelerationSucceeded && record?.acceleratedAt) {
+    return Number(record.acceleratedAt) + ACCELERATED_MARCH_CHECK_MS;
+  }
+  const waitMs = record?.marchWaitMs ?? MIN_MARCH_MS;
+  return (Number(record?.marchStartedAt) || 0) + waitMs;
+}
+
+/**
  * 执行受控单次行军加速：
  * - 先持久化 accelerationIntentAt 与 accelerationAttempted（超时/结果不明绝不重发）；
- * - 成功后将首次到达检查等待调整为 60s（仍以真实坐标与 idle 状态为唯一到达依据）；
- * - 不加速或加速失败则保持 120s 检查等待。
+ * - 响应后核对剩余时间变化：若明确可读且未缩短，保守回退至 120s（不重发）；
+ * - 确认缩短（或刷新后行军已消失/不可读但请求成功）则按 60s 安排首次到达核验。
  */
 export async function tryAccelerateMarch({
   session,
@@ -150,7 +162,6 @@ export async function tryAccelerateMarch({
     return { accelerated: false, waitMs: MIN_MARCH_MS, reason: decision.reason, beforeInfo };
   }
 
-  // 发送前先持久化加速意图与已尝试标记，超时/断连绝不重复消耗
   save({
     state: 'accelerating',
     marchId: decision.marchId,
@@ -172,38 +183,59 @@ export async function tryAccelerateMarch({
 
   try {
     const response = await session.send('war_speedup', { marchId: decision.marchId });
+    const acceleratedAt = now();
     await session.refresh().catch(() => null);
     const afterInfo = inspectOwnMarch(session.snapshot, session.roleCodeId, response, now());
+
+    // 若加速前后剩余时间均明确可读，但剩余时间未缩短，保守回退 120s 等待，不重发加速
+    const timeClearlyUnchanged = beforeInfo.remainingMs != null
+      && afterInfo.remainingMs != null
+      && afterInfo.remainingMs >= beforeInfo.remainingMs;
+
+    const succeeded = !timeClearlyUnchanged;
+    const waitMs = succeeded ? ACCELERATED_MARCH_CHECK_MS : MIN_MARCH_MS;
+    const effectConfirmed = beforeInfo.remainingMs != null
+      && afterInfo.remainingMs != null
+      && afterInfo.remainingMs < beforeInfo.remainingMs;
+
     save({
       state: 'waiting_arrival',
-      accelerationSucceeded: true,
-      acceleratedAt: now(),
+      accelerationSucceeded: succeeded,
+      accelerationEffectConfirmed: effectConfirmed,
+      acceleratedAt: succeeded ? acceleratedAt : null,
       marchRemainingAfterMs: afterInfo.remainingMs,
-      marchWaitMs: ACCELERATED_MARCH_CHECK_MS,
+      marchWaitMs: waitMs,
+      ...(timeClearlyUnchanged ? { accelerationError: '加速回包成功但剩余时间未缩短，保守回退120秒检查' } : {}),
     });
+
     diagnostic?.record('march.acceleration.response', {
       battlefieldId: session.battlefieldId,
       roleCodeId: session.roleCodeId,
       legionID: session.role?.legionID ?? null,
       target: record.target,
       marchId: decision.marchId,
-      succeeded: true,
+      succeeded,
+      effectConfirmed,
+      timeClearlyUnchanged,
       remainingBeforeMs: decision.remainingMs,
       remainingAfterMs: afterInfo.remainingMs,
+      waitMs,
       responseKeys: Object.keys(response || {}),
     });
+
     return {
-      accelerated: true,
-      waitMs: ACCELERATED_MARCH_CHECK_MS,
-      reason: 'accelerated',
+      accelerated: succeeded,
+      effectConfirmed,
+      waitMs,
+      reason: timeClearlyUnchanged ? 'acceleration-time-unchanged' : 'accelerated',
       beforeInfo,
       afterInfo,
     };
   } catch (error) {
-    // 加速失败或超时：保留 accelerationAttempted=true 不盲目重试，回退到 120s 到达检查
     save({
       state: 'waiting_arrival',
       accelerationSucceeded: false,
+      accelerationEffectConfirmed: false,
       accelerationError: error?.message || String(error),
       marchWaitMs: MIN_MARCH_MS,
     });
@@ -214,12 +246,14 @@ export async function tryAccelerateMarch({
       target: record.target,
       marchId: decision.marchId,
       succeeded: false,
+      effectConfirmed: false,
       code: error?.code ?? null,
       serverRejected: Boolean(error?.serverRejected),
       message: error?.message || String(error),
     });
     return {
       accelerated: false,
+      effectConfirmed: false,
       waitMs: MIN_MARCH_MS,
       reason: error?.serverRejected ? 'acceleration-rejected' : 'acceleration-unknown',
       error,
