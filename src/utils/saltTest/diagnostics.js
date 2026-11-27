@@ -1,8 +1,8 @@
 import { openDB } from 'idb';
 import { diagnosticValue } from '../saltField/diagnostics.js';
-import { navigationPlan } from '../saltField/model.js';
+import { saltTestNavigationPlan } from './model.js';
 
-export const SALT_TEST_DIAGNOSTIC_VERSION = 'SALT_TEST_V3_20261127';
+export const SALT_TEST_DIAGNOSTIC_VERSION = 'SALT_TEST_V4_20261127';
 const SOURCE_BASELINE = '1ecd74d9343bcd155b217ae439664ac1d3ba47ca';
 const DB_NAME = 'xyzw-salt-test-diagnostics-v1';
 const MAX_BATCHES = 5;
@@ -254,7 +254,7 @@ export function saltTestBattlefieldEvidence(battlefield, roleCodeId) {
 
 export function explainSaltTestNavigation(role, buildings, excluded = [], metadata = {}) {
   try {
-    return navigationPlan(role, buildings, excluded, metadata);
+    return saltTestNavigationPlan(role, buildings, excluded, metadata);
   } catch (error) {
     return { error: error?.message || String(error) };
   }

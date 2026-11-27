@@ -2,7 +2,7 @@
 
 - 基线仓库：`yt3238642935-afk/xyzw_web_helper_custom`
 - 基线提交：`1ecd74d9343bcd155b217ae439664ac1d3ba47ca`（`main`）
-- 诊断版本：`SALT_TEST_V3_20261127`
+- 诊断版本：`SALT_TEST_V4_20261127`
 - 独立存储：`localStorage['xyzw_salt_test_v1']` + IndexedDB `xyzw-salt-test-state-v1` / `xyzw-salt-test-diagnostics-v1`
 
 ## 与原「盐场参与一次」的完全隔离
@@ -50,3 +50,10 @@
 - **高分优先与最多跨 2 跳**：新增独立导航 `saltTestNavigationPlan`，按 `核心(120分) > 100分 > 80分 > 50分 > 30分` 排序，同分值优先 1 跳近距离，开局全 30 分时启用朝向高分据点的跳板前瞻；允许己方大本营（`type=4`）通行，并限制最多跨 2 跳行军。
 - **严格加速核验与跨 2 跳双次加速**：扣除自然时间流逝后要求净缩减 >= 3000ms 才判加速成功，无法读取加速后剩余时间时保守回退；1 跳最多加速 1 次，2 跳最多连续加速 2 次（间隔 3 秒），并按跳数/真实剩余时间自适应行军等待。
 - **军团目标级待核验冻结与刷新回填**：`attack_unknown` 或轮询未观测到结算变化时，在协调器侧冻结目标阻止队友盲攻；页面刷新后自动回填 `currentTarget`、`targetClaims`、待核验冻结与已占领记录；诊断版本号同步为 `SALT_TEST_V3_20261127`。
+
+## V4 冻结持久化、结算归因与第一阶段容错加固（2026-11-27）
+
+- **冻结状态与拦截表持久化恢复（P0-2）**：`frozenTarget` 落盘并在 `restoreRoleRecord()` 中完整恢复（含 `blocked` 态连续无扣血冻结与 `blockedTargets`），刷新后不再丢失军团冻结。
+- **未观测到结算变化立即全军团冻结（P0-3）**：区分“已落地（`aB` 增长）但 HP 未降（保护期/免疫）”与“完全无变化（延迟结算）”；后者保留 `pendingAttack` 并直接全军团冻结，原账号与队友均不再续攻。
+- **个人计数优先归因（P1-4）**：`reconcilePendingAttack()` 优先依据本角色 `aB`/`d` 变化或己方占领确认结算，避免他人造成 HP 下降时误判本号已结算。
+- **寻路与容错细节（P1-6/P1-7/P2-2/P2-3）**：同跳数 30 分跳板前瞻优先于道路步数；第一阶段行军明确被拒时在当批自动尝试下一候选；`belongsLegionId === 0` 保守纳入中立驻守核验；`explainSaltTestNavigation()` 切换至 `saltTestNavigationPlan()`；诊断版本同步为 `SALT_TEST_V4_20261127`。

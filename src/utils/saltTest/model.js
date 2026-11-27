@@ -15,7 +15,7 @@ import {
   counters,
 } from '../saltField/model.js';
 
-// SALT_TEST_V3_20261127
+// SALT_TEST_V4_20261127
 export {
   TEAM,
   NAVIGATION_VERSION,
@@ -256,9 +256,9 @@ export function saltTestNavigationPlan(role, buildings, excluded = [], metadata 
   const candidates = [...candidateMap.values()].sort((a, b) => (
     b.score - a.score
     || a.buildingHops - b.buildingHops
-    || a.distance - b.distance
     || b.lookaheadBestScore - a.lookaheadBestScore
     || b.lookaheadHighCount - a.lookaheadHighCount
+    || a.distance - b.distance
     || Number(b.belongsLegionId === -1) - Number(a.belongsLegionId === -1)
     || a.x - b.x
     || a.y - b.y
@@ -350,7 +350,7 @@ export function readBuildingState(snapshot, buildingId) {
     hP,
     maxHP,
     belongsLegionId,
-    isNeutral: belongsLegionId === -1,
+    isNeutral: belongsLegionId === -1 || belongsLegionId === 0,
     seizeTime: raw.seizeTime ?? null,
     protectTime: raw.protectTime ?? null,
     memberV2: raw.memberV2 ?? raw.membersV2 ?? null,

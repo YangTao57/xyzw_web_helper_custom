@@ -430,9 +430,10 @@ test('角色死亡判定与死亡后立即停止该账号，不影响同军团�
 test('连续2轮攻击后HP无下降时立即停攻保护，不空打至轮次上限', async () => {
   const sim = createSimulation({
     buildings: { '1_2': { id: '1_2', type: 1, hP: 5, maxHP: 5, belongsLegionId: -1 } },
-    onSend: ({ cmd }) => {
+    onSend: ({ id, cmd, roles }) => {
       if (cmd === 'war_startattackbuilding') {
-        // 模拟据点处于保护期或攻击无效：服务器接受但 HP 不降
+        // 模拟据点处于保护期或免疫：服务器接受且本号 aB 计数增长，但目标 HP 未降
+        roles[id].aB += 1;
         return { ok: true };
       }
       return undefined;
@@ -649,8 +650,8 @@ test('V3：加速核验扣除自然时间流逝且不可读时保守回退；跨
   assert.equal(sim2Hop.buildings['29_26'].belongsLegionId, 100);
 });
 
-test('V3：页面刷新后新协调器自动回填跨军团目标认领与待核验状态，且诊断版本为 V3', async () => {
-  assert.equal(SALT_TEST_DIAGNOSTIC_VERSION, 'SALT_TEST_V3_20261127');
+test('V3：页面刷新后新协调器自动回填跨军团目标认领与待核验状态，且诊断版本为 V4', async () => {
+  assert.equal(SALT_TEST_DIAGNOSTIC_VERSION, 'SALT_TEST_V4_20261127');
   const storage = memoryStorage();
   const store = createSaltTestRecordStore(storage, { disableIndexedDb: true });
   store.save({
@@ -675,4 +676,108 @@ test('V3：页面刷新后新协调器自动回填跨军团目标认领与待核
   });
   assert.deepEqual(coord.getConflictingLegions('bf-sim-1', 20, '1_2'), [10]);
   assert.equal(coord.summarize()['bf-sim-1']['10'].currentTarget, '1_2');
+});
+
+test('V4：P0-2 blocked 态持久化冻结与 blockedTargets 在刷新后完整恢复，队友不得续攻', () => {
+  const storage = memoryStorage();
+  const store = createSaltTestRecordStore(storage, { disableIndexedDb: true });
+  store.save({
+    tokenId: 'A1',
+    battlefieldId: 'bf-sim-1',
+    roleCodeId: 'A1',
+    legionId: 10,
+    state: 'blocked',
+    target: { buildingId: '1_2', x: 1, y: 2, type: 1, buildingHops: 1 },
+    frozenTarget: { buildingId: '1_2', reason: 'consecutive-zero-hp-delta', mode: 'freeze-all', at: 100000 },
+    blockedTargets: ['1_2'],
+    attackHistory: [],
+  });
+  const coord = new SaltTestCoordinator();
+  coord.registerRole({ battlefieldId: 'bf-sim-1', legionId: 10, roleCodeId: 'A1', tokenId: 'A1' });
+  coord.registerRole({ battlefieldId: 'bf-sim-1', legionId: 10, roleCodeId: 'A2', tokenId: 'A2' });
+  coord.restoreRoleRecord({
+    battlefieldId: 'bf-sim-1',
+    legionId: 10,
+    roleCodeId: 'A1',
+    record: store.get('bf-sim-1', 'A1'),
+  });
+  const permit = coord.tryAcquireAttackPermit('bf-sim-1', 10, '1_2', 'A2', 5);
+  assert.equal(permit.granted, false);
+  assert.equal(permit.reason, 'target-verification-pending');
+  assert.equal(coord.isTargetStoppedForGroup('bf-sim-1', 10, '1_2'), 'verification_pending');
+  assert.equal(coord.getGroup('bf-sim-1', 10).blockedTargets.has('1_2'), true);
+});
+
+test('V4：P0-3 延迟结算（轮询无任何变化）保留 pendingAttack 并全军团冻结，原账号与队友均不发第2击', async () => {
+  const sim = createSimulation({
+    buildings: { '1_2': { id: '1_2', type: 1, hP: 5, maxHP: 5, belongsLegionId: -1 } },
+    onSend: ({ cmd }) => {
+      if (cmd === 'war_startattackbuilding') {
+        // 模拟服务端延迟结算：接受请求但 3 次轮询内 HP 与 aB 均无变化
+        return { ok: true };
+      }
+      return undefined;
+    },
+  });
+  const a1 = sim.makeRunner('A1', { legionID: 10 });
+  const a2 = sim.makeRunner('A2', { legionID: 10 });
+  await runSaltTestBatch([a1, a2], sim.controller.signal, {
+    occupancyOptions: { allowSingleRoleSnapshot: true },
+  });
+  assert.equal(sim.calls.filter(c => c.cmd === 'war_startattackbuilding').length, 1);
+  assert.equal(a1.record.state, 'attack_unknown');
+  assert.ok(a1.record.pendingAttack, '延迟未结算必须保留 pendingAttack');
+  assert.equal(a1.record.frozenTarget?.buildingId, '1_2');
+  assert.equal(a2.record.state, 'attack_unknown');
+});
+
+test('V4：P1-4 reconcilePendingAttack 仅目标 HP 下降而本号 aB 未变时保持待核验，不误判已结算', async () => {
+  const sim = createSimulation({
+    buildings: { '1_2': { id: '1_2', type: 1, hP: 5, maxHP: 5, belongsLegionId: -1 } },
+    attackTimeoutOnce: true,
+  });
+  const a1 = sim.makeRunner('A1', { legionID: 10 });
+  await runSaltTestBatch([a1], sim.controller.signal, {
+    occupancyOptions: { allowSingleRoleSnapshot: true },
+  });
+  assert.equal(a1.record.state, 'attack_unknown');
+
+  // 模拟其他玩家攻击导致目标 HP 下降，但 A1 的 aB 未变
+  sim.buildings['1_2'].hP = 4;
+  const resumed = sim.makeRunner('A1', { legionID: 10 });
+  await runSaltTestBatch([resumed], sim.controller.signal, {
+    occupancyOptions: { allowSingleRoleSnapshot: true },
+  });
+  assert.equal(sim.calls.filter(c => c.cmd === 'war_startattackbuilding').length, 1);
+  assert.equal(resumed.record.state, 'attack_unknown');
+  assert.match(resumed.record.error, /个人计数未变化/);
+});
+
+test('V4：P1-7 第一阶段行军明确被拒时在当批自动排除并改打下一候选据点；P2-2 归属为0触发中立驻守核验', async () => {
+  const sim = createSimulation({
+    buildings: {
+      '1_2': { id: '1_2', type: 1, hP: 1, maxHP: 1, belongsLegionId: -1 },
+      '1_1': { id: '1_1', type: 1, hP: 1, maxHP: 1, belongsLegionId: -1 },
+    },
+    onSend: ({ cmd, params }) => {
+      if (cmd === 'war_startmarch' && params.target?.x === 1 && params.target?.y === 1) {
+        throw Object.assign(new Error('目标暂时不可行军'), { serverRejected: true, code: 200020 });
+      }
+      return undefined;
+    },
+  });
+  const runner = sim.makeRunner('A', { legionID: 7 });
+  await runSaltTestBatch([runner], sim.controller.signal, {
+    occupancyOptions: { allowSingleRoleSnapshot: true },
+  });
+  assert.equal(runner.record.state, 'occupied');
+  assert.equal(sim.buildings['1_2'].belongsLegionId, 7);
+
+  // P2-2: belongsLegionId === 0 在单角色快照下也应触发失败关闭，不得绕过驻守检查
+  const occZero = inspectBuildingOccupancy('1_2', 7, {
+    buildingData: { '1_2': { id: '1_2', type: 1, hP: 10, maxHP: 10, belongsLegionId: 0 } },
+    roles: { self: { state: 'idle', position: { x: 1, y: 2 }, legionID: 7 } },
+  });
+  assert.equal(occZero.blocked, true);
+  assert.equal(occZero.reason, 'occupancy-unverifiable-single-role-snapshot');
 });

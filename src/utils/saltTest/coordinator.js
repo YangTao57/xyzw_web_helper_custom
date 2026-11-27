@@ -6,7 +6,7 @@ import {
   saltTestTargetLegal,
 } from './model.js';
 
-// SALT_TEST_V3_20261127
+// SALT_TEST_V4_20261127
 
 export function legionGroupKey(battlefieldId, legionId) {
   return `${String(battlefieldId)}:${String(legionId)}`;
@@ -102,6 +102,20 @@ export class SaltTestCoordinator {
           group.occupiedTargets.push({ ...item });
         }
       }
+    }
+
+    if (Array.isArray(record.blockedTargets)) {
+      for (const bId of record.blockedTargets) {
+        if (bId) group.blockedTargets.add(bId);
+      }
+    }
+
+    if (record.frozenTarget?.buildingId) {
+      this.markTargetVerificationPending(battlefieldId, legionId, record.frozenTarget.buildingId, {
+        roleCodeId: id,
+        reason: record.frozenTarget.reason || 'restored-frozen-target',
+        mode: record.frozenTarget.mode || 'freeze-all',
+      });
     }
 
     if (record.state === 'dead') {

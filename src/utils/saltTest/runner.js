@@ -17,7 +17,7 @@ import {
 import { computeMarchCheckDeadlineMs, tryAccelerateMarch } from './accelerator.js';
 import { SaltTestCoordinator } from './coordinator.js';
 
-// SALT_TEST_V3_20261127
+// SALT_TEST_V4_20261127
 export { abortError, wait };
 
 const MAX_CONSECUTIVE_ZERO_HP_ROUNDS = 2;
@@ -336,94 +336,105 @@ export class SaltTestRunner {
     if (!role || this.record.state === 'dead') return { done: true, reason: 'dead' };
     if (role.state !== 'idle') throw new Error('角色尚未空闲，未提交行军');
 
-    this.save({ state: 'targeting', target: null, error: null });
-    const selection = this.coordinator.selectTarget({
-      battlefieldId: session.battlefieldId,
-      legionId: this.record.legionId,
-      role,
-      snapshot: session.snapshot,
-      excluded: this.record.excluded,
-    });
+    let marchResp = null;
+    let marchRetries = 0;
+    let lastRejectionError = null;
+    while (true) {
+      this.save({ state: 'targeting', target: null, error: null });
+      const selection = this.coordinator.selectTarget({
+        battlefieldId: session.battlefieldId,
+        legionId: this.record.legionId,
+        role,
+        snapshot: session.snapshot,
+        excluded: this.record.excluded,
+      });
 
-    if (!selection.target) {
-      const hasBlocked = selection.blockedCandidates.length > 0 || selection.crossLegionConflicts.length > 0;
-      const reason = hasBlocked
-        ? `全部候选据点均被其他俱乐部驻守、缺HP、无法核验或跨军团冲突（已拦截 ${selection.blockedCandidates.length + selection.crossLegionConflicts.length} 个）`
-        : '未找到动态地图确认且合法的可达目标据点';
-      this.save({ state: hasBlocked ? 'blocked' : 'failed', error: reason });
-      return { done: true, reason: hasBlocked ? 'blocked' : 'no-target' };
-    }
+      if (!selection.target) {
+        if (lastRejectionError) throw lastRejectionError;
+        const hasBlocked = selection.blockedCandidates.length > 0 || selection.crossLegionConflicts.length > 0;
+        const reason = hasBlocked
+          ? `全部候选据点均被其他俱乐部驻守、缺HP、无法核验或跨军团冲突（已拦截 ${selection.blockedCandidates.length + selection.crossLegionConflicts.length} 个）`
+          : '未找到动态地图确认且合法的可达目标据点';
+        this.save({ state: hasBlocked ? 'blocked' : 'failed', error: reason });
+        return { done: true, reason: hasBlocked ? 'blocked' : 'no-target' };
+      }
 
-    const target = selection.target;
-    if (arrived(role, target)) {
+      const target = selection.target;
+      if (arrived(role, target)) {
+        this.save({
+          target,
+          state: 'ready',
+          marchIntentAt: this.now(),
+          marchStartedAt: this.now(),
+          marchAccepted: true,
+          marchWaitMs: 0,
+          accelerationAttempted: false,
+          accelerationIntentAt: null,
+          accelerationSucceeded: false,
+          acceleratedAt: null,
+        });
+        return { done: false, readyForOccupy: true };
+      }
+
       this.save({
         target,
-        state: 'ready',
+        state: 'submitting',
         marchIntentAt: this.now(),
-        marchStartedAt: this.now(),
-        marchAccepted: true,
-        marchWaitMs: 0,
-        accelerationAttempted: false,
+        marchAccepted: false,
+        marchId: null,
         accelerationIntentAt: null,
+        accelerationAttempted: false,
+        accelerationAttempts: 0,
+        accelerationConfirmedCount: 0,
         accelerationSucceeded: false,
+        accelerationEffectConfirmed: false,
         acceleratedAt: null,
+        marchRemainingBeforeMs: null,
+        marchRemainingAfterMs: null,
+        marchWaitMs: MIN_MARCH_MS * Math.max(1, Number(target?.buildingHops) || 1),
+        error: null,
       });
-      return { done: false, readyForOccupy: true };
-    }
-
-    this.save({
-      target,
-      state: 'submitting',
-      marchIntentAt: this.now(),
-      marchAccepted: false,
-      marchId: null,
-      accelerationIntentAt: null,
-      accelerationAttempted: false,
-      accelerationAttempts: 0,
-      accelerationConfirmedCount: 0,
-      accelerationSucceeded: false,
-      accelerationEffectConfirmed: false,
-      acceleratedAt: null,
-      marchRemainingBeforeMs: null,
-      marchRemainingAfterMs: null,
-      marchWaitMs: MIN_MARCH_MS * Math.max(1, Number(target?.buildingHops) || 1),
-      error: null,
-    });
-    this.diagnostic?.record('march.intent.saved', {
-      battlefieldId: session.battlefieldId,
-      roleCodeId: session.roleCodeId,
-      legionID: this.record.legionId,
-      target,
-      marchIntentAt: this.record.marchIntentAt,
-    });
-
-    this.check();
-    let marchResp;
-    try {
-      marchResp = await session.send('war_startmarch', { target: { x: target.x, y: target.y } });
-      this.save({ state: 'marching', marchStartedAt: this.now(), marchAccepted: true });
-      this.diagnostic?.record('march.accepted', {
+      this.diagnostic?.record('march.intent.saved', {
         battlefieldId: session.battlefieldId,
         roleCodeId: session.roleCodeId,
         legionID: this.record.legionId,
         target,
-        marchStartedAt: this.record.marchStartedAt,
-        responseKeys: Object.keys(marchResp || {}),
+        marchIntentAt: this.record.marchIntentAt,
       });
-    } catch (error) {
-      if (error.serverRejected) {
-        this.coordinator.releaseTarget(session.battlefieldId, this.record.legionId, target.buildingId);
-        this.save({
-          state: 'targeting',
-          target: null,
-          marchIntentAt: null,
-          marchStartedAt: null,
-          marchAccepted: false,
-          excluded: [...new Set([...this.record.excluded, target.buildingId])],
-          error: error.message,
+
+      this.check();
+      try {
+        marchResp = await session.send('war_startmarch', { target: { x: target.x, y: target.y } });
+        this.save({ state: 'marching', marchStartedAt: this.now(), marchAccepted: true });
+        this.diagnostic?.record('march.accepted', {
+          battlefieldId: session.battlefieldId,
+          roleCodeId: session.roleCodeId,
+          legionID: this.record.legionId,
+          target,
+          marchStartedAt: this.record.marchStartedAt,
+          responseKeys: Object.keys(marchResp || {}),
         });
+        break;
+      } catch (error) {
+        if (error.serverRejected) {
+          lastRejectionError = error;
+          this.coordinator.releaseTarget(session.battlefieldId, this.record.legionId, target.buildingId);
+          this.save({
+            state: 'targeting',
+            target: null,
+            marchIntentAt: null,
+            marchStartedAt: null,
+            marchAccepted: false,
+            excluded: [...new Set([...this.record.excluded, target.buildingId])],
+            error: error.message,
+          });
+          marchRetries++;
+          if (marchRetries < MAX_ATTEMPTS) {
+            continue;
+          }
+        }
+        throw error;
       }
-      throw error;
     }
 
     await this.fresh(session).catch(() => null);
@@ -458,10 +469,13 @@ export class SaltTestRunner {
     const bState = readBuildingState(session.snapshot, pending.targetId);
 
     const aBChanged = pending.aBBefore != null && afterCounters.aB != null && afterCounters.aB > pending.aBBefore;
+    const dChanged = pending.dBefore != null && afterCounters.d != null && afterCounters.d > pending.dBefore;
     const hpChanged = pending.hpBefore != null && bState.hP != null && bState.hP < pending.hpBefore;
     const captured = bState.belongsLegionId === this.record.legionId;
 
-    if (aBChanged || hpChanged || captured) {
+    // 仅当本角色个人计数（aB/d）明确变化或目标已确认归属本军团时才判定已结算；
+    // 仅目标 HP 下降而本号计数未变可能是其他玩家攻击所致，继续保持未决以防误判。
+    if (aBChanged || dChanged || captured) {
       const entry = {
         round: pending.round,
         targetId: pending.targetId,
@@ -484,6 +498,7 @@ export class SaltTestRunner {
       );
       this.save({
         pendingAttack: null,
+        frozenTarget: null,
         lastAttackSettledAt: entry.settledAt,
         state: bState.hP === 0 ? 'occupation_pending' : 'ready',
         attackHistory: [...(this.record.attackHistory || []), entry],
@@ -498,6 +513,7 @@ export class SaltTestRunner {
       return { resolved: true, hpAfter: bState.hP, captured };
     }
 
+    const freezeAt = this.now();
     this.coordinator.markTargetVerificationPending(
       session.battlefieldId,
       this.record.legionId,
@@ -506,7 +522,10 @@ export class SaltTestRunner {
     );
     this.save({
       state: 'attack_unknown',
-      error: '上次攻击结果仍不明，已停止继续攻击（禁止盲目重发）',
+      frozenTarget: { buildingId: pending.targetId, reason: 'reconcile-still-unknown', mode: 'freeze-all', at: freezeAt },
+      error: hpChanged
+        ? '目标 HP 下降但本角色个人计数未变化，无法确认由本号造成，继续保持待核验（禁止重发）'
+        : '上次攻击结果仍不明，已停止继续攻击（禁止盲目重发）',
     });
     return { resolved: false };
   }
@@ -579,6 +598,7 @@ export class SaltTestRunner {
         this.save({
           state: 'occupied',
           occupiedTargets: [...(this.record.occupiedTargets || []), captureInfo],
+          frozenTarget: null,
           target: null,
           marchIntentAt: null,
           marchStartedAt: null,
@@ -911,6 +931,7 @@ export class SaltTestRunner {
             });
             return { status: 'rejected', error };
           }
+          const unknownAt = this.now();
           this.coordinator.markTargetVerificationPending(
             activeSession.battlefieldId,
             this.record.legionId,
@@ -919,6 +940,7 @@ export class SaltTestRunner {
           );
           this.save({
             state: 'attack_unknown',
+            frozenTarget: { buildingId: targetId, reason: 'attack_unknown', mode: 'freeze-all', at: unknownAt },
             error: `第 ${round} 轮攻击响应不明，已冻结本军团对该目标的后续攻击：${error.message}`,
           });
           this.diagnostic?.record('occupation.attack.unknown', {
@@ -937,22 +959,39 @@ export class SaltTestRunner {
         // 短轮询核验攻击结算（HP 下降 / aB 增长 / 归属变化 / 死亡）
         const settled = await this.waitForAttackSettlement(activeSession, targetId, bBefore.hP, beforeCounters);
         const { afterRole, afterCounters, bAfter, polls, observedChange } = settled;
-        if (observedChange) {
-          this.coordinator.clearTargetVerificationPending(
-            activeSession.battlefieldId,
-            this.record.legionId,
-            targetId,
-            activeSession.roleCodeId,
-          );
-        } else {
+        const settledAt = this.now();
+        if (!observedChange) {
+          // 轮询窗口内未观察到任何 HP/个人计数/归属变化：疑似延迟结算，保留 pendingAttack 并全军团持久化冻结
           this.coordinator.markTargetVerificationPending(
             activeSession.battlefieldId,
             this.record.legionId,
             targetId,
-            { roleCodeId: activeSession.roleCodeId, reason: 'settlement-unconfirmed', mode: 'block-others' },
+            { roleCodeId: activeSession.roleCodeId, reason: 'settlement-unconfirmed', mode: 'freeze-all' },
           );
+          this.save({
+            state: 'attack_unknown',
+            frozenTarget: { buildingId: targetId, reason: 'settlement-unconfirmed', mode: 'freeze-all', at: settledAt },
+            error: `第 ${round} 轮攻击已接受但轮询 ${polls} 次未观察到任何结算变化，保留未决并冻结本军团目标待核验`,
+          });
+          this.diagnostic?.record('occupation.attack.unknown', {
+            battlefieldId: activeSession.battlefieldId,
+            roleCodeId: activeSession.roleCodeId,
+            legionID: this.record.legionId,
+            buildingId: targetId,
+            round,
+            reason: 'settlement-unconfirmed',
+            polls,
+            requiresVerification: true,
+            legionTargetFrozen: true,
+          });
+          return { status: 'attack_unknown' };
         }
-        const settledAt = this.now();
+        this.coordinator.clearTargetVerificationPending(
+          activeSession.battlefieldId,
+          this.record.legionId,
+          targetId,
+          activeSession.roleCodeId,
+        );
         const hpDelta = bBefore.hP != null && bAfter.hP != null ? bBefore.hP - bAfter.hP : null;
 
         const roundRecord = {
@@ -1024,6 +1063,8 @@ export class SaltTestRunner {
             );
             this.save({
               state: 'blocked',
+              frozenTarget: { buildingId: targetId, reason: 'consecutive-zero-hp-delta', mode: 'freeze-all', at: this.now() },
+              blockedTargets: [...new Set([...(this.record.blockedTargets || []), targetId])],
               error: `连续 ${consecutiveZeroHpRounds} 轮攻击后目标 ${targetId} HP 未下降（${bBefore.hP}→${bAfter.hP}），已停止空打待核验`,
             });
             this.diagnostic?.record('occupation.target.blocked', {

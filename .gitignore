@@ -85,5 +85,6 @@ server/config.json
 # Local maintenance artifacts (keep backups locally)
 /patch_backups/
 /_patch_backups/
+/.patch_backups/
 /patch_maintenance_foundation_*.py
 /.maintenance_foundation_patch.lock
