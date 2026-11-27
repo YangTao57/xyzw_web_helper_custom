@@ -2,7 +2,7 @@ import { openDB } from 'idb';
 import { diagnosticValue } from '../saltField/diagnostics.js';
 import { navigationPlan } from '../saltField/model.js';
 
-export const SALT_TEST_DIAGNOSTIC_VERSION = 'SALT_TEST_V1_20261126';
+export const SALT_TEST_DIAGNOSTIC_VERSION = 'SALT_TEST_V3_20261127';
 const SOURCE_BASELINE = '1ecd74d9343bcd155b217ae439664ac1d3ba47ca';
 const DB_NAME = 'xyzw-salt-test-diagnostics-v1';
 const MAX_BATCHES = 5;

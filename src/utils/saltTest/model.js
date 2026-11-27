@@ -15,7 +15,7 @@ import {
   counters,
 } from '../saltField/model.js';
 
-// SALT_TEST_V1_20261126
+// SALT_TEST_V3_20261127
 export {
   TEAM,
   NAVIGATION_VERSION,
@@ -37,10 +37,23 @@ export const SALT_TEST_STATE_DB_NAME = 'xyzw-salt-test-state-v1';
 export const MIN_MARCH_MS = 120000;
 export const ACCELERATED_MARCH_CHECK_MS = 60000;
 export const MIN_ACCELERATE_REMAINING_MS = 10000;
+export const MIN_ACCELERATION_NET_REDUCTION_MS = 3000;
+export const ACCELERATION_RETRY_GAP_MS = 3000;
+export const MAX_MARCH_BUILDING_HOPS = 2;
 export const MIN_RULE_ATTACK_INTERVAL_MS = 5000;
 export const ATTACK_INTERVAL_MS = 6000;
 export const MAX_ATTEMPTS = 3;
 export const MAX_HISTORY_IN_LOCAL_STORAGE = 50;
+
+export const SALT_TEST_BUILDING_SCORES = Object.freeze({
+  6: 120, // 核心（120分，HP=120）
+  5: 100, // 100分据点
+  3: 80,  // 80分据点
+  2: 50,  // 50分据点
+  1: 30,  // 30分据点
+});
+export const SALT_TEST_LEGAL_TYPES = Object.freeze([1, 2, 3, 5, 6]);
+export const SALT_TEST_TRAVERSABLE_FRIENDLY_TYPES = Object.freeze([1, 2, 3, 4, 5, 6]);
 
 export const SALT_TEST_LABELS = {
   pending: '待准备',
@@ -76,6 +89,193 @@ export function parseBuildingId(id) {
   if (typeof id !== 'string' || !/^-?\d+_-?\d+$/.test(id)) return null;
   const [x, y] = id.split('_').map(integer);
   return x == null || y == null ? null : { x, y };
+}
+
+export function buildingScoreOfType(type) {
+  const t = integer(type);
+  return t != null && Object.prototype.hasOwnProperty.call(SALT_TEST_BUILDING_SCORES, t)
+    ? SALT_TEST_BUILDING_SCORES[t]
+    : 0;
+}
+
+/**
+ * 盐场测试独立目标合法性判定：支持核心(type=6,120分)、100分(5)、80分(3)、50分(2)、30分(1)。
+ * 与原 saltField/model.js 的 targetLegal 完全隔离。
+ */
+export function saltTestTargetLegal(building, legionId) {
+  const owner = integer(building?.belongsLegionId);
+  const legion = integer(legionId);
+  const type = integer(building?.type);
+  return Boolean(
+    building?.liveConfirmed === true
+    && SALT_TEST_LEGAL_TYPES.includes(type)
+    && owner != null
+    && legion != null
+    && legion > 0
+    && owner !== legion,
+  );
+}
+
+/**
+ * 评估某个 30 分跳板据点占领后，沿道路直达（1 跳）可解锁的未占领高分据点潜力。
+ */
+function evaluateSteppingStonePotential(buildingId, legionId, map) {
+  const start = parseBuildingId(buildingId);
+  if (!start) return { lookaheadBestScore: 0, lookaheadHighCount: 0 };
+  const queue = [start];
+  const seen = new Set([buildingId]);
+  let lookaheadBestScore = 0;
+  let lookaheadHighCount = 0;
+
+  for (let i = 0; i < queue.length; i++) {
+    for (const next of neighbors(queue[i])) {
+      const nid = `${next.x}_${next.y}`;
+      if (seen.has(nid)) continue;
+      seen.add(nid);
+      const tile = map[nid];
+      if (!tile) continue;
+      if (tile.transitRoad) {
+        queue.push(next);
+        continue;
+      }
+      if (saltTestTargetLegal(tile, legionId)) {
+        const sc = buildingScoreOfType(tile.type);
+        if (sc >= 50) {
+          lookaheadHighCount++;
+          if (sc > lookaheadBestScore) lookaheadBestScore = sc;
+        }
+      }
+    }
+  }
+  return { lookaheadBestScore, lookaheadHighCount };
+}
+
+/**
+ * 盐场测试独立导航规划：
+ * 1. 允许己方大本营（type=4）与己方已占领据点（type=1/2/3/5/6）作为中转通行；
+ * 2. 限制最多跨 maxHops 跳（默认 2 跳），尽量只跨 1 跳，不规划 3 跳及以上长途目标；
+ * 3. 目标优先级：120分核心 > 100分 > 80分 > 50分 > 30分；
+ * 4. 同分值下优先跳数更少、距离更短；同为 30 分跳板时优先朝向高分据点（50/80/100/120分）方向。
+ */
+export function saltTestNavigationPlan(role, buildings, excluded = [], metadata = {}, options = {}) {
+  const start = normalizePosition(role?.position);
+  const legionId = integer(role?.legionID);
+  if (!start || !(legionId > 0)) throw new Error('角色坐标或军团 ID 未确认');
+  const maxHops = Math.max(1, integer(options.maxHops) ?? MAX_MARCH_BUILDING_HOPS);
+  const map = navigationMap(role, buildings, metadata);
+  const startId = `${start.x}_${start.y}`;
+  const denied = new Set(excluded);
+
+  // 使用按 (hops, distance) 优先的队列，确保每个节点记录最少跨跳数与最短道路步数
+  const bestState = new Map([[startId, { hops: 0, distance: 0 }]]);
+  const queue = [{ ...start, id: startId, hops: 0, distance: 0, path: [startId] }];
+  const candidateMap = new Map();
+
+  while (queue.length > 0) {
+    let bestIdx = 0;
+    for (let i = 1; i < queue.length; i++) {
+      if (
+        queue[i].hops < queue[bestIdx].hops
+        || (queue[i].hops === queue[bestIdx].hops && queue[i].distance < queue[bestIdx].distance)
+      ) {
+        bestIdx = i;
+      }
+    }
+    const cur = queue.splice(bestIdx, 1)[0];
+    const recorded = bestState.get(cur.id);
+    if (recorded && (cur.hops > recorded.hops || (cur.hops === recorded.hops && cur.distance > recorded.distance))) {
+      continue;
+    }
+
+    for (const next of neighbors(cur)) {
+      const nid = `${next.x}_${next.y}`;
+      const tile = map[nid];
+      if (!tile) continue;
+
+      const nextDist = cur.distance + 1;
+      const nextPath = [...cur.path, nid];
+
+      if (tile.transitRoad) {
+        const prev = bestState.get(nid);
+        if (!prev || cur.hops < prev.hops || (cur.hops === prev.hops && nextDist < prev.distance)) {
+          bestState.set(nid, { hops: cur.hops, distance: nextDist });
+          queue.push({ ...next, id: nid, hops: cur.hops, distance: nextDist, path: nextPath });
+        }
+        continue;
+      }
+
+      const nextHops = cur.hops + 1;
+      if (nextHops > maxHops) continue;
+
+      const legal = !denied.has(nid) && saltTestTargetLegal(tile, legionId);
+      if (legal) {
+        const existing = candidateMap.get(nid);
+        if (
+          !existing
+          || nextHops < existing.buildingHops
+          || (nextHops === existing.buildingHops && nextDist < existing.distance)
+        ) {
+          const score = buildingScoreOfType(tile.type);
+          const potential = tile.type === 1
+            ? evaluateSteppingStonePotential(nid, legionId, map)
+            : { lookaheadBestScore: 0, lookaheadHighCount: 0 };
+          candidateMap.set(nid, {
+            ...next,
+            id: nid,
+            buildingId: nid,
+            distance: nextDist,
+            buildingHops: nextHops,
+            path: nextPath,
+            type: tile.type,
+            score,
+            lookaheadBestScore: potential.lookaheadBestScore,
+            lookaheadHighCount: potential.lookaheadHighCount,
+            source: tile.source,
+            belongsLegionId: tile.belongsLegionId,
+            routeSource: nextPath.some(cell => map[cell]?.source === 'static-only') ? 'static-roads' : 'live',
+            reachability: 'pending-server',
+          });
+        }
+      }
+
+      const isFriendlyTraversable = Boolean(
+        tile.liveConfirmed
+        && SALT_TEST_TRAVERSABLE_FRIENDLY_TYPES.includes(tile.type)
+        && tile.belongsLegionId === legionId,
+      );
+      if (isFriendlyTraversable && nextHops < maxHops) {
+        const prev = bestState.get(nid);
+        if (!prev || nextHops < prev.hops || (nextHops === prev.hops && nextDist < prev.distance)) {
+          bestState.set(nid, { hops: nextHops, distance: nextDist });
+          queue.push({ ...next, id: nid, hops: nextHops, distance: nextDist, path: nextPath });
+        }
+      }
+    }
+  }
+
+  const candidates = [...candidateMap.values()].sort((a, b) => (
+    b.score - a.score
+    || a.buildingHops - b.buildingHops
+    || a.distance - b.distance
+    || b.lookaheadBestScore - a.lookaheadBestScore
+    || b.lookaheadHighCount - a.lookaheadHighCount
+    || Number(b.belongsLegionId === -1) - Number(a.belongsLegionId === -1)
+    || a.x - b.x
+    || a.y - b.y
+  ));
+
+  return {
+    navigationVersion: NAVIGATION_VERSION,
+    start,
+    legionID: legionId,
+    maxHops,
+    origin: originEvidence(role, buildings, metadata),
+    mapId: metadata.legionWarMap ?? null,
+    staticRoadsEnabled: Object.values(map).some(t => t.source === 'static-only' && t.transitRoad),
+    candidates,
+    dynamicCount: Object.keys(buildings).length,
+    mergedCount: Object.keys(map).length,
+  };
 }
 
 /**

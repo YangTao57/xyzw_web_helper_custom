@@ -11,10 +11,11 @@ import {
   createSaltTestRecordStore,
   detectRoleDeath,
   inspectBuildingOccupancy,
+  saltTestNavigationPlan,
 } from '../src/utils/saltTest/model.js';
 import { SaltTestCoordinator } from '../src/utils/saltTest/coordinator.js';
 import { SaltTestRunner, runSaltTestBatch } from '../src/utils/saltTest/runner.js';
-import { SaltTestDiagnosticRecorder } from '../src/utils/saltTest/diagnostics.js';
+import { SALT_TEST_DIAGNOSTIC_VERSION, SaltTestDiagnosticRecorder } from '../src/utils/saltTest/diagnostics.js';
 import { evaluateAcceleration, inspectOwnMarch } from '../src/utils/saltTest/accelerator.js';
 
 function memoryStorage() {
@@ -513,4 +514,165 @@ test('冷却期间释放连接槽位避免maxActive饿死，且到达后中立�
   assert.equal(sim.calls.filter(c => c.cmd === 'war_startattackbuilding' && c.params.buildingId === '1_2').length, 0);
   assert.equal(sim.buildings['1_1'].belongsLegionId, 7);
   assert.equal(runner.record.state, 'occupied');
+});
+
+test('V3：高分据点优先（核心120>100>80>50>30）、开局30分跳板前瞻、己方大本营通行且最多跨2跳', async () => {
+  const { roadPointList } = await import('../src/utils/legionWar.js');
+  const buildFullMap = (ownedIds = [], legionId = 100) => {
+    const b = {};
+    for (const t of roadPointList) {
+      if (t.type === 9) continue;
+      b[t.id] = {
+        id: t.id,
+        type: t.type,
+        belongsLegionId: ownedIds.includes(t.id) ? legionId : (t.type === 4 ? 999 : -1),
+        hP: t.type === 6 ? 120 : 10,
+        maxHP: t.type === 6 ? 120 : 10,
+      };
+    }
+    return b;
+  };
+  const meta = { legionWarMap: 13, mapName: 'legionWarMap' };
+
+  // 1. 从 26_22 开局，3个等距30分据点中通过前瞻自动选中 26_25（同时通往 80分 29_26 和 50分 24_27）
+  const p1 = saltTestNavigationPlan(
+    { position: { x: 26, y: 22 }, legionID: 100, state: 'idle' },
+    buildFullMap(['26_22']),
+    [],
+    meta,
+  );
+  assert.equal(p1.candidates[0].buildingId, '26_25');
+  assert.equal(p1.candidates[0].buildingHops, 1);
+
+  // 2. 占领 26_25 后站在 26_22，可跨 26_25 直达 80分 29_26（2跳），优先级高于 50分 24_27 与 30分 26_20
+  const p2 = saltTestNavigationPlan(
+    { position: { x: 26, y: 22 }, legionID: 100, state: 'idle' },
+    buildFullMap(['26_22', '26_25']),
+    [],
+    meta,
+  );
+  assert.equal(p2.candidates[0].buildingId, '29_26');
+  assert.equal(p2.candidates[0].score, 80);
+  assert.equal(p2.candidates[0].buildingHops, 2);
+  assert.ok(p2.candidates.every(c => c.buildingHops <= 2), '不应包含超过2跳的候选');
+
+  // 3. 站在 26_20 时允许跨越己方大本营 26_22 前往 26_25 / 28_24（2跳）
+  const p3 = saltTestNavigationPlan(
+    { position: { x: 26, y: 20 }, legionID: 100, state: 'idle' },
+    buildFullMap(['26_22', '26_20']),
+    [],
+    meta,
+  );
+  assert.ok(p3.candidates.some(c => c.buildingId === '26_25' && c.buildingHops === 2));
+  assert.ok(p3.candidates.some(c => c.buildingId === '28_24' && c.buildingHops === 2));
+
+  // 4. 站在内圈 50分 23_19 时，核心 20_17（120分）排在第一优先级
+  const p4 = saltTestNavigationPlan(
+    { position: { x: 23, y: 19 }, legionID: 100, state: 'idle' },
+    buildFullMap(['26_22', '23_19']),
+    [],
+    meta,
+  );
+  assert.equal(p4.candidates[0].buildingId, '20_17');
+  assert.equal(p4.candidates[0].type, 6);
+  assert.equal(p4.candidates[0].score, 120);
+});
+
+test('V3：attack_unknown 触发军团目标级冻结，同军团其他账号不会继续攻击同一目标', async () => {
+  const sim = createSimulation({
+    buildings: { '1_2': { id: '1_2', type: 1, hP: 3, maxHP: 3, belongsLegionId: -1 } },
+    attackTimeoutOnce: true,
+  });
+  const a1 = sim.makeRunner('A1', { legionID: 10 });
+  const a2 = sim.makeRunner('A2', { legionID: 10 });
+  await runSaltTestBatch([a1, a2], sim.controller.signal, {
+    occupancyOptions: { allowSingleRoleSnapshot: true },
+  });
+  // A1 超时冻结后，A2 不得继续攻击 1_2
+  assert.equal(sim.calls.filter(c => c.cmd === 'war_startattackbuilding').length, 1);
+  assert.equal(a1.record.state, 'attack_unknown');
+  assert.equal(a2.record.state, 'attack_unknown');
+});
+
+test('V3：加速核验扣除自然时间流逝且不可读时保守回退；跨2跳行军连续加速2次间隔3秒', async () => {
+  // 1. 自然时间流逝 1 秒但未实际加速，应判定失败并回退保守等待
+  const simDrift = createSimulation({
+    buildings: { '1_2': { id: '1_2', type: 1, hP: 1, maxHP: 1, belongsLegionId: -1 } },
+    onSend: ({ cmd }) => {
+      if (cmd === 'war_speedup') {
+        simDrift.now += 1000; // 仅自然流逝 1s，endTime 未变
+        return { ok: true };
+      }
+      return undefined;
+    },
+  });
+  const rDrift = simDrift.makeRunner('A', { legionID: 7 });
+  await runSaltTestBatch([rDrift], simDrift.controller.signal, {
+    occupancyOptions: { allowSingleRoleSnapshot: true },
+  });
+  assert.equal(rDrift.record.accelerationSucceeded, false);
+  assert.equal(rDrift.record.accelerationEffectConfirmed, false);
+  assert.equal(rDrift.record.marchWaitMs, MIN_MARCH_MS);
+
+  // 2. 跨 2 跳行军（26_22 -> 26_25(己方) -> 29_26(80分)）：连续加速 2 次且间隔 >= 3000ms
+  const { roadPointList } = await import('../src/utils/legionWar.js');
+  const mapBuildings = {};
+  for (const t of roadPointList) {
+    if (t.type === 9) continue;
+    mapBuildings[t.id] = {
+      id: t.id,
+      type: t.type,
+      belongsLegionId: ['26_22', '26_25'].includes(t.id) ? 100 : (t.type === 4 ? 999 : -1),
+      hP: 1,
+      maxHP: 1,
+    };
+  }
+  const sim2Hop = createSimulation({
+    buildings: mapBuildings,
+    marchDurationMs: 240000,
+  });
+  const r2Hop = sim2Hop.makeRunner('B', { legionID: 100, position: { x: 26, y: 22 } });
+  const origConnect = r2Hop.connect;
+  r2Hop.connect = async (...args) => {
+    const sess = await origConnect(...args);
+    sess.snapshot.legionWarMap = 13;
+    sess.snapshot.mapName = 'legionWarMap';
+    return sess;
+  };
+  await runSaltTestBatch([r2Hop], sim2Hop.controller.signal, {
+    occupancyOptions: { allowSingleRoleSnapshot: true },
+  });
+  const speedups = sim2Hop.calls.filter(c => c.cmd === 'war_speedup');
+  assert.equal(speedups.length, 2, '跨2跳行军应连续加速2次');
+  assert.ok(speedups[1].at - speedups[0].at >= 3000, `两次加速间隔应 >= 3000ms，实际 ${speedups[1].at - speedups[0].at}ms`);
+  assert.equal(r2Hop.record.state, 'occupied');
+  assert.equal(sim2Hop.buildings['29_26'].belongsLegionId, 100);
+});
+
+test('V3：页面刷新后新协调器自动回填跨军团目标认领与待核验状态，且诊断版本为 V3', async () => {
+  assert.equal(SALT_TEST_DIAGNOSTIC_VERSION, 'SALT_TEST_V3_20261127');
+  const storage = memoryStorage();
+  const store = createSaltTestRecordStore(storage, { disableIndexedDb: true });
+  store.save({
+    tokenId: 'A1',
+    battlefieldId: 'bf-sim-1',
+    roleCodeId: 'A1',
+    legionId: 10,
+    state: 'waiting_arrival',
+    target: { buildingId: '1_2', x: 1, y: 2, type: 1, buildingHops: 1 },
+    marchIntentAt: 100000,
+    marchStartedAt: 100000,
+    marchAccepted: true,
+    attackHistory: [],
+  });
+  const coord = new SaltTestCoordinator();
+  coord.registerRole({ battlefieldId: 'bf-sim-1', legionId: 10, roleCodeId: 'A1', tokenId: 'A1' });
+  coord.restoreRoleRecord({
+    battlefieldId: 'bf-sim-1',
+    legionId: 10,
+    roleCodeId: 'A1',
+    record: store.get('bf-sim-1', 'A1'),
+  });
+  assert.deepEqual(coord.getConflictingLegions('bf-sim-1', 20, '1_2'), [10]);
+  assert.equal(coord.summarize()['bf-sim-1']['10'].currentTarget, '1_2');
 });

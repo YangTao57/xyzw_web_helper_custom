@@ -1,12 +1,12 @@
 import {
   inspectBuildingOccupancy,
-  navigationPlan,
   originEvidence,
   readBuildingState,
-  targetLegal,
+  saltTestNavigationPlan,
+  saltTestTargetLegal,
 } from './model.js';
 
-// SALT_TEST_V2_20261126
+// SALT_TEST_V3_20261127
 
 export function legionGroupKey(battlefieldId, legionId) {
   return `${String(battlefieldId)}:${String(legionId)}`;
@@ -56,6 +56,7 @@ export class SaltTestCoordinator {
         targetMaxHp: null,
         captureState: 'idle', // idle | attacking | pending | occupied
         inFlightAttacks: new Map(), // buildingId -> Set<roleCodeId>
+        pendingVerificationTargets: new Map(), // buildingId -> { roleCodeId, reason, mode: 'freeze-all' | 'block-others', at }
         attackCount: 0,
         occupiedTargets: [],
         blockedTargets: new Set(),
@@ -88,6 +89,80 @@ export class SaltTestCoordinator {
   }
 
   /**
+   * 页面刷新后将账号持久化记录中的目标认领、集火目标、待核验冻结及占领状态回填至新协调器。
+   */
+  restoreRoleRecord({ battlefieldId, legionId, roleCodeId, record }) {
+    if (!record || legionId == null) return;
+    const group = this.getGroup(battlefieldId, legionId);
+    const id = String(roleCodeId);
+
+    if (Array.isArray(record.occupiedTargets)) {
+      for (const item of record.occupiedTargets) {
+        if (item?.buildingId && !group.occupiedTargets.some(x => x.buildingId === item.buildingId)) {
+          group.occupiedTargets.push({ ...item });
+        }
+      }
+    }
+
+    if (record.state === 'dead') {
+      this.markRoleDead(battlefieldId, legionId, id);
+      return;
+    }
+
+    const activeStates = new Set([
+      'submitting', 'marching', 'accelerating', 'waiting_arrival',
+      'ready', 'attacking', 'occupation_pending', 'attack_unknown',
+    ]);
+    const targetId = record.pendingAttack?.targetId || record.target?.buildingId || null;
+
+    if (targetId && activeStates.has(record.state)) {
+      this.claimTarget(battlefieldId, legionId, targetId);
+      if (!group.currentTarget && record.target) {
+        group.currentTarget = { ...record.target };
+        group.captureState = record.state === 'occupation_pending' ? 'pending' : 'attacking';
+      }
+      if (record.state === 'occupation_pending') {
+        this.markCapturePending(battlefieldId, legionId, targetId);
+      }
+    }
+
+    if (targetId && (record.state === 'attack_unknown' || record.pendingAttack)) {
+      this.markTargetVerificationPending(battlefieldId, legionId, targetId, {
+        roleCodeId: id,
+        reason: 'restored-attack-unknown',
+        mode: 'freeze-all',
+      });
+    }
+  }
+
+  markTargetVerificationPending(battlefieldId, legionId, buildingId, { roleCodeId, reason = 'attack_unknown', mode = 'freeze-all' } = {}) {
+    if (!buildingId) return;
+    const group = this.getGroup(battlefieldId, legionId);
+    group.pendingVerificationTargets.set(buildingId, {
+      roleCodeId: String(roleCodeId ?? ''),
+      reason,
+      mode,
+      at: Date.now(),
+    });
+  }
+
+  clearTargetVerificationPending(battlefieldId, legionId, buildingId, roleCodeId = null) {
+    if (!buildingId) return;
+    const group = this.getGroup(battlefieldId, legionId);
+    const entry = group.pendingVerificationTargets.get(buildingId);
+    if (!entry) return;
+    if (roleCodeId != null && entry.roleCodeId && entry.roleCodeId !== String(roleCodeId) && entry.mode === 'freeze-all') {
+      return;
+    }
+    group.pendingVerificationTargets.delete(buildingId);
+  }
+
+  getTargetVerificationFreeze(battlefieldId, legionId, buildingId) {
+    const group = this.getGroup(battlefieldId, legionId);
+    return group.pendingVerificationTargets.get(buildingId) || null;
+  }
+
+  /**
    * 为同军团账号分配错峰偏移（例如 3 个号按 0ms / 2000ms / 4000ms 错开），避免同毫秒齐射。
    */
   getRoleStaggerMs(battlefieldId, legionId, roleCodeId, attackIntervalMs = 6000) {
@@ -111,6 +186,16 @@ export class SaltTestCoordinator {
     }
     if (group.currentTarget?.buildingId === buildingId && group.captureState === 'pending') {
       return { granted: false, reason: 'capture-pending' };
+    }
+    const freeze = group.pendingVerificationTargets.get(buildingId);
+    if (freeze) {
+      if (freeze.mode === 'freeze-all' || freeze.roleCodeId !== String(roleCodeId)) {
+        return {
+          granted: false,
+          reason: freeze.mode === 'freeze-all' ? 'target-verification-pending' : 'teammate-settlement-unconfirmed',
+          freeze,
+        };
+      }
     }
     if (observedHp != null && group.currentTarget?.buildingId === buildingId) {
       group.targetHp = group.targetHp == null ? observedHp : Math.min(group.targetHp, observedHp);
@@ -175,6 +260,7 @@ export class SaltTestCoordinator {
     }
     const group = this.getGroup(battlefieldId, legionId);
     group.inFlightAttacks.delete(buildingId);
+    group.pendingVerificationTargets.delete(buildingId);
     if (group.currentTarget?.buildingId === buildingId) {
       group.currentTarget = null;
       group.targetHp = null;
@@ -208,13 +294,14 @@ export class SaltTestCoordinator {
         const tileForCheck = bState.exists
           ? { id: existingId, type: bState.type, belongsLegionId: bState.belongsLegionId, liveConfirmed: true }
           : null;
-        const legal = targetLegal(tileForCheck, legionId) && bState.hP != null && bState.hP > 0;
+        const legal = saltTestTargetLegal(tileForCheck, legionId) && bState.hP != null && bState.hP > 0;
+        const freeze = group.pendingVerificationTargets.get(existingId);
         const occupancy = legal
           ? inspectBuildingOccupancy(existingId, legionId, snapshot, this.occupancyOptions)
           : { blocked: true, reason: 'target-no-longer-legal' };
         const crossConflict = bState.isNeutral ? this.getConflictingLegions(battlefieldId, legionId, existingId) : [];
 
-        if (legal && !occupancy.blocked && crossConflict.length === 0) {
+        if (legal && !freeze && !occupancy.blocked && crossConflict.length === 0) {
           group.targetHp = bState.hP;
           group.targetMaxHp = bState.maxHP;
           return {
@@ -224,11 +311,11 @@ export class SaltTestCoordinator {
             crossLegionConflicts: [],
           };
         }
-        this.releaseTarget(battlefieldId, legionId, existingId);
+        if (!freeze) this.releaseTarget(battlefieldId, legionId, existingId);
       }
     }
 
-    const plan = navigationPlan(role, buildingData, [...denied], snapshot);
+    const plan = saltTestNavigationPlan(role, buildingData, [...denied], snapshot);
     const blockedCandidates = [];
     const crossLegionConflicts = [];
 
@@ -345,6 +432,8 @@ export class SaltTestCoordinator {
     const group = this.getGroup(battlefieldId, legionId);
     if (group.occupiedTargets.some(item => item.buildingId === buildingId)) return 'occupied';
     if (group.currentTarget?.buildingId === buildingId && group.captureState === 'pending') return 'pending';
+    const freeze = group.pendingVerificationTargets.get(buildingId);
+    if (freeze?.mode === 'freeze-all') return 'verification_pending';
     return null;
   }
 
@@ -378,6 +467,7 @@ export class SaltTestCoordinator {
           captureState: group.captureState,
           attackCount: group.attackCount,
           occupiedTargets: group.occupiedTargets,
+          pendingVerificationTargets: [...group.pendingVerificationTargets.keys()],
           deadRoles: [...group.deadRoles],
           failedRoles: [...group.failedRoles],
         };
