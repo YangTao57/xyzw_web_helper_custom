@@ -1,12 +1,15 @@
 import {
+  attackEvidence,
+  settledAttack,
   inspectBuildingOccupancy,
+  samePosition,
   originEvidence,
   readBuildingState,
   saltTestNavigationPlan,
   saltTestTargetLegal,
 } from './model.js';
 
-// SALT_TEST_V4_20261127
+// SALT_TEST_V5_20261128
 
 export function legionGroupKey(battlefieldId, legionId) {
   return `${String(battlefieldId)}:${String(legionId)}`;
@@ -24,6 +27,7 @@ export class SaltTestCoordinator {
     this.occupancyOptions = occupancyOptions;
     this.diagnostic = diagnostic;
     this.battlefields = new Map();
+    this.restoredBattlefields = new Set();
   }
 
   getBattlefield(battlefieldId) {
@@ -33,7 +37,6 @@ export class SaltTestCoordinator {
       bf = {
         battlefieldId: key,
         groups: new Map(),
-        targetClaims: new Map(), // buildingId -> Set<legionIdStr>
       };
       this.battlefields.set(key, bf);
     }
@@ -54,9 +57,14 @@ export class SaltTestCoordinator {
         currentTarget: null,
         targetHp: null,
         targetMaxHp: null,
-        captureState: 'idle', // idle | attacking | pending | occupied
+        captureState: 'idle',
+        claims: new Map(), // buildingId -> roles still assigned
+        pendingCaptures: new Map(), // buildingId -> previous owner
+        batchCaptures: new Set(),
+        captureCredits: new Map(),
+        newCaptureCount: 0,
         inFlightAttacks: new Map(), // buildingId -> Set<roleCodeId>
-        pendingVerificationTargets: new Map(), // buildingId -> { roleCodeId, reason, mode: 'freeze-all' | 'block-others', at }
+        pendingVerificationTargets: new Map(), // buildingId -> (roleCodeId -> unresolved attack)
         attackCount: 0,
         occupiedTargets: [],
         blockedTargets: new Set(),
@@ -91,89 +99,148 @@ export class SaltTestCoordinator {
   /**
    * 页面刷新后将账号持久化记录中的目标认领、集火目标、待核验冻结及占领状态回填至新协调器。
    */
+  restoreBattlefield(battlefieldId, records) {
+    const key = String(battlefieldId);
+    if (this.restoredBattlefields.has(key)) return;
+    for (const record of records.listBattlefield(battlefieldId)) {
+      this.restoreRoleRecord({ battlefieldId, legionId: record.legionId, roleCodeId: record.roleCodeId, record });
+    }
+    this.restoredBattlefields.add(key);
+  }
+
   restoreRoleRecord({ battlefieldId, legionId, roleCodeId, record }) {
-    if (!record || legionId == null) return;
+    if (!record || !(Number(legionId) > 0)) return;
     const group = this.getGroup(battlefieldId, legionId);
-    const id = String(roleCodeId);
-
-    if (Array.isArray(record.occupiedTargets)) {
-      for (const item of record.occupiedTargets) {
-        if (item?.buildingId && !group.occupiedTargets.some(x => x.buildingId === item.buildingId)) {
-          group.occupiedTargets.push({ ...item });
-        }
+    for (const item of record.occupiedTargets || []) {
+      if (item?.buildingId && !group.occupiedTargets.some(x => x.buildingId === item.buildingId
+        && (item.seizeTime == null ? x.capturedAt === item.capturedAt : x.seizeTime === item.seizeTime))) {
+        group.occupiedTargets.push({ ...item });
       }
     }
-
-    if (Array.isArray(record.blockedTargets)) {
-      for (const bId of record.blockedTargets) {
-        if (bId) group.blockedTargets.add(bId);
-      }
+    const pendingCapture = record.capturePending?.buildingId || (record.state === 'occupation_pending' && record.target?.buildingId);
+    if (pendingCapture) {
+      this.markCapturePending(battlefieldId, legionId, pendingCapture, record.capturePending?.previousOwner ?? record.target?.belongsLegionId);
     }
-
-    if (record.frozenTarget?.buildingId) {
-      this.markTargetVerificationPending(battlefieldId, legionId, record.frozenTarget.buildingId, {
-        roleCodeId: id,
-        reason: record.frozenTarget.reason || 'restored-frozen-target',
-        mode: record.frozenTarget.mode || 'freeze-all',
-      });
-    }
-
-    if (record.state === 'dead') {
-      this.markRoleDead(battlefieldId, legionId, id);
+    if (record.state === 'dead' && !record.pendingAttack) {
+      this.markRoleDead(battlefieldId, legionId, roleCodeId);
       return;
     }
-
-    const activeStates = new Set([
-      'submitting', 'marching', 'accelerating', 'waiting_arrival',
-      'ready', 'attacking', 'occupation_pending', 'attack_unknown',
-    ]);
-    const targetId = record.pendingAttack?.targetId || record.target?.buildingId || null;
-
-    if (targetId && activeStates.has(record.state)) {
-      this.claimTarget(battlefieldId, legionId, targetId);
-      if (!group.currentTarget && record.target) {
-        group.currentTarget = { ...record.target };
-        group.captureState = record.state === 'occupation_pending' ? 'pending' : 'attacking';
-      }
-      if (record.state === 'occupation_pending') {
-        this.markCapturePending(battlefieldId, legionId, targetId);
-      }
+    const target = record.target?.buildingId;
+    if (target && (record.marchIntentAt || record.pendingAttack || record.state === 'occupation_pending'
+      || ['submitting', 'marching', 'accelerating', 'waiting_arrival', 'ready', 'attacking'].includes(record.state))) {
+      this.claimTarget(battlefieldId, legionId, target, roleCodeId);
+      if (!group.currentTarget) group.currentTarget = { ...record.target };
     }
-
-    if (targetId && (record.state === 'attack_unknown' || record.pendingAttack)) {
-      this.markTargetVerificationPending(battlefieldId, legionId, targetId, {
-        roleCodeId: id,
-        reason: 'restored-attack-unknown',
-        mode: 'freeze-all',
+    const frozen = record.frozenTarget;
+    const frozenId = record.pendingAttack?.targetId || frozen?.buildingId;
+    if (frozenId) {
+      this.markTargetVerificationPending(battlefieldId, legionId, frozenId, {
+        roleCodeId, reason: frozen?.reason || 'restored-attack-intent', round: record.pendingAttack?.round,
       });
+      if (frozen?.reason === 'consecutive-zero-hp-delta') group.blockedTargets.add(frozenId);
     }
   }
 
-  markTargetVerificationPending(battlefieldId, legionId, buildingId, { roleCodeId, reason = 'attack_unknown', mode = 'freeze-all' } = {}) {
-    if (!buildingId) return;
+  markTargetVerificationPending(battlefieldId, legionId, buildingId, { roleCodeId, reason = 'attack_unknown', round } = {}) {
+    if (!buildingId || roleCodeId == null) return;
     const group = this.getGroup(battlefieldId, legionId);
-    group.pendingVerificationTargets.set(buildingId, {
-      roleCodeId: String(roleCodeId ?? ''),
-      reason,
-      mode,
-      at: Date.now(),
+    if (!group.pendingVerificationTargets.has(buildingId)) group.pendingVerificationTargets.set(buildingId, new Map());
+    group.pendingVerificationTargets.get(buildingId).set(String(roleCodeId), {
+      roleCodeId: String(roleCodeId), reason, round, mode: 'freeze-all',
     });
   }
 
-  clearTargetVerificationPending(battlefieldId, legionId, buildingId, roleCodeId = null) {
-    if (!buildingId) return;
+  clearTargetVerificationPending(battlefieldId, legionId, buildingId, roleCodeId) {
     const group = this.getGroup(battlefieldId, legionId);
-    const entry = group.pendingVerificationTargets.get(buildingId);
-    if (!entry) return;
-    if (roleCodeId != null && entry.roleCodeId && entry.roleCodeId !== String(roleCodeId) && entry.mode === 'freeze-all') {
-      return;
+    const owners = group.pendingVerificationTargets.get(buildingId);
+    const old = owners?.get(String(roleCodeId));
+    owners?.delete(String(roleCodeId));
+    if (old?.reason === 'consecutive-zero-hp-delta'
+      && ![...owners.values()].some(item => item.reason === 'consecutive-zero-hp-delta')) {
+      group.blockedTargets.delete(buildingId);
     }
-    group.pendingVerificationTargets.delete(buildingId);
+    if (owners?.size === 0) group.pendingVerificationTargets.delete(buildingId);
   }
 
   getTargetVerificationFreeze(battlefieldId, legionId, buildingId) {
+    const owners = this.getGroup(battlefieldId, legionId).pendingVerificationTargets.get(buildingId);
+    return owners?.values().next().value ?? null;
+  }
+
+  // A later batch may omit the original attacker. Reconcile only against that role's own
+  // counters in the latest read, or an authoritative change to our ownership.
+  reconcileAbsentRoles(session, legionId, records, now) {
+    const { battlefieldId, snapshot } = session;
     const group = this.getGroup(battlefieldId, legionId);
-    return group.pendingVerificationTargets.get(buildingId) || null;
+    for (const [targetId, owners] of group.pendingVerificationTargets) {
+      for (const id of owners.keys()) {
+        if (group.accounts.has(id)) continue;
+        const record = records.get(battlefieldId, id);
+        const pending = record?.pendingAttack;
+        if (pending?.targetId !== targetId) {
+          if (record?.frozenTarget?.reason !== 'consecutive-zero-hp-delta') continue;
+          const role = snapshot.roles?.[id];
+          if (role?.state === 'over' && record.deathBaseline?.d != null && role.d > record.deathBaseline.d) {
+            records.save({ ...record, state: 'dead', frozenTarget: null, deadAt: now, updatedAt: now });
+            this.clearTargetVerificationPending(battlefieldId, legionId, targetId, id);
+            this.markRoleDead(battlefieldId, legionId, id);
+          } else if (readBuildingState(snapshot, targetId).belongsLegionId === Number(legionId)) {
+            const previousOwner = record.target?.belongsLegionId ?? null;
+            records.save({ ...record, frozenTarget: null, state: 'occupation_pending',
+              capturePending: { buildingId: targetId, previousOwner }, updatedAt: now, error: null });
+            this.clearTargetVerificationPending(battlefieldId, legionId, targetId, id);
+            this.markCapturePending(battlefieldId, legionId, targetId, previousOwner);
+          }
+          continue;
+        }
+        const role = snapshot.roles?.[id];
+        const building = readBuildingState(snapshot, targetId);
+        const proof = attackEvidence(pending, role, building, legionId);
+        if (!proof.resolved) continue;
+        const { entry, changes } = settledAttack(record, role, building, proof, now, 1, true);
+        const { capturePending, frozenTarget } = changes;
+        records.save({ ...record, ...changes, updatedAt: now });
+        this.clearTargetVerificationPending(battlefieldId, legionId, targetId, id);
+        if (frozenTarget) {
+          this.markTargetVerificationPending(battlefieldId, legionId, targetId, { roleCodeId: id, reason: frozenTarget.reason, round: pending.round });
+          group.blockedTargets.add(targetId);
+        }
+        if (proof.hit) this.recordAttackProgress(battlefieldId, legionId, targetId, building.hP);
+        void records.archiveRound?.({ id: `${battlefieldId}:${id}:${pending.round}:${pending.requestAt}`,
+          roleCodeId: id, battlefieldId, legionId, ...entry });
+        if (proof.death) this.markRoleDead(battlefieldId, legionId, id);
+        if (capturePending) this.markCapturePending(battlefieldId, legionId, targetId, capturePending.previousOwner);
+      }
+    }
+    if (!group.pendingCaptures.size) return;
+    // Only reread durable records once ownership has actually changed.
+    const settledTargets = new Map();
+    for (const [id, previous] of group.pendingCaptures) {
+      const building = readBuildingState(snapshot, id);
+      if (building.belongsLegionId > 0 && (building.belongsLegionId === Number(legionId)
+        || (previous != null && building.belongsLegionId !== Number(previous)))) settledTargets.set(id, building);
+    }
+    if (!settledTargets.size) return;
+    for (const record of records.listBattlefield(battlefieldId)) {
+      const id = String(record.roleCodeId);
+      if (Number(record.legionId) !== Number(legionId) || (group.accounts.has(id) && !group.deadRoles.has(id)) || record.pendingAttack) continue;
+      const targetId = record.capturePending?.buildingId || (record.state === 'occupation_pending' && record.target?.buildingId);
+      const building = settledTargets.get(targetId);
+      if (!building) continue;
+      const own = building.belongsLegionId === Number(legionId);
+      const previousOwner = record.capturePending?.previousOwner ?? record.target?.belongsLegionId;
+      if (!own && (previousOwner == null || building.belongsLegionId === Number(previousOwner))) continue;
+      const info = { buildingId: targetId, roleCodeId: id, legionId, previousOwner, newOwner: building.belongsLegionId,
+        capturedAt: now, seizeTime: building.seizeTime, protectTime: building.protectTime };
+      const history = record.occupiedTargets || [];
+      const added = own && !this.captureAlreadyKnown(battlefieldId, legionId, info);
+      records.save({ ...record, state: record.state === 'dead' ? 'dead' : own ? 'occupied' : 'blocked', updatedAt: now, capturePending: null,
+        frozenTarget: null, target: null, marchIntentAt: null, marchStartedAt: null, marchAccepted: false,
+        pendingAcceleration: null, marchId: null, occupiedTargets: added ? [...history, info] : history,
+        error: own ? null : `据点 ${targetId} 已被其他军团(${building.belongsLegionId})占领` });
+      if (own) this.markCaptureConfirmed(battlefieldId, legionId, targetId, info);
+      else this.finishCapture(battlefieldId, legionId, targetId);
+    }
   }
 
   /**
@@ -181,11 +248,9 @@ export class SaltTestCoordinator {
    */
   getRoleStaggerMs(battlefieldId, legionId, roleCodeId, attackIntervalMs = 6000) {
     const group = this.getGroup(battlefieldId, legionId);
-    const acc = group.accounts.get(String(roleCodeId));
-    const activeCount = Math.max(1, group.accounts.size - group.deadRoles.size - group.failedRoles.size);
-    if (!acc || activeCount <= 1) return 0;
-    const step = Math.floor(attackIntervalMs / activeCount);
-    return (acc.slotIndex % activeCount) * step;
+    const active = [...group.accounts.keys()].filter(id => !group.deadRoles.has(id) && !group.failedRoles.has(id));
+    const index = active.indexOf(String(roleCodeId));
+    return index > 0 ? index * Math.floor(attackIntervalMs / active.length) : 0;
   }
 
   /**
@@ -195,22 +260,14 @@ export class SaltTestCoordinator {
    */
   tryAcquireAttackPermit(battlefieldId, legionId, buildingId, roleCodeId, observedHp = null) {
     const group = this.getGroup(battlefieldId, legionId);
-    if (group.occupiedTargets.some(item => item.buildingId === buildingId)) {
+    if (group.batchCaptures.has(buildingId)) {
       return { granted: false, reason: 'already-occupied' };
     }
-    if (group.currentTarget?.buildingId === buildingId && group.captureState === 'pending') {
+    if (group.pendingCaptures.has(buildingId)) {
       return { granted: false, reason: 'capture-pending' };
     }
-    const freeze = group.pendingVerificationTargets.get(buildingId);
-    if (freeze) {
-      if (freeze.mode === 'freeze-all' || freeze.roleCodeId !== String(roleCodeId)) {
-        return {
-          granted: false,
-          reason: freeze.mode === 'freeze-all' ? 'target-verification-pending' : 'teammate-settlement-unconfirmed',
-          freeze,
-        };
-      }
-    }
+    const freeze = this.getTargetVerificationFreeze(battlefieldId, legionId, buildingId);
+    if (freeze) return { granted: false, reason: 'target-verification-pending', freeze };
     if (observedHp != null && group.currentTarget?.buildingId === buildingId) {
       group.targetHp = group.targetHp == null ? observedHp : Math.min(group.targetHp, observedHp);
     }
@@ -225,7 +282,6 @@ export class SaltTestCoordinator {
       group.inFlightAttacks.set(buildingId, inFlight);
     }
     const id = String(roleCodeId);
-    if (inFlight.has(id)) return { granted: true, reason: 'already-held' };
     // 同一时刻仅允许 1 个账号进入发攻临界区，且绝不超过已知剩余 HP
     if (inFlight.size >= 1) {
       return { granted: false, reason: 'teammate-attacking', inFlightCount: inFlight.size };
@@ -245,36 +301,27 @@ export class SaltTestCoordinator {
     if (inFlight.size === 0) group.inFlightAttacks.delete(buildingId);
   }
 
-  blockTarget(battlefieldId, legionId, buildingId) {
-    const group = this.getGroup(battlefieldId, legionId);
-    group.blockedTargets.add(buildingId);
-    this.releaseTarget(battlefieldId, legionId, buildingId);
+  blockTarget(battlefieldId, legionId, buildingId, roleCodeId) {
+    this.getGroup(battlefieldId, legionId).blockedTargets.add(buildingId);
+    this.releaseTarget(battlefieldId, legionId, buildingId, roleCodeId);
   }
 
-  claimTarget(battlefieldId, legionId, buildingId) {
-    const bf = this.getBattlefield(battlefieldId);
-    const lKey = String(legionId);
-    for (const [bId, claimants] of bf.targetClaims.entries()) {
-      if (bId !== buildingId) {
-        claimants.delete(lKey);
-        if (claimants.size === 0) bf.targetClaims.delete(bId);
-      }
+  claimTarget(battlefieldId, legionId, buildingId, roleCodeId) {
+    const group = this.getGroup(battlefieldId, legionId);
+    const id = String(roleCodeId ?? 'group');
+    for (const previous of group.claims.keys()) {
+      if (previous !== buildingId) this.releaseTarget(battlefieldId, legionId, previous, id);
     }
-    if (!bf.targetClaims.has(buildingId)) bf.targetClaims.set(buildingId, new Set());
-    bf.targetClaims.get(buildingId).add(lKey);
+    if (!group.claims.has(buildingId)) group.claims.set(buildingId, new Set());
+    group.claims.get(buildingId).add(id);
   }
 
-  releaseTarget(battlefieldId, legionId, buildingId) {
-    const bf = this.getBattlefield(battlefieldId);
-    const lKey = String(legionId);
-    const claimants = bf.targetClaims.get(buildingId);
-    if (claimants) {
-      claimants.delete(lKey);
-      if (claimants.size === 0) bf.targetClaims.delete(bIdOr(buildingId));
-    }
+  releaseTarget(battlefieldId, legionId, buildingId, roleCodeId) {
     const group = this.getGroup(battlefieldId, legionId);
-    group.inFlightAttacks.delete(buildingId);
-    group.pendingVerificationTargets.delete(buildingId);
+    const claims = group.claims.get(buildingId);
+    claims?.delete(String(roleCodeId ?? 'group'));
+    if (claims?.size) return;
+    group.claims.delete(buildingId);
     if (group.currentTarget?.buildingId === buildingId) {
       group.currentTarget = null;
       group.targetHp = null;
@@ -284,56 +331,37 @@ export class SaltTestCoordinator {
   }
 
   getConflictingLegions(battlefieldId, legionId, buildingId) {
-    const bf = this.getBattlefield(battlefieldId);
-    const lKey = String(legionId);
-    const claimants = bf.targetClaims.get(buildingId);
-    if (!claimants) return [];
-    return [...claimants].filter(other => other !== lKey).map(Number);
+    return [...this.getBattlefield(battlefieldId).groups.values()]
+      .filter(group => group.legionId !== Number(legionId) && (group.claims.has(buildingId)
+        || group.pendingVerificationTargets.has(buildingId) || group.pendingCaptures.has(buildingId)))
+      .map(group => group.legionId);
   }
 
-  /**
-   * 为军团选择目标：
-   * - 优先复用本军团当前仍合法、HP > 0 且无他团驻守的集火目标；
-   * - 否则按动态地图 BFS 规划候选，跳过他团驻守的中立据点与跨军团冲突目标。
-   */
-  selectTarget({ battlefieldId, legionId, role, snapshot, excluded = [] }) {
+  selectTarget({ battlefieldId, legionId, roleCodeId, role, snapshot, excluded = [] }) {
     const group = this.getGroup(battlefieldId, legionId);
-    const denied = new Set([...excluded, ...group.blockedTargets]);
+    const denied = new Set(excluded);
     const buildingData = snapshot?.buildingData || {};
-
-    if (group.currentTarget && group.captureState !== 'pending' && group.captureState !== 'occupied') {
-      const existingId = group.currentTarget.buildingId;
-      if (!denied.has(existingId)) {
-        const bState = readBuildingState(snapshot, existingId);
-        const tileForCheck = bState.exists
-          ? { id: existingId, type: bState.type, belongsLegionId: bState.belongsLegionId, liveConfirmed: true }
-          : null;
-        const legal = saltTestTargetLegal(tileForCheck, legionId) && bState.hP != null && bState.hP > 0;
-        const freeze = group.pendingVerificationTargets.get(existingId);
-        const occupancy = legal
-          ? inspectBuildingOccupancy(existingId, legionId, snapshot, this.occupancyOptions)
-          : { blocked: true, reason: 'target-no-longer-legal' };
-        const crossConflict = bState.isNeutral ? this.getConflictingLegions(battlefieldId, legionId, existingId) : [];
-
-        if (legal && !freeze && !occupancy.blocked && crossConflict.length === 0) {
-          group.targetHp = bState.hP;
-          group.targetMaxHp = bState.maxHP;
-          return {
-            target: { ...group.currentTarget, hP: bState.hP, maxHP: bState.maxHP },
-            reusedGroupTarget: true,
-            blockedCandidates: [],
-            crossLegionConflicts: [],
-          };
-        }
-        if (!freeze) this.releaseTarget(battlefieldId, legionId, existingId);
+    const plan = saltTestNavigationPlan(role, buildingData, [...denied], snapshot);
+    const currentId = group.currentTarget?.buildingId;
+    // Navigation is per role, even when the destination is shared by the legion.
+    const candidates = plan.candidates.filter(c => c.buildingId !== currentId);
+    let shared = plan.candidates.find(c => c.buildingId === currentId);
+    if (group.currentTarget && samePosition(role.position, group.currentTarget) && !denied.has(currentId)) {
+      const tile = readBuildingState(snapshot, currentId);
+      if (saltTestTargetLegal({ ...tile, liveConfirmed: tile.exists }, legionId)) {
+        shared = { ...group.currentTarget, buildingHops: 0, distance: 0, path: [currentId] };
       }
     }
-
-    const plan = saltTestNavigationPlan(role, buildingData, [...denied], snapshot);
+    if (shared) candidates.unshift(shared);
     const blockedCandidates = [];
     const crossLegionConflicts = [];
 
-    for (const candidate of plan.candidates) {
+    for (const candidate of candidates) {
+      if (group.blockedTargets.has(candidate.buildingId) || group.pendingVerificationTargets.has(candidate.buildingId) || group.pendingCaptures.has(candidate.buildingId)) {
+        blockedCandidates.push({ buildingId: candidate.buildingId, reason: 'target-verification-pending' });
+        continue;
+      }
+      if (group.batchCaptures.has(candidate.buildingId)) continue;
       const bState = readBuildingState(snapshot, candidate.buildingId);
       if (bState.hP == null) {
         blockedCandidates.push({ buildingId: candidate.buildingId, reason: 'building-hp-missing' });
@@ -390,7 +418,7 @@ export class SaltTestCoordinator {
       group.targetHp = bState.hP;
       group.targetMaxHp = bState.maxHP;
       group.captureState = 'attacking';
-      this.claimTarget(battlefieldId, legionId, selected.buildingId);
+      this.claimTarget(battlefieldId, legionId, selected.buildingId, roleCodeId ?? role.codeIdV2);
       this.diagnostic?.record('occupation.target.selected', {
         battlefieldId: String(battlefieldId),
         legionID: Number(legionId),
@@ -399,12 +427,15 @@ export class SaltTestCoordinator {
         hP: bState.hP,
         maxHP: bState.maxHP,
         belongsLegionId: bState.belongsLegionId,
+        typePriority: selected.score,
+        mapPoints: selected.mapPoints,
+        buildingHops: selected.buildingHops,
         distance: selected.distance,
         path: selected.path,
       });
       return {
         target: selected,
-        reusedGroupTarget: false,
+        reusedGroupTarget: selected.buildingId === currentId,
         blockedCandidates,
         crossLegionConflicts,
       };
@@ -426,34 +457,56 @@ export class SaltTestCoordinator {
     }
   }
 
-  markCapturePending(battlefieldId, legionId, buildingId) {
+  markCapturePending(battlefieldId, legionId, buildingId, previousOwner) {
     const group = this.getGroup(battlefieldId, legionId);
+    if (!group.pendingCaptures.has(buildingId)) group.pendingCaptures.set(buildingId, previousOwner);
     if (group.currentTarget?.buildingId === buildingId) {
       group.targetHp = 0;
       group.captureState = 'pending';
     }
   }
 
+  finishCapture(battlefieldId, legionId, buildingId) {
+    const group = this.getGroup(battlefieldId, legionId);
+    group.pendingCaptures.delete(buildingId);
+    group.blockedTargets.delete(buildingId);
+    group.claims.delete(buildingId);
+    this.releaseTarget(battlefieldId, legionId, buildingId);
+  }
+
+  captureAlreadyKnown(battlefieldId, legionId, details) {
+    const group = this.getGroup(battlefieldId, legionId);
+    return group.batchCaptures.has(details.buildingId) || group.occupiedTargets.some(item =>
+      item.buildingId === details.buildingId && (details.seizeTime == null || item.seizeTime === details.seizeTime));
+  }
+
   markCaptureConfirmed(battlefieldId, legionId, buildingId, details = {}) {
     const group = this.getGroup(battlefieldId, legionId);
-    if (!group.occupiedTargets.some(item => item.buildingId === buildingId)) {
+    const added = !this.captureAlreadyKnown(battlefieldId, legionId, { ...details, buildingId });
+    if (added) {
       group.occupiedTargets.push({ buildingId, ...details });
+      group.newCaptureCount++;
+      const id = String(details.roleCodeId);
+      if (!group.captureCredits.has(id)) group.captureCredits.set(id, new Set());
+      group.captureCredits.get(id).add(buildingId);
     }
-    this.releaseTarget(battlefieldId, legionId, buildingId);
+    group.batchCaptures.add(buildingId);
+    this.finishCapture(battlefieldId, legionId, buildingId);
+    return added;
   }
 
   isTargetStoppedForGroup(battlefieldId, legionId, buildingId) {
     const group = this.getGroup(battlefieldId, legionId);
-    if (group.occupiedTargets.some(item => item.buildingId === buildingId)) return 'occupied';
-    if (group.currentTarget?.buildingId === buildingId && group.captureState === 'pending') return 'pending';
-    const freeze = group.pendingVerificationTargets.get(buildingId);
-    if (freeze?.mode === 'freeze-all') return 'verification_pending';
+    if (group.batchCaptures.has(buildingId)) return 'occupied';
+    if (group.pendingCaptures.has(buildingId)) return 'pending';
+    if (group.pendingVerificationTargets.has(buildingId)) return 'verification_pending';
     return null;
   }
 
   markRoleDead(battlefieldId, legionId, roleCodeId) {
     const group = this.getGroup(battlefieldId, legionId);
     group.deadRoles.add(String(roleCodeId));
+    for (const targetId of group.claims.keys()) this.releaseTarget(battlefieldId, legionId, targetId, roleCodeId);
     for (const set of group.inFlightAttacks.values()) set.delete(String(roleCodeId));
     const acc = group.accounts.get(String(roleCodeId));
     if (acc) acc.state = 'dead';
@@ -481,6 +534,7 @@ export class SaltTestCoordinator {
           captureState: group.captureState,
           attackCount: group.attackCount,
           occupiedTargets: group.occupiedTargets,
+          batchOccupiedCount: group.newCaptureCount,
           pendingVerificationTargets: [...group.pendingVerificationTargets.keys()],
           deadRoles: [...group.deadRoles],
           failedRoles: [...group.failedRoles],
@@ -489,8 +543,4 @@ export class SaltTestCoordinator {
     }
     return summary;
   }
-}
-
-function bIdOr(id) {
-  return id;
 }

@@ -6,6 +6,8 @@ import {
   MIN_ACCELERATION_NET_REDUCTION_MS,
   MIN_MARCH_MS,
   pick,
+  samePosition,
+  assertBattlefieldActive,
 } from './model.js';
 
 // SALT_TEST_V3_20261127
@@ -62,50 +64,39 @@ export function computeConservativeWaitMs(record, remainingMs = null) {
 /**
  * 从 war_startmarch 回包及 snapshot.marches 中提取本角色当前行军的 marchId、剩余时间与绝对到达时间戳。
  */
-export function inspectOwnMarch(snapshot, roleCodeId, startMarchResponse = null, nowMs = Date.now()) {
-  const selfId = String(roleCodeId);
-  const directObj = pick(startMarchResponse, 'march') || startMarchResponse;
-  const directMarchId = numeric(
-    pick(startMarchResponse, 'marchId')
-    ?? pick(startMarchResponse, 'march')?.id
-    ?? pick(startMarchResponse, 'march')?.marchId,
-  );
-  const directEndTimeMs = extractEndTimeMs(directObj, nowMs);
-  const directRemainingMs = normalizeRemainingMs(directObj, nowMs);
-
-  const marches = snapshot?.marches && typeof snapshot.marches === 'object' ? snapshot.marches : {};
-  let matchedEntry = null;
-  let matchedKey = null;
-
-  if (directMarchId != null && marches[String(directMarchId)]) {
-    matchedKey = String(directMarchId);
-    matchedEntry = marches[matchedKey];
+export function inspectOwnMarch(snapshot, roleCodeId, response = null, nowMs = Date.now(), expected = {}) {
+  const self = String(roleCodeId);
+  const direct = pick(response, 'march') || response;
+  const directId = numeric(pick(response, 'marchId') ?? pick(response, 'march')?.id);
+  const pinned = numeric(expected.marchId);
+  const wanted = pinned ?? directId;
+  const marches = Object.entries(snapshot?.marches || {});
+  const missing = { found: false, marchId: null, remainingMs: null, endTimeMs: null,
+    source: 'none', rawKeys: [], marchCount: marches.length };
+  if (pinned != null && directId != null && pinned !== directId) return missing;
+  const owner = entry => entry?.roleCodeId ?? entry?.roleId ?? entry?.codeId ?? entry?.ownerId;
+  const destination = entry => entry?.to ?? entry?.target;
+  const compatible = entry => (owner(entry) == null || String(owner(entry)) === self)
+    && (!expected.target || !destination(entry) || samePosition(expected.target, destination(entry)));
+  if (directId != null && !compatible(direct)) return missing;
+  let matches;
+  if (wanted != null) {
+    matches = marches.filter(([key, entry]) => numeric(entry?.marchId ?? entry?.id ?? key) === wanted);
+    if (matches.length > 1 || (matches.length && !compatible(matches[0][1]))) return missing;
   } else {
-    for (const [key, entry] of Object.entries(marches)) {
-      if (!entry || typeof entry !== 'object') continue;
-      const owner = entry.roleCodeId ?? entry.roleId ?? entry.codeId ?? entry.ownerId;
-      if (owner != null && String(owner) === selfId) {
-        matchedKey = key;
-        matchedEntry = entry;
-        break;
-      }
-    }
+    matches = marches.filter(([, entry]) => String(owner(entry)) === self && compatible(entry)
+      && (!expected.target || samePosition(expected.target, destination(entry))));
+    if (matches.length !== 1) return missing;
   }
-
-  const marchId = directMarchId
-    ?? numeric(matchedEntry?.marchId ?? matchedEntry?.id ?? matchedKey);
-  const endTimeMs = extractEndTimeMs(matchedEntry, nowMs) ?? directEndTimeMs;
-  const remainingMs = normalizeRemainingMs(matchedEntry, nowMs) ?? directRemainingMs;
-
-  return {
-    found: marchId != null,
-    marchId,
-    remainingMs,
-    endTimeMs,
-    source: matchedEntry ? 'snapshot.marches' : directMarchId != null ? 'startmarch-response' : 'none',
-    rawKeys: matchedEntry ? Object.keys(matchedEntry) : [],
-    marchCount: Object.keys(marches).length,
-  };
+  const [key, entry] = matches[0] || [];
+  const marchId = wanted ?? numeric(entry?.marchId ?? entry?.id ?? key);
+  const matchedDirect = directId === marchId && compatible(direct) ? direct : null;
+  if (marchId == null || (!entry && !matchedDirect)) return missing;
+  const remaining = [normalizeRemainingMs(entry, nowMs), normalizeRemainingMs(matchedDirect, nowMs)].filter(v => v != null);
+  return { found: true, marchId, remainingMs: remaining.length ? Math.min(...remaining) : null,
+    endTimeMs: extractEndTimeMs(entry, nowMs) ?? extractEndTimeMs(matchedDirect, nowMs),
+    source: entry ? 'snapshot.marches' : 'startmarch-response',
+    rawKeys: Object.keys(entry || matchedDirect || {}), marchCount: marches.length };
 }
 
 /**
@@ -121,8 +112,11 @@ export function evaluateAcceleration({ record, marchInfo, enabled = true, maxAtt
   const allowedMax = Math.max(1, Number(maxAttempts) || resolveMaxAccelerationAttempts(record));
   const usedAttempts = Number(record?.accelerationAttempts)
     || (record?.accelerationAttempted || record?.accelerationIntentAt ? 1 : 0);
-  if (usedAttempts >= allowedMax) {
+  if (usedAttempts >= allowedMax || record?.accelerationAttempted) {
     return { shouldAccelerate: false, reason: 'already-attempted-for-current-march', usedAttempts, allowedMax };
+  }
+  if (usedAttempts > (Number(record?.accelerationConfirmedCount) || 0) || record?.pendingAcceleration) {
+    return { shouldAccelerate: false, reason: 'previous-acceleration-unverified' };
   }
   if (!marchInfo?.found || marchInfo.marchId == null) {
     return { shouldAccelerate: false, reason: 'march-id-unavailable' };
@@ -195,211 +189,92 @@ export async function tryAccelerateMarch({
   enableAcceleration = true,
 }) {
   const maxAttempts = resolveMaxAccelerationAttempts(record);
-  const conservativeWaitMs = computeConservativeWaitMs(record);
-  let lastBeforeInfo = null;
-  let lastAfterInfo = null;
-  let confirmedCount = Number(record?.accelerationConfirmedCount) || 0;
-  let currentStartResp = startMarchResponse;
-
-  for (let loop = 0; loop < maxAttempts; loop++) {
-    const beforeAt = now();
-    const beforeInfo = inspectOwnMarch(session.snapshot, session.roleCodeId, currentStartResp, beforeAt);
-    currentStartResp = null;
-    lastBeforeInfo = beforeInfo;
-    const decision = evaluateAcceleration({ record, marchInfo: beforeInfo, enabled: enableAcceleration, maxAttempts });
-
-    diagnostic?.record('march.acceleration.check', {
-      battlefieldId: session.battlefieldId,
-      roleCodeId: session.roleCodeId,
-      legionID: session.role?.legionID ?? null,
-      target: record.target,
-      marchInfo: beforeInfo,
-      decision,
-      maxAttempts,
-    });
-
-    if (!decision.shouldAccelerate) {
-      if (loop === 0) {
-        const fallbackWait = record.accelerationSucceeded
-          ? ACCELERATED_MARCH_CHECK_MS
-          : computeConservativeWaitMs(record, beforeInfo.remainingMs);
-        save({
-          marchId: beforeInfo.marchId ?? record.marchId ?? null,
-          marchRemainingBeforeMs: beforeInfo.remainingMs ?? record.marchRemainingBeforeMs ?? null,
-          marchWaitMs: fallbackWait,
-        });
-        return { accelerated: Boolean(record.accelerationSucceeded), effectConfirmed: Boolean(record.accelerationEffectConfirmed), waitMs: fallbackWait, reason: decision.reason, beforeInfo };
-      }
-      break;
-    }
-
-    const nextAttempts = decision.attemptIndex;
-    save({
-      state: 'accelerating',
-      marchId: decision.marchId,
-      accelerationIntentAt: now(),
-      accelerationAttempts: nextAttempts,
-      accelerationMaxAttempts: maxAttempts,
-      accelerationAttempted: nextAttempts >= maxAttempts,
-      accelerationSucceeded: confirmedCount > 0,
-      marchRemainingBeforeMs: record.marchRemainingBeforeMs ?? decision.remainingMs,
-      marchWaitMs: computeConservativeWaitMs(record, decision.remainingMs),
-    });
-
-    diagnostic?.record('march.acceleration.request', {
-      battlefieldId: session.battlefieldId,
-      roleCodeId: session.roleCodeId,
-      legionID: session.role?.legionID ?? null,
-      target: record.target,
-      marchId: decision.marchId,
-      attempt: nextAttempts,
-      maxAttempts,
-      remainingBeforeMs: decision.remainingMs,
-    });
-
-    try {
-      const response = await session.send('war_speedup', { marchId: decision.marchId });
-      const acceleratedAt = now();
-      await session.refresh().catch(() => null);
-      const afterAt = now();
-      const afterInfo = inspectOwnMarch(session.snapshot, session.roleCodeId, response, afterAt);
-      lastAfterInfo = afterInfo;
-
-      const elapsedMs = Math.max(0, afterAt - beforeAt);
-      const netReductionMs = computeAccelerationNetReductionMs(beforeInfo, afterInfo, elapsedMs);
-      const effectConfirmed = netReductionMs != null && netReductionMs >= MIN_ACCELERATION_NET_REDUCTION_MS;
-
-      if (!effectConfirmed) {
-        const failReason = afterInfo.remainingMs == null
-          ? 'acceleration-effect-unverifiable'
-          : 'acceleration-time-unchanged';
-        const fallbackWait = confirmedCount > 0
-          ? (afterInfo.remainingMs != null && afterInfo.remainingMs > ACCELERATED_MARCH_CHECK_MS ? afterInfo.remainingMs : ACCELERATED_MARCH_CHECK_MS)
-          : computeConservativeWaitMs(record, afterInfo.remainingMs ?? beforeInfo.remainingMs);
-        save({
-          state: 'waiting_arrival',
-          accelerationAttempted: true,
-          accelerationSucceeded: confirmedCount > 0,
-          accelerationEffectConfirmed: confirmedCount > 0,
-          marchRemainingAfterMs: afterInfo.remainingMs,
-          marchWaitMs: fallbackWait,
-          accelerationError: afterInfo.remainingMs == null
-            ? '加速回包成功但无法读取加速后剩余时间，保守回退等待'
-            : `加速后净缩减不足（净缩减 ${Math.round(netReductionMs ?? 0)}ms，已扣除自然耗时 ${elapsedMs}ms），保守回退等待`,
-        });
-        diagnostic?.record('march.acceleration.response', {
-          battlefieldId: session.battlefieldId,
-          roleCodeId: session.roleCodeId,
-          legionID: session.role?.legionID ?? null,
-          target: record.target,
-          marchId: decision.marchId,
-          attempt: nextAttempts,
-          maxAttempts,
-          succeeded: confirmedCount > 0,
-          effectConfirmed: false,
-          netReductionMs,
-          elapsedMs,
-          remainingBeforeMs: decision.remainingMs,
-          remainingAfterMs: afterInfo.remainingMs,
-          waitMs: fallbackWait,
-          responseKeys: Object.keys(response || {}),
-        });
-        return {
-          accelerated: confirmedCount > 0,
-          effectConfirmed: confirmedCount > 0,
-          waitMs: fallbackWait,
-          reason: failReason,
-          beforeInfo,
-          afterInfo,
-          netReductionMs,
-        };
-      }
-
-      confirmedCount++;
-      const waitMs = afterInfo.remainingMs != null && afterInfo.remainingMs > ACCELERATED_MARCH_CHECK_MS
-        ? afterInfo.remainingMs
-        : ACCELERATED_MARCH_CHECK_MS;
-
-      save({
-        state: 'waiting_arrival',
-        accelerationSucceeded: true,
-        accelerationEffectConfirmed: true,
-        accelerationConfirmedCount: confirmedCount,
-        acceleratedAt,
-        marchRemainingAfterMs: afterInfo.remainingMs,
-        marchWaitMs: waitMs,
-        accelerationError: null,
-      });
-
-      diagnostic?.record('march.acceleration.response', {
-        battlefieldId: session.battlefieldId,
-        roleCodeId: session.roleCodeId,
-        legionID: session.role?.legionID ?? null,
-        target: record.target,
-        marchId: decision.marchId,
-        attempt: nextAttempts,
-        maxAttempts,
-        succeeded: true,
-        effectConfirmed: true,
-        netReductionMs,
-        elapsedMs,
-        remainingBeforeMs: decision.remainingMs,
-        remainingAfterMs: afterInfo.remainingMs,
-        waitMs,
-        responseKeys: Object.keys(response || {}),
-      });
-
-      // 若允许第 2 次加速（跨 2 跳）且当前仍未到 <=10s 阈值，等待 3 秒后刷新再尝试第 2 次
-      if (nextAttempts < maxAttempts && afterInfo.remainingMs > MIN_ACCELERATE_REMAINING_MS) {
-        if (sleep) await sleep(ACCELERATION_RETRY_GAP_MS, signal);
-        await session.refresh().catch(() => null);
-        continue;
-      }
-      break;
-    } catch (error) {
-      const fallbackWait = confirmedCount > 0
-        ? ACCELERATED_MARCH_CHECK_MS
-        : computeConservativeWaitMs(record, beforeInfo.remainingMs);
-      save({
-        state: 'waiting_arrival',
-        accelerationAttempted: true,
-        accelerationSucceeded: confirmedCount > 0,
-        accelerationEffectConfirmed: confirmedCount > 0,
-        accelerationError: error?.message || String(error),
-        marchWaitMs: fallbackWait,
-      });
-      diagnostic?.record('march.acceleration.response', {
-        battlefieldId: session.battlefieldId,
-        roleCodeId: session.roleCodeId,
-        legionID: session.role?.legionID ?? null,
-        target: record.target,
-        marchId: decision.marchId,
-        attempt: nextAttempts,
-        maxAttempts,
-        succeeded: confirmedCount > 0,
-        effectConfirmed: false,
-        code: error?.code ?? null,
-        serverRejected: Boolean(error?.serverRejected),
-        message: error?.message || String(error),
-      });
-      return {
-        accelerated: confirmedCount > 0,
-        effectConfirmed: confirmedCount > 0,
-        waitMs: fallbackWait,
-        reason: error?.serverRejected ? 'acceleration-rejected' : 'acceleration-unknown',
-        error,
-        beforeInfo,
-      };
+  const trace = (event, detail) => diagnostic?.record(event, {
+    battlefieldId: session.battlefieldId, roleCodeId: session.roleCodeId,
+    target: record.target, maxAttempts, ...detail,
+  });
+  const inspect = response => inspectOwnMarch(session.snapshot, session.roleCodeId, response, now(),
+    { marchId: record.marchId, target: record.target });
+  const ensureActive = () => {
+    if (signal?.aborted) throw Object.assign(new Error('盐场测试已停止'), { stopped: true });
+    assertBattlefieldActive(session.snapshot);
+  };
+  const verify = (intent, after, at) => {
+    if (!after.found || after.marchId !== intent.marchId || after.remainingMs == null) return false;
+    const reduction = computeAccelerationNetReductionMs(intent, after, at - intent.at);
+    if (reduction == null || reduction < MIN_ACCELERATION_NET_REDUCTION_MS) return false;
+    save({ state: 'waiting_arrival', accelerationSucceeded: true, accelerationEffectConfirmed: true,
+      accelerationConfirmedCount: intent.attempt, pendingAcceleration: null,
+      accelerationAttempted: intent.attempt >= maxAttempts, acceleratedAt: at,
+      marchRemainingAfterMs: after.remainingMs, marchWaitMs: Math.max(ACCELERATED_MARCH_CHECK_MS, after.remainingMs),
+      accelerationError: null });
+    return true;
+  };
+  let response = startMarchResponse;
+  if (record.pendingAcceleration) {
+    ensureActive();
+    const intent = record.pendingAcceleration;
+    const after = inspect(null);
+    if (!verify(intent, after, now())) {
+      trace('march.acceleration.check', { reason: 'pending-acceleration-unverified', marchId: intent.marchId });
+      return { accelerated: Boolean(record.accelerationSucceeded), reason: 'previous-acceleration-unverified' };
     }
   }
 
-  return {
-    accelerated: confirmedCount > 0,
-    effectConfirmed: confirmedCount > 0,
-    confirmedCount,
-    waitMs: record.marchWaitMs ?? conservativeWaitMs,
-    reason: confirmedCount > 0 ? 'accelerated' : 'not-accelerated',
-    beforeInfo: lastBeforeInfo,
-    afterInfo: lastAfterInfo,
-  };
+  while (true) {
+    ensureActive();
+    const used = Number(record.accelerationAttempts) || 0;
+    if (used > 0 && used < maxAttempts && used === record.accelerationConfirmedCount && !record.accelerationAttempted) {
+      const remainingGap = Math.max(record.acceleratedAt || 0, record.accelerationIntentAt || 0) + ACCELERATION_RETRY_GAP_MS - now();
+      if (remainingGap > 0) {
+        if (!sleep) return { accelerated: Boolean(record.accelerationSucceeded), reason: 'waiting-for-next-acceleration' };
+        await sleep(remainingGap, signal);
+      }
+      await session.refresh();
+      ensureActive();
+    }
+    if (session.role?.state !== 'march') return { accelerated: Boolean(record.accelerationSucceeded), reason: 'role-not-marching' };
+    const before = inspect(response);
+    response = null;
+    const decision = evaluateAcceleration({ record, marchInfo: before, enabled: enableAcceleration, maxAttempts });
+    trace('march.acceleration.check', { marchInfo: before, decision });
+    if (!decision.shouldAccelerate) {
+      if (!record.accelerationSucceeded) save({ marchWaitMs: computeConservativeWaitMs(record, before.remainingMs) });
+      return { accelerated: Boolean(record.accelerationSucceeded), reason: decision.reason };
+    }
+    const intent = { marchId: before.marchId, at: now(), remainingMs: before.remainingMs,
+      endTimeMs: before.endTimeMs, attempt: decision.attemptIndex };
+    save({ state: 'accelerating', marchId: intent.marchId, accelerationIntentAt: intent.at,
+      pendingAcceleration: intent, accelerationAttempts: intent.attempt, accelerationMaxAttempts: maxAttempts,
+      accelerationAttempted: intent.attempt >= maxAttempts, marchRemainingBeforeMs: before.remainingMs,
+      marchWaitMs: computeConservativeWaitMs(record, before.remainingMs) });
+    trace('march.acceleration.request', { marchId: intent.marchId, attempt: intent.attempt, remainingBeforeMs: before.remainingMs });
+    let reply;
+    try {
+      ensureActive();
+      reply = await session.send('war_speedup', { marchId: intent.marchId });
+      await session.refresh();
+      ensureActive();
+    } catch (error) {
+      if (signal?.aborted || error.battlefieldEnded) throw error;
+      save({ state: 'waiting_arrival', accelerationAttempted: true, accelerationError: error.message,
+        pendingAcceleration: error.serverRejected ? null : intent });
+      trace('march.acceleration.response', { marchId: intent.marchId, attempt: intent.attempt,
+        effectConfirmed: false, serverRejected: Boolean(error.serverRejected), message: error.message });
+      return { accelerated: Boolean(record.accelerationSucceeded), reason: 'acceleration-unconfirmed' };
+    }
+    const after = inspect(reply);
+    const at = now();
+    const effectConfirmed = verify(intent, after, at);
+    trace('march.acceleration.response', { marchId: intent.marchId, attempt: intent.attempt,
+      effectConfirmed, remainingBeforeMs: before.remainingMs, remainingAfterMs: after.remainingMs,
+      netReductionMs: computeAccelerationNetReductionMs(before, after, at - intent.at) });
+    if (!effectConfirmed) {
+      save({ state: 'waiting_arrival', accelerationAttempted: true, accelerationError: '当前行军的加速效果待核验，等待到达' });
+      return { accelerated: Boolean(record.accelerationSucceeded), reason: 'acceleration-effect-unverifiable' };
+    }
+    if (intent.attempt >= maxAttempts || after.remainingMs <= MIN_ACCELERATE_REMAINING_MS) {
+      return { accelerated: true, effectConfirmed: true, confirmedCount: intent.attempt };
+    }
+  }
 }

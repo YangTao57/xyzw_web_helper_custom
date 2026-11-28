@@ -1,4 +1,8 @@
-﻿[2026-11-26] SALT_TEST_V1_20261126 新增独立「盐场测试（Salt Test）」模块（基线 main 1ecd74d9343bcd155b217ae439664ac1d3ba47ca）
+﻿[2026-11-28] SALT_TEST_V5_20261128 盐场测试驻守、个人结算和跨批恢复
+基线 GitHub main 6f3748aa6bde0306c73da95f2dbabe7525b5f0f8。修改 src/utils/saltTest/、批量盐场测试入口与状态卡。成员时间戳按角色键核对；个人计数和终态确认攻击；军团目标及加速未决意图跨批恢复；归属确认和本批占领去重。旧模块、自建定时映射及自动周计划沿用原实现。
+11月21日旧模块15号历史诊断已离线回放。pnpm test:salt 通过 110 项，pnpm verify 通过维护检查、685 项离线回归和生产构建。V5 实服连续攻占与加速扣费仍待活动期核验。见 docs/salt-test.md。
+
+[2026-11-26] SALT_TEST_V1_20261126 新增独立「盐场测试（Salt Test）」模块（基线 main 1ecd74d9343bcd155b217ae439664ac1d3ba47ca）
 - 新增独立目录 src/utils/saltTest/{model,session,accelerator,coordinator,runner,diagnostics}.js、src/utils/batch/tasksSaltTest.js、src/components/Batch/SaltTestDiagnosticsPanel.vue 及 docs/salt-test.md；
 - 最小兼容接入 src/utils/batch/index.js、src/views/BatchDailyTasks.vue 与 maintenance/modules.json；原「盐场参与一次」零改动、存储与诊断完全隔离；
 - 新增离线测试 test/saltTest.test.js 与 test/saltTestCompat.test.js；离线通过不代表活动期实服验证通过。

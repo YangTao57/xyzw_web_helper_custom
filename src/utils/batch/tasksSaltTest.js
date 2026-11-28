@@ -3,6 +3,7 @@ import {
   MIN_MARCH_MS,
   NAVIGATION_VERSION,
   SALT_TEST_LABELS,
+  saltTestResult,
   createSaltTestRecordStore,
   pick,
 } from '../saltTest/model.js';
@@ -151,7 +152,7 @@ export function createTasksSaltTest(deps) {
           let coordinator = null;
           shouldStop.value = false;
           isRunning.value = true;
-          log('批次', `启动盐场测试（版本 ${SALT_TEST_DIAGNOSTIC_VERSION}）；独立存储 xyzw_salt_test_v1；连续攻击冷却 6s、支持 war_speedup 单次加速、多军团独立调度`);
+          log('批次', `启动盐场测试（版本 ${SALT_TEST_DIAGNOSTIC_VERSION}）；独立存储 xyzw_salt_test_v1；连续攻击冷却 6s、一跳最多加速 1 次、两跳最多 2 次、多军团独立调度`);
 
           try {
             saltTestRows.value = ids.map(tokenId => ({ tokenId, state: 'pending', attempts: 0, attackRound: 0 }));
@@ -161,18 +162,14 @@ export function createTasksSaltTest(deps) {
             const update = record => {
               const index = saltTestRows.value.findIndex(row => row.tokenId === record.tokenId);
               if (index >= 0) saltTestRows.value[index] = { ...record };
-              statusRef.value[record.tokenId] = record.state === 'occupied'
-                ? 'completed'
-                : ['failed', 'attack_unknown', 'dead', 'blocked'].includes(record.state)
-                  ? 'failed'
-                  : record.state === 'stopped' ? 'stopped' : 'running';
+              statusRef.value[record.tokenId] = saltTestResult(record).status;
 
               const detail = `${SALT_TEST_LABELS[record.state] || record.state}`
                 + `${record.legionId != null ? `；军团 ${record.legionId}` : ''}`
                 + `${record.target ? `；目标 ${record.target.buildingId}` : ''}`
-                + `${record.attackRound ? `；已攻 ${record.attackRound} 轮` : ''}`
-                + `${record.occupiedTargets?.length ? `；已占领 ${record.occupiedTargets.length} 个` : ''}`
-                + `${record.error ? `；${record.error}` : ''}`;
+                + `${record.attackRound ? `；发攻请求 ${record.attackRound} 次` : ''}`
+                + `${record.occupiedTargets?.length ? `；本批新增 ${record.batchOccupiedCount || 0}、账号累计 ${record.occupiedTargets.length} 个` : ''}`
+                + `${record.error || record.finishReason ? `；${record.error || record.finishReason}` : ''}`;
 
               if (lastMessages.get(record.tokenId) !== detail) {
                 log(
@@ -206,19 +203,21 @@ export function createTasksSaltTest(deps) {
             clearInterval(timer);
             try {
               for (const row of saltTestRows.value) {
-                if (!['occupied', 'dead', 'blocked', 'failed', 'attack_unknown', 'occupation_pending', 'stopped'].includes(row.state)) {
+                if (saltTestResult(row).status === 'running') {
                   row.state = signal.aborted ? 'stopped' : 'failed';
                   row.error = row.error || batchError || (signal.aborted ? '盐场测试已停止' : '盐场测试未返回终态');
                 }
-                statusRef.value[row.tokenId] = row.state === 'occupied' ? 'completed' : row.state === 'stopped' ? 'stopped' : 'failed';
+                statusRef.value[row.tokenId] = saltTestResult(row).status;
               }
               const legionSummary = coordinator?.summarize?.() || {};
               diagnostic.finish(
                 saltTestRows.value.map((row, index) => ({ ...row, ...accounts[index] })),
                 legionSummary,
               );
-              const occupiedCount = saltTestRows.value.reduce((sum, row) => sum + (row.occupiedTargets?.length || 0), 0);
-              log('批次', `盐场测试结束：累计确认占领 ${occupiedCount} 个据点；请导出“盐场测试诊断 JSON”核验细节`);
+              const groups = Object.values(legionSummary).flatMap(Object.values);
+              const added = groups.reduce((sum, g) => sum + g.batchOccupiedCount, 0);
+              const total = groups.reduce((sum, g) => sum + g.occupiedTargets.length, 0);
+              log('批次', `盐场测试结束：本批新增占领 ${added} 个；相关战场军团累计确认 ${total} 个`);
             } finally {
               activeController.abort();
               controller = null;
@@ -226,11 +225,7 @@ export function createTasksSaltTest(deps) {
             }
           }
 
-          return saltTestRows.value.map(row => ({
-            tokenId: row.tokenId,
-            status: row.state === 'occupied' ? 'completed' : row.state === 'stopped' ? 'stopped' : 'failed',
-            exceptions: row.state === 'occupied' ? [] : [row.error || SALT_TEST_LABELS[row.state] || '盐场测试未完成'],
-          }));
+          return saltTestRows.value.map(saltTestResult);
         });
       });
     } catch (error) {

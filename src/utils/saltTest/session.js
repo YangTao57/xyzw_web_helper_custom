@@ -1,6 +1,6 @@
 import { XyzwLegionWarWebSocketClient } from '../xyzwLegionWarWebSocket.js';
 import { summarizeSaltResponse } from '../saltField/debug.js';
-import { mergeSaltTestBattlefield, pick } from './model.js';
+import { assertBattlefieldActive, mergeSaltTestBattlefield, pick } from './model.js';
 import { saltTestBattlefieldEvidence } from './diagnostics.js';
 
 // SALT_TEST_V1_20261126
@@ -164,7 +164,7 @@ export async function openSaltTestSession({ token, info, signal, Client = SaltTe
   let revision = 0;
   let lastMapEvidence = null;
 
-  const merge = (data, source = 'push-or-response') => {
+  const merge = (data, source = 'push-or-response', full = false) => {
     const bf = pick(data, 'battlefield');
     if (diagnostic) {
       try {
@@ -191,8 +191,10 @@ export async function openSaltTestSession({ token, info, signal, Client = SaltTe
         diagnostic.record('diagnostic.packet.failed', { source, revisionBefore: revision });
       }
     }
-    if (bf) {
-      mergeSaltTestBattlefield(snapshot, bf);
+    // The socket listener also sees stale, rejected and unmatched responses. Apply replies only after matching the pending request.
+    const cmd = String(data?.cmd ?? data?._raw?.cmd ?? '').toLowerCase();
+    if (bf && !(source === 'socket' && cmd.endsWith('resp'))) {
+      mergeSaltTestBattlefield(snapshot, bf, { full });
       revision++;
     }
   };
@@ -233,12 +235,13 @@ export async function openSaltTestSession({ token, info, signal, Client = SaltTe
 
     const send = async (cmd, body = {}) => {
       if (signal.aborted) throw new Error('任务已停止');
+      if (!['war_getbattlefieldinfo', 'war_enterbattlefield'].includes(cmd)) assertBattlefieldActive(snapshot);
       const requestBody = { battlefieldId: info.battlefieldId, ...body };
       const requestSeq = ws.seq + 1;
       trace('command.request', { cmd, seq: requestSeq, body: requestBody, roleCodeId: roleCodeId ?? null });
       try {
         const result = await ws.sendWithPromise(cmd, requestBody, 10000);
-        merge(result, 'resolved-body');
+        merge(result, 'resolved-body', cmd === 'war_getbattlefieldinfo');
         if (!pick(result, 'battlefield')) diagnostic?.record('command.result.body', { cmd, seq: requestSeq, body: result });
         return result;
       } catch (error) {
@@ -261,7 +264,7 @@ export async function openSaltTestSession({ token, info, signal, Client = SaltTe
     const refresh = async () => {
       const result = await send('war_getbattlefieldinfo');
       const bf = pick(result, 'battlefield');
-      if (!bf?.roles || !Object.prototype.hasOwnProperty.call(bf.roles, String(roleCodeId))) {
+      if (!bf?.roles || !Object.hasOwn(bf.roles, String(roleCodeId)) || !bf.roles[String(roleCodeId)]) {
         throw new Error('战场刷新未返回本角色快照，无法核验状态');
       }
       snapshot.roles[String(roleCodeId)] = bf.roles[String(roleCodeId)] == null

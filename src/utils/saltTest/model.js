@@ -15,7 +15,7 @@ import {
   counters,
 } from '../saltField/model.js';
 
-// SALT_TEST_V4_20261127
+// SALT_TEST_V5_20261128
 export {
   TEAM,
   NAVIGATION_VERSION,
@@ -46,11 +46,12 @@ export const MAX_ATTEMPTS = 3;
 export const MAX_HISTORY_IN_LOCAL_STORAGE = 50;
 
 export const SALT_TEST_BUILDING_SCORES = Object.freeze({
-  6: 120, // 核心（120分，HP=120）
-  5: 100, // 100分据点
-  3: 80,  // 80分据点
-  2: 50,  // 50分据点
-  1: 30,  // 30分据点
+  // 导航使用的类型权重。服务器地图分值来自各据点的 point 字段。
+  6: 120,
+  5: 100,
+  3: 80,
+  2: 50,
+  1: 30,
 });
 export const SALT_TEST_LEGAL_TYPES = Object.freeze([1, 2, 3, 5, 6]);
 export const SALT_TEST_TRAVERSABLE_FRIENDLY_TYPES = Object.freeze([1, 2, 3, 4, 5, 6]);
@@ -68,11 +69,39 @@ export const SALT_TEST_LABELS = {
   attack_unknown: '攻击结果待核验',
   occupation_pending: '占领待确认',
   occupied: '已占领',
+  no_target: '无可用目标',
+  round_limit: '已达攻击轮数上限',
+  ended: '战场已结束',
   dead: '角色已死亡（已停止）',
   blocked: '目标受阻',
   failed: '失败',
   stopped: '已停止',
 };
+
+export function saltTestResult(row) {
+  const progress = row.batchOccupiedCount || 0;
+  const total = row.occupiedTargets?.length || 0;
+  const reason = row.error || row.finishReason || SALT_TEST_LABELS[row.state];
+  let status;
+  switch (row.state) {
+    case 'occupied': status = 'completed'; break;
+    case 'stopped': status = 'stopped'; break;
+    case 'no_target':
+    case 'ended': status = progress ? 'completed' : 'skipped'; break;
+    case 'attack_unknown':
+    case 'occupation_pending':
+    case 'round_limit': status = progress ? 'partial' : 'warning'; break;
+    case 'dead':
+    case 'blocked':
+    case 'failed': status = progress ? 'partial' : 'failed'; break;
+    default: status = 'running';
+  }
+  const needsReview = ['attack_unknown', 'occupation_pending'].includes(row.state);
+  return { tokenId: row.tokenId, status, verificationRequired: needsReview,
+    verificationDetails: needsReview && reason ? [reason] : [],
+    details: [`本批新增占领 ${progress}，账号累计 ${total}`, reason].filter(Boolean),
+    exceptions: ['partial', 'failed', 'warning'].includes(status) && reason ? [reason] : [] };
+}
 
 const integer = value => {
   if (typeof value !== 'number' && !(typeof value === 'string' && /^-?\d+$/.test(value))) return null;
@@ -99,7 +128,7 @@ export function buildingScoreOfType(type) {
 }
 
 /**
- * 盐场测试独立目标合法性判定：支持核心(type=6,120分)、100分(5)、80分(3)、50分(2)、30分(1)。
+ * 盐场测试独立目标合法性判定：支持类型 6、5、3、2、1。
  * 与原 saltField/model.js 的 targetLegal 完全隔离。
  */
 export function saltTestTargetLegal(building, legionId) {
@@ -154,8 +183,8 @@ function evaluateSteppingStonePotential(buildingId, legionId, map) {
  * 盐场测试独立导航规划：
  * 1. 允许己方大本营（type=4）与己方已占领据点（type=1/2/3/5/6）作为中转通行；
  * 2. 限制最多跨 maxHops 跳（默认 2 跳），尽量只跨 1 跳，不规划 3 跳及以上长途目标；
- * 3. 目标优先级：120分核心 > 100分 > 80分 > 50分 > 30分；
- * 4. 同分值下优先跳数更少、距离更短；同为 30 分跳板时优先朝向高分据点（50/80/100/120分）方向。
+ * 3. 类型优先级依次为 6、5、3、2、1；
+ * 4. 同类型先比较跳数。类型 1 再比较前瞻目标的权重和数量，最后比较距离。
  */
 export function saltTestNavigationPlan(role, buildings, excluded = [], metadata = {}, options = {}) {
   const start = normalizePosition(role?.position);
@@ -227,7 +256,8 @@ export function saltTestNavigationPlan(role, buildings, excluded = [], metadata 
             buildingHops: nextHops,
             path: nextPath,
             type: tile.type,
-            score,
+            score, // 据点类型优先级
+            mapPoints: integer(buildings[nid]?.point),
             lookaheadBestScore: potential.lookaheadBestScore,
             lookaheadHighCount: potential.lookaheadHighCount,
             source: tile.source,
@@ -282,19 +312,39 @@ export function saltTestNavigationPlan(role, buildings, excluded = [], metadata 
  * 扩展快照合并：完整保留 buildingData（含 hP/maxHP/belongsLegionId 及任何扩展字段）、
  * roles（完整角色列表用于驻守判定）、marches（行军队列）以及 legions/legionInfo。
  */
-export function mergeSaltTestBattlefield(snapshot, delta) {
+const occupancyFields = ['memberV2', 'membersV2', 'battleQueue', 'garrison', 'defenders', 'members'];
+const isDictionary = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+
+function mergeBuildingDelta(old, value) {
+  const next = { ...old, ...value };
+  for (const field of [...occupancyFields, 'marches']) {
+    if (!isDictionary(value[field])) continue;
+    const members = { ...(isDictionary(old?.[field]) ? old[field] : {}) };
+    for (const [id, entry] of Object.entries(value[field])) {
+      if (entry === null) delete members[id];
+      else members[id] = entry;
+    }
+    next[field] = members;
+  }
+  return next;
+}
+
+export function mergeSaltTestBattlefield(snapshot, delta, { full = false } = {}) {
   if (!delta || typeof delta !== 'object') return;
   for (const field of ['id', 'confId', 'legionWarMap', 'mapName', 'type', 'subType', 'state']) {
     if (Object.prototype.hasOwnProperty.call(delta, field)) snapshot[field] = delta[field];
   }
   for (const field of ['roles', 'buildingData', 'marches']) {
+    if (full) snapshot[field] = {};
     if (!delta[field] || typeof delta[field] !== 'object') continue;
     snapshot[field] ||= {};
     for (const [key, value] of Object.entries(delta[field])) {
       if (value === null && field === 'buildingData') snapshot[field][key] = null;
       else if (value === null) delete snapshot[field][key];
       else if (typeof value === 'object' && !Array.isArray(value)) {
-        snapshot[field][key] = { ...(snapshot[field][key] || {}), ...value };
+        snapshot[field][key] = field === 'buildingData' && !full
+          ? mergeBuildingDelta(snapshot[field][key], value)
+          : { ...snapshot[field][key], ...value };
       } else {
         snapshot[field][key] = value;
       }
@@ -400,29 +450,27 @@ export function inspectBuildingOccupancy(buildingId, selfLegionId, snapshot, opt
 
   const otherLegions = new Set();
   const inspectedFields = [];
-
-  // 1. 检查据点对象上可能存在的驻守/战斗队列字段（如 memberV2 / membersV2 / battleQueue / garrison）
-  for (const field of ['memberV2', 'membersV2', 'battleQueue', 'garrison', 'defenders', 'members']) {
-    const value = building.raw?.[field];
+  const roles = snapshot?.roles || {};
+  for (const field of occupancyFields) {
+    const value = building.raw[field];
     if (value == null) continue;
-    const entries = Array.isArray(value)
-      ? value
-      : typeof value === 'object' ? Object.values(value) : [];
-    if (!entries.length) continue;
+    const list = Array.isArray(value);
+    if (!list && !isDictionary(value)) {
+      return { blocked: true, reason: 'building-occupant-legion-unverifiable', buildingId, evidence: { field } };
+    }
     inspectedFields.push(field);
-    for (const entry of entries) {
-      const legion = extractEntryLegionId(entry);
+    for (const [key, entry] of Object.entries(value)) {
+      let legion = extractEntryLegionId(entry);
       if (legion == null) {
-        // 无法识别该驻守条目的军团归属：失败关闭
-        return {
-          blocked: true,
-          reason: 'building-occupant-legion-unverifiable',
-          buildingId,
-          isNeutral: true,
-          otherLegions: [...otherLegions],
-          occupantCount: entries.length,
-          evidence: { field, entryKeys: entry && typeof entry === 'object' ? Object.keys(entry).slice(0, 12) : [] },
-        };
+        // memberV2 uses role-code keys and timestamp values. Battle queue keys can be combat IDs.
+        const memberId = entry?.roleCodeId ?? entry?.codeIdV2 ?? entry?.codeId
+          ?? (!list && ['memberV2', 'membersV2'].includes(field) && entry != null ? key : null);
+        if (memberId != null) legion = extractEntryLegionId(roles[String(memberId)]);
+      }
+      if (!(legion > 0)) {
+        return { blocked: true, reason: 'building-occupant-legion-unverifiable',
+          buildingId, isNeutral: true, otherLegions: [...otherLegions],
+          occupantCount: Object.keys(value).length, evidence: { field } };
       }
       if (legion !== selfLegion) otherLegions.add(legion);
     }
@@ -478,11 +526,10 @@ export function inspectBuildingOccupancy(buildingId, selfLegionId, snapshot, opt
   }
 
   // 3. 若快照中完全缺少其他角色视图（仅含自己且无据点驻守字段），按失败关闭策略阻止盲攻
-  const hasExplicitBuildingOccupancy = inspectedFields.length > 0
-    || Object.prototype.hasOwnProperty.call(building.raw || {}, 'memberV2')
-    || Object.prototype.hasOwnProperty.call(building.raw || {}, 'battleQueue');
-  const hasMultiRoleSnapshot = roleEntries.length > 1 || options.rolesSnapshotComplete === true;
-  if (!hasExplicitBuildingOccupancy && !hasMultiRoleSnapshot && !options.allowSingleRoleSnapshot) {
+  const hasMemberList = inspectedFields.some(field => field !== 'battleQueue');
+  const fullRoles = options.rolesSnapshotComplete === true && roleEntries.length > 0;
+  const testRoleView = options.allowSingleRoleSnapshot === true && roleEntries.length > 0;
+  if (!hasMemberList && !fullRoles && !testRoleView) {
     return {
       blocked: true,
       reason: 'occupancy-unverifiable-single-role-snapshot',
@@ -509,12 +556,50 @@ export function inspectBuildingOccupancy(buildingId, selfLegionId, snapshot, opt
  * 角色死亡判定：严格区分行军、攻击中、空闲、战场结束与真实角色死亡。
  * 不将未经核实的普通 over 状态直接认定为死亡（需结合 d 增加或战场未结束的二次核验）。
  */
+export function isBattlefieldEnded(snapshot) {
+  return ['ended', 'finished', 'closed', 'over'].includes(String(snapshot?.state ?? '').toLowerCase());
+}
+
+export function assertBattlefieldActive(snapshot) {
+  if (isBattlefieldEnded(snapshot)) {
+    throw Object.assign(new Error('战场已结束'), { battlefieldEnded: true });
+  }
+}
+
+export function attackEvidence(pending, role, building, legionId) {
+  const after = counters(role);
+  const hit = pending.aBBefore != null && after.aB > pending.aBBefore && role?.state === 'idle';
+  const death = pending.dBefore != null && after.d > pending.dBefore && role?.state === 'over';
+  const captured = Number(legionId) > 0 && building?.belongsLegionId === Number(legionId);
+  return { hit, death, captured, resolved: hit || death || captured };
+}
+
+// Live, reconnected and unselected attackers use the same attribution and no-damage guard.
+export function settledAttack(record, role, building, proof, at, polls, reconciled) {
+  const pending = record.pendingAttack;
+  const after = counters(role);
+  const hpDelta = pending.hpBefore != null && building.hP != null ? pending.hpBefore - building.hP : null;
+  const entry = { ...pending, hpAfter: building.hP, hpDelta, hpDeltaMatchesSingleHit: proof.hit && hpDelta === 1,
+    personalHit: proof.hit, captured: proof.captured, settlementPolls: polls, aBAfter: after.aB ?? null,
+    dAfter: after.d ?? null, acceptedAt: record.lastAttackAcceptedAt, settledAt: at, reconciled };
+  const capturePending = !proof.death && (proof.captured || building.hP === 0)
+    ? { buildingId: pending.targetId, previousOwner: pending.previousOwner ?? record.target?.belongsLegionId } : null;
+  const zeroHpRounds = proof.hit && !proof.captured && hpDelta != null && hpDelta <= 0 ? (record.zeroHpRounds || 0) + 1 : 0;
+  const frozenTarget = zeroHpRounds >= 2
+    ? { buildingId: pending.targetId, reason: 'consecutive-zero-hp-delta', at } : null;
+  const changes = { pendingAttack: null, frozenTarget, capturePending, zeroHpRounds,
+    lastAttackSettledAt: at, attackHistory: [...(record.attackHistory || []), entry],
+    state: proof.death ? 'dead' : frozenTarget ? 'blocked' : capturePending ? 'occupation_pending' : 'ready',
+    error: frozenTarget ? '连续两轮本号已结算但目标 HP 未下降，已停攻待核验' : null };
+  return { entry, changes };
+}
+
 export function detectRoleDeath(role, baseline = null, snapshot = null) {
   if (!role || typeof role !== 'object') {
     return { isDead: false, candidateOver: false, reason: 'missing-role', evidence: null };
   }
   const bfState = snapshot?.state ?? null;
-  const battlefieldEnded = ['ended', 'finished', 'closed', 'over'].includes(String(bfState || '').toLowerCase());
+  const battlefieldEnded = isBattlefieldEnded(snapshot);
   const d = integer(role.d);
   const baselineD = integer(baseline?.d);
   const revive = integer(role.revive);
@@ -594,6 +679,19 @@ export function createSaltTestRecordStore(storage, options = {}) {
     return data;
   };
   return {
+    listBattlefield(battlefieldId) {
+      const selected = [];
+      for (const [key, record] of Object.entries(read())) {
+        const [bf, role] = JSON.parse(key);
+        if (String(bf) !== String(battlefieldId)) continue;
+        if (!record || !Object.hasOwn(SALT_TEST_LABELS, record.state)
+          || String(record.battlefieldId) !== String(bf) || String(record.roleCodeId) !== String(role)) {
+          throw new Error('盐场测试账号记录格式异常，禁止执行');
+        }
+        selected.push(record);
+      }
+      return selected;
+    },
     get(battlefieldId, roleCodeId) {
       const recordKey = JSON.stringify([String(battlefieldId), String(roleCodeId)]);
       const record = read()[recordKey];

@@ -21,12 +21,12 @@
           <p>独立盐场测试模块：支持加速行军、连续攻击（默认6秒间隔）、HP归零占领确认、他团驻守拦截、死亡停号与多军团独立调度。不影响“盐场参与一次”。</p>
           <div v-for="row in saltTestRows" :key="row.tokenId" style="margin-bottom: 6px; overflow-wrap: anywhere">
             {{ tokens.find(t => t.id === row.tokenId)?.name || row.tokenId }}：
-            {{ ({pending:'待准备',preparing:'布阵中',targeting:'选址中',submitting:'提交行军中',marching:'行军中',accelerating:'加速行军中',waiting_arrival:'等待到达',ready:'待攻击',attacking:'连续攻击中',attack_unknown:'攻击结果待核验',occupation_pending:'占领待确认',occupied:'已占领',dead:'角色已死亡（已停止）',blocked:'目标受阻',failed:'失败',stopped:'已停止'})[row.state] || row.state }}
+            {{ SALT_TEST_LABELS[row.state] || row.state }}
             <span v-if="row.legionId != null"> · 军团 {{ row.legionId }}</span>
             <span v-if="row.target"> · 目标 {{ row.target.buildingId }}</span>
-            <span v-if="row.attackRound"> · 已攻 {{ row.attackRound }} 轮</span>
-            <span v-if="row.occupiedTargets?.length"> · 已占领 {{ row.occupiedTargets.length }} 个</span>
-            <span v-if="row.error"> · {{ row.error }}</span>
+            <span v-if="row.attackRound"> · 发攻请求 {{ row.attackRound }} 次</span>
+            <span v-if="row.occupiedTargets?.length"> · 本批新增 {{ row.batchOccupiedCount || 0 }} 个，账号累计 {{ row.occupiedTargets.length }} 个</span>
+            <span v-if="row.error || row.finishReason"> · {{ row.error || row.finishReason }}</span>
           </div>
           <n-button size="small" :disabled="!isSaltTestRunning()" @click="stopSaltTest">停止盐场测试</n-button>
         </n-card>
@@ -2997,6 +2997,7 @@ import {
 } from "vue";
 import AutoWeeklyPanel from "@/components/Batch/AutoWeeklyPanel.vue";
 import SaltDiagnosticsPanel from "@/components/Batch/SaltDiagnosticsPanel.vue";
+import { SALT_TEST_LABELS } from "@/utils/saltTest/model.js";
 import SaltTestDiagnosticsPanel from "@/components/Batch/SaltTestDiagnosticsPanel.vue";
 import { getActivityCycle, getGameNow, isAutoTaskOpen } from "@/utils/autoSchedule/activityCycle.js";
 import { getVerificationMetadata } from "@/utils/batch/taskResult.js";
