@@ -15,7 +15,7 @@ import {
   counters,
 } from '../saltField/model.js';
 
-// SALT_TEST_V5_20261128
+// SALT_TEST_V6_20261128
 export {
   TEAM,
   NAVIGATION_VERSION,
@@ -67,6 +67,7 @@ export const SALT_TEST_LABELS = {
   ready: '待攻击',
   attacking: '连续攻击中',
   attack_unknown: '攻击结果待核验',
+  teammate_pending: '等待队友结算超时',
   occupation_pending: '占领待确认',
   occupied: '已占领',
   no_target: '无可用目标',
@@ -88,6 +89,7 @@ export function saltTestResult(row) {
     case 'stopped': status = 'stopped'; break;
     case 'no_target':
     case 'ended': status = progress ? 'completed' : 'skipped'; break;
+    case 'teammate_pending':
     case 'attack_unknown':
     case 'occupation_pending':
     case 'round_limit': status = progress ? 'partial' : 'warning'; break;
@@ -450,6 +452,7 @@ export function inspectBuildingOccupancy(buildingId, selfLegionId, snapshot, opt
 
   const otherLegions = new Set();
   const inspectedFields = [];
+  let opaqueBattle = null;
   const roles = snapshot?.roles || {};
   for (const field of occupancyFields) {
     const value = building.raw[field];
@@ -459,7 +462,14 @@ export function inspectBuildingOccupancy(buildingId, selfLegionId, snapshot, opt
       return { blocked: true, reason: 'building-occupant-legion-unverifiable', buildingId, evidence: { field } };
     }
     inspectedFields.push(field);
-    for (const [key, entry] of Object.entries(value)) {
+    const entries = Object.entries(value);
+    for (const [key, entry] of entries) {
+      // A single numeric combat ID with a timestamp is an observed queue format, not a role ID.
+      if (field === 'battleQueue' && !list && entries.length === 1 && /^\d+$/.test(key)
+        && Number.isSafeInteger(entry) && entry > 0) {
+        opaqueBattle = { queueId: key, queueTime: entry };
+        continue;
+      }
       let legion = extractEntryLegionId(entry);
       if (legion == null) {
         // memberV2 uses role-code keys and timestamp values. Battle queue keys can be combat IDs.
@@ -494,10 +504,12 @@ export function inspectBuildingOccupancy(buildingId, selfLegionId, snapshot, opt
     : [];
 
   let sameTileCount = 0;
+  const combatants = [];
   for (const [roleKey, role] of roleEntries) {
     if (role.state === 'over') continue;
     if (!samePosition(role.position, targetPos)) continue;
     sameTileCount++;
+    if (role.state === 'combat') combatants.push(roleKey);
     const legion = integer(role.legionID ?? role.legionId);
     if (legion == null) {
       return {
@@ -523,6 +535,21 @@ export function inspectBuildingOccupancy(buildingId, selfLegionId, snapshot, opt
       occupantCount: sameTileCount,
       evidence: { roleCount: roleEntries.length, sameTileCount },
     };
+  }
+
+  if (opaqueBattle) {
+    const [actor] = combatants;
+    const members = building.memberV2;
+    const previous = options.verifiedBattle;
+    const previouslyVerified = previous != null && previous.roleCodeId === actor
+      && previous.queueId === opaqueBattle.queueId && previous.queueTime === opaqueBattle.queueTime;
+    const verified = combatants.length === 1 && isDictionary(members) && Object.hasOwn(members, actor)
+      && (options.inFlightAttacks?.has(actor) || previouslyVerified);
+    const evidence = { field: 'battleQueue', ...opaqueBattle };
+    if (verified) evidence.roleCodeId = actor;
+    return { blocked: true, waitForTeammate: Boolean(verified), buildingId, isNeutral: true,
+      reason: verified ? 'teammate-in-combat' : 'building-occupant-legion-unverifiable',
+      otherLegions: [], occupantCount: sameTileCount, evidence };
   }
 
   // 3. 若快照中完全缺少其他角色视图（仅含自己且无据点驻守字段），按失败关闭策略阻止盲攻

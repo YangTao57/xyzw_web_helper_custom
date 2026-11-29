@@ -9,7 +9,7 @@ import {
   saltTestTargetLegal,
 } from './model.js';
 
-// SALT_TEST_V5_20261128
+// SALT_TEST_V6_20261128
 
 export function legionGroupKey(battlefieldId, legionId) {
   return `${String(battlefieldId)}:${String(legionId)}`;
@@ -63,6 +63,7 @@ export class SaltTestCoordinator {
         batchCaptures: new Set(),
         captureCredits: new Map(),
         newCaptureCount: 0,
+        verifiedBattles: new Map(), // buildingId -> last observed friendly combat ID and role
         inFlightAttacks: new Map(), // buildingId -> Set<roleCodeId>
         pendingVerificationTargets: new Map(), // buildingId -> (roleCodeId -> unresolved attack)
         attackCount: 0,
@@ -301,6 +302,17 @@ export class SaltTestCoordinator {
     if (inFlight.size === 0) group.inFlightAttacks.delete(buildingId);
   }
 
+  inspectOccupancy(battlefieldId, legionId, buildingId, snapshot, options = this.occupancyOptions) {
+    const group = this.getGroup(battlefieldId, legionId);
+    const result = inspectBuildingOccupancy(buildingId, legionId, snapshot, {
+      ...options, inFlightAttacks: group.inFlightAttacks.get(buildingId),
+      verifiedBattle: group.verifiedBattles.get(buildingId),
+    });
+    if (result.waitForTeammate) group.verifiedBattles.set(buildingId, result.evidence);
+    else group.verifiedBattles.delete(buildingId);
+    return result;
+  }
+
   blockTarget(battlefieldId, legionId, buildingId, roleCodeId) {
     this.getGroup(battlefieldId, legionId).blockedTargets.add(buildingId);
     this.releaseTarget(battlefieldId, legionId, buildingId, roleCodeId);
@@ -371,8 +383,8 @@ export class SaltTestCoordinator {
         blockedCandidates.push({ buildingId: candidate.buildingId, reason: 'hp-already-zero' });
         continue;
       }
-      const occupancy = inspectBuildingOccupancy(candidate.buildingId, legionId, snapshot, this.occupancyOptions);
-      if (occupancy.blocked) {
+      const occupancy = this.inspectOccupancy(battlefieldId, legionId, candidate.buildingId, snapshot);
+      if (occupancy.blocked && !occupancy.waitForTeammate) {
         blockedCandidates.push({
           buildingId: candidate.buildingId,
           reason: occupancy.reason,

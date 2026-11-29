@@ -210,7 +210,7 @@ export function createTasksSaltTest(deps) {
                 statusRef.value[row.tokenId] = saltTestResult(row).status;
               }
               const legionSummary = coordinator?.summarize?.() || {};
-              diagnostic.finish(
+              await diagnostic.finish(
                 saltTestRows.value.map((row, index) => ({ ...row, ...accounts[index] })),
                 legionSummary,
               );

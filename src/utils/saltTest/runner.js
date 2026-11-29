@@ -13,19 +13,20 @@ import {
   computeAttackCooldownMs,
   counters,
   detectRoleDeath,
-  inspectBuildingOccupancy,
   readBuildingState,
   saltTestTargetLegal,
 } from './model.js';
 import { computeMarchCheckDeadlineMs, inspectOwnMarch, tryAccelerateMarch } from './accelerator.js';
 import { SaltTestCoordinator } from './coordinator.js';
 
-// SALT_TEST_V5_20261128
+// SALT_TEST_V6_20261128
 export { abortError, wait };
 
 const MAX_BLOCKED_RESELECTS = 3;
 const SETTLEMENT_TIMEOUT_MS = 15000;
 const SETTLEMENT_POLL_INTERVAL_MS = 1000;
+const TEAMMATE_POLL_MS = 2000;
+const TEAMMATE_NO_PROGRESS_MS = 30000;
 
 export class SaltTestRunner {
   constructor({
@@ -752,6 +753,7 @@ export class SaltTestRunner {
     }
 
     let roundsOnThisTarget = 0;
+    let peerWait = null;
 
     while (roundsOnThisTarget < this.maxRoundsPerTarget) {
       this.check();
@@ -821,8 +823,9 @@ export class SaltTestRunner {
         return this.confirmOccupation(activeSession, targetId, this.record.target.belongsLegionId ?? bBefore.belongsLegionId);
       }
 
-      const occupancy = inspectBuildingOccupancy(targetId, this.record.legionId, activeSession.snapshot, this.occupancyOptions);
-      if (occupancy.blocked) {
+      const occupancy = this.coordinator.inspectOccupancy(activeSession.battlefieldId, this.record.legionId,
+        targetId, activeSession.snapshot, this.occupancyOptions);
+      if (occupancy.blocked && !occupancy.waitForTeammate) {
         const targetLevelBlock = [
           'other-legion-occupant-detected',
           'other-legion-in-building-field',
@@ -852,13 +855,10 @@ export class SaltTestRunner {
       }
 
       // 申请同军团目标级发攻许可（防止残血并发溢出与同毫秒齐射）
-      const permit = this.coordinator.tryAcquireAttackPermit(
-        activeSession.battlefieldId,
-        this.record.legionId,
-        targetId,
-        activeSession.roleCodeId,
-        bBefore.hP,
-      );
+      const permit = occupancy.waitForTeammate
+        ? { granted: false, reason: occupancy.reason, evidence: occupancy.evidence }
+        : this.coordinator.tryAcquireAttackPermit(activeSession.battlefieldId, this.record.legionId,
+          targetId, activeSession.roleCodeId, bBefore.hP);
       if (!permit.granted) {
         if (permit.reason === 'target-verification-pending') {
           this.save({
@@ -867,8 +867,19 @@ export class SaltTestRunner {
           });
           return { status: 'attack_unknown' };
         }
-        if (permit.reason === 'teammate-settlement-unconfirmed') {
-          await this.sleep(1000, this.signal);
+        if (permit.reason === 'teammate-in-combat') {
+          if (!peerWait || bBefore.hP < peerWait.hp) {
+            peerWait = { since: this.now(), hp: bBefore.hP };
+            this.diagnostic?.record('occupation.teammate.wait', { buildingId: targetId, hp: bBefore.hP,
+              reason: permit.reason, evidence: permit.evidence });
+          }
+          if (this.now() - peerWait.since >= TEAMMATE_NO_PROGRESS_MS) {
+            this.save({ state: 'teammate_pending', error: `目标 ${targetId} 等待队友结算 30 秒未见 HP 下降，保留原目标` });
+            this.diagnostic?.record('occupation.teammate.timeout', { buildingId: targetId, hp: bBefore.hP,
+              waitedMs: this.now() - peerWait.since, reason: permit.reason });
+            return { status: 'teammate_pending' };
+          }
+          await this.sleepReleasingSession(sessionRef, TEAMMATE_POLL_MS);
           continue;
         }
         if (['already-occupied', 'capture-pending', 'hp-zero'].includes(permit.reason)) {
@@ -878,6 +889,7 @@ export class SaltTestRunner {
         continue;
       }
 
+      peerWait = null;
       try {
         const beforeCounters = counters(currentRole);
         const round = (this.record.attackRound || 0) + 1;

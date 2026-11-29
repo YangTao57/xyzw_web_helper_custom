@@ -34,7 +34,7 @@ function createSimulation(options = {}) {
   const controller = new AbortController();
   const storage = options.storage || memoryStorage();
   const records = createSaltTestRecordStore(storage, { disableIndexedDb: true });
-  const diagStorage = { saved: [], async save(r) { this.saved.push(r); }, async list() { return []; }, async read() { return null; } };
+  const diagStorage = { async append() {} };
   const diagnostic = new SaltTestDiagnosticRecorder({
     accounts: [{ accountRef: 1, accountName: 'sim' }],
     storage: diagStorage,
@@ -421,7 +421,7 @@ test('角色死亡判定与死亡后立即停止该账号，不影响同军团�
   assert.equal(sim.buildings['1_2'].belongsLegionId, 10);
 
   // 诊断事件包含 role.dead.detected 与 role.operation.stopped，且不泄露敏感字段
-  const snap = sim.diagnostic.snapshot();
+  const snap = await sim.diagnostic.snapshot();
   assert.ok(snap.events.some(e => e.event === 'role.dead.detected'));
   assert.ok(snap.events.some(e => e.event === 'role.operation.stopped'));
   assert.ok(snap.events.some(e => e.event === 'occupation.capture.confirmed'));
@@ -652,8 +652,8 @@ test('V3：加速核验扣除自然时间流逝且不可读时保守回退；跨
   assert.equal(sim2Hop.buildings['29_26'].belongsLegionId, 100);
 });
 
-test('V3：页面刷新后新协调器自动回填跨军团目标认领与待核验状态，且诊断版本为 V5', async () => {
-  assert.equal(SALT_TEST_DIAGNOSTIC_VERSION, 'SALT_TEST_V5_20261128');
+test('V3：页面刷新后新协调器自动回填跨军团目标认领与待核验状态，且诊断版本为 V6', async () => {
+  assert.equal(SALT_TEST_DIAGNOSTIC_VERSION, 'SALT_TEST_V6_20261128');
   const storage = memoryStorage();
   const store = createSaltTestRecordStore(storage, { disableIndexedDb: true });
   store.save({
@@ -1114,4 +1114,190 @@ test('抵达时零 HP 且已由第三方接手，按行军前的归属识别换�
   await runBatch(sim, a);
   assert.deepEqual(attacks(sim).map(call => call.params.buildingId), ['1_1']);
   assert.equal(a.record.state, 'occupied');
+});
+
+test('V6：单批超过 12 MiB 和 30000 条仍收录，增量写入、并发刷新和结束标记连续', async () => {
+  const writes = [];
+  const recorder = new SaltTestDiagnosticRecorder({ storage: {
+    async append(meta, chunks) { writes.push({ meta, chunks }); },
+  } });
+  const payload = 'x'.repeat(420);
+  for (let n = 0; n < 30001; n++) recorder.record('sample', { n, payload, token: 'PRIVATE' });
+  await Promise.all([recorder.flush(), recorder.flush()]);
+  recorder.record('after-limit', { n: 30001 });
+  await recorder.finish([{ state: 'occupied' }]);
+  assert.equal(writes.length, 2);
+  assert.equal(writes[1].chunks[0].start, 30001);
+  assert.equal(writes[1].chunks.length, 1);
+  const run = await recorder.snapshot();
+  assert.ok(run.bytes > 12 * 1024 * 1024);
+  assert.equal(run.droppedEvents, 0);
+  assert.equal(run.eventCount, 30003);
+  assert.equal(run.events.length, run.eventCount);
+  assert.ok(run.events.every((entry, i) => entry.index === i + 1));
+  assert.notEqual(run.events[0].token, 'PRIVATE');
+  assert.deepEqual(run.events.slice(-2).map(e => e.event), ['after-limit', 'batch.finished']);
+  assert.ok(run.finishedAt);
+});
+
+test('V6：写入失败时可以导出，重试包含原分块，保存期间新增事件只写一次', async () => {
+  let fail = true;
+  let release;
+  let started;
+  const writing = new Promise(resolve => { started = resolve; });
+  const gate = new Promise(resolve => { release = resolve; });
+  const attempts = [];
+  const recorder = new SaltTestDiagnosticRecorder({ storage: { async append(meta, chunks) {
+    attempts.push({ meta, ranges: chunks.map(c => [c.start, c.count]) });
+    if (fail) throw new Error('QuotaExceededError');
+    if (attempts.length === 2) { started(); await gate; }
+  } } });
+  recorder.record('one');
+  await recorder.flush();
+  assert.match(recorder.status().storageWarning, /保存失败/);
+  assert.deepEqual((await recorder.snapshot()).events.map(e => e.event), ['one']);
+  fail = false;
+  recorder.record('two');
+  const second = recorder.flush();
+  await writing;
+  recorder.record('three');
+  const third = recorder.flush();
+  release();
+  await Promise.all([second, third]);
+  assert.deepEqual(attempts.map(a => a.ranges), [[[0, 1]], [[0, 1], [1, 1]], [[2, 1]]]);
+  assert.equal(recorder.status().storageWarning, '');
+  assert.equal(recorder.status().droppedEvents, 0);
+  assert.deepEqual((await recorder.snapshot()).events.map(e => e.event), ['one', 'two', 'three']);
+});
+
+test('V6：序列化异常单独计数，后续事件继续记录', async () => {
+  const recorder = new SaltTestDiagnosticRecorder({ storage: { async append() {} } });
+  recorder.record('first');
+  recorder.record('broken', { get invalid() { throw Error('unreadable'); } });
+  recorder.record('last');
+  await recorder.flush();
+  const run = await recorder.snapshot();
+  assert.equal(run.droppedEvents, 1);
+  assert.deepEqual(run.events.map(e => [e.index, e.event]), [[1, 'first'], [3, 'last']]);
+});
+
+function combatSnapshot() {
+  const tile = { id: '1_2', type: 1, hP: 1, maxHP: 1, belongsLegionId: -1,
+    memberV2: { A: 1795867396, P: 1795867396 }, battleQueue: { 15: 1795867396 } };
+  const position = { x: 1, y: 2 };
+  return { buildingData: { '1_2': tile }, roles: {
+    A: { state: 'idle', legionID: 7, position, aB: 0, d: 0 },
+    P: { state: 'combat', legionID: 7, position, aB: 0, d: 0 },
+  } };
+}
+
+test('V6：友方等待须匹配同点攻击许可、唯一交战角色及驻守。未知队列和敌方仍拦截', () => {
+  const coordinator = new SaltTestCoordinator();
+  const snapshot = combatSnapshot();
+  const tile = snapshot.buildingData['1_2'];
+  const inspect = () => coordinator.inspectOccupancy('bf', 7, '1_2', snapshot);
+  assert.equal(inspect().reason, 'building-occupant-legion-unverifiable');
+  coordinator.tryAcquireAttackPermit('bf', 7, '2_1', 'P', 1);
+  assert.equal(inspect().waitForTeammate, false);
+  coordinator.tryAcquireAttackPermit('bf', 7, '1_2', 'P', 1);
+  assert.equal(inspect().reason, 'teammate-in-combat');
+  assert.equal(inspect().blocked, true);
+  coordinator.releaseAttackPermit('bf', 7, '1_2', 'P');
+  assert.equal(inspect().waitForTeammate, true);
+  tile.battleQueue = { 16: 1795867403 };
+  assert.equal(inspect().waitForTeammate, false);
+  coordinator.tryAcquireAttackPermit('bf', 7, '1_2', 'P', 1);
+  snapshot.roles.X = { legionID: 9, position: { x: 1, y: 2 }, state: 'idle' };
+  assert.equal(inspect().reason, 'other-legion-occupant-detected');
+  delete snapshot.roles.X.legionID;
+  assert.equal(inspect().reason, 'role-legion-unverifiable');
+  delete snapshot.roles.X;
+  tile.memberV2.Q = 1795867403;
+  assert.equal(inspect().reason, 'building-occupant-legion-unverifiable');
+  delete tile.memberV2.Q;
+  tile.battleQueue[17] = 1795867404;
+  assert.equal(inspect().reason, 'building-occupant-legion-unverifiable');
+  delete tile.battleQueue[17];
+  delete tile.memberV2.P;
+  assert.equal(inspect().waitForTeammate, false);
+  snapshot.roles.P.state = 'idle';
+  assert.equal(inspect().waitForTeammate, false);
+});
+
+async function runWithCombatPeer(outcome) {
+  const snapshot = combatSnapshot();
+  const tile = snapshot.buildingData['1_2'];
+  const sim = createSimulation({ buildings: snapshot.buildingData, roles: snapshot.roles });
+  const coordinator = new SaltTestCoordinator();
+  coordinator.tryAcquireAttackPermit('bf-sim-1', 7, '1_2', 'P', 1);
+  const assignment = coordinator.selectTarget({ battlefieldId: 'bf-sim-1', legionId: 7, roleCodeId: 'P',
+    role: { ...snapshot.roles.P, position: { x: 2, y: 2 } }, snapshot });
+  assert.equal(assignment.target?.buildingId, '1_2');
+  const runner = sim.makeRunner('A', { legionID: 7 }, { coordinator });
+  const baseSleep = runner.sleep;
+  let polls = 0;
+  let releases = 0;
+  const connect = runner.connect;
+  runner.connect = async (...args) => {
+    const session = await connect(...args);
+    session.close = () => { releases++; };
+    return session;
+  };
+  runner.sleep = async (delay, signal) => {
+    if (delay === 2000) {
+      polls++;
+      assert.ok(releases >= polls);
+      assert.equal(sim.calls.filter(c => c.cmd === 'war_startattackbuilding').length, 0);
+      if (polls === 2 && outcome !== 'stalled') {
+        if (outcome === 'stopped') sim.controller.abort();
+        else {
+          tile.battleQueue = {};
+          sim.roles.P.state = 'idle';
+          coordinator.releaseAttackPermit('bf-sim-1', 7, '1_2', 'P');
+          if (outcome === 'captured') { tile.hP = 0; tile.belongsLegionId = 7; }
+        }
+      }
+    }
+    await baseSleep(delay, signal);
+  };
+  await runner.run();
+  const log = await sim.diagnostic.snapshot();
+  await sim.diagnostic.flush();
+  assert.ok(log.events.some(e => e.event === 'occupation.teammate.wait'));
+  assert.equal(sim.calls.filter(c => ['war_startmarch', 'war_speedup'].includes(c.cmd)).length, 0);
+  assert.equal(coordinator.getGroup('bf-sim-1', 7).blockedTargets.size, 0);
+  return { runner, sim, polls, log, attacks: sim.calls.filter(c => c.cmd === 'war_startattackbuilding').length };
+}
+
+test('V6：同团队友交战时原地等待并让出连接，结算后按新快照攻击', async () => {
+  const { runner, attacks, polls } = await runWithCombatPeer('cleared');
+  assert.equal(runner.record.state, 'occupied');
+  assert.equal(attacks, 1);
+  assert.equal(polls, 2);
+});
+
+test('V6：等待中己方已占领或收到停止信号，均不再发攻', async () => {
+  const captured = await runWithCombatPeer('captured');
+  assert.equal(captured.runner.record.state, 'occupied');
+  assert.equal(captured.attacks, 0);
+  const stopped = await runWithCombatPeer('stopped');
+  assert.equal(stopped.runner.record.state, 'stopped');
+  assert.equal(stopped.attacks, 0);
+});
+
+test('V6：友方队列长期无进展时保留目标并报告警告，可以在下一批重新核验', async () => {
+  const { runner, sim, attacks, log } = await runWithCombatPeer('stalled');
+  assert.equal(runner.record.state, 'teammate_pending');
+  assert.equal(saltTestResult(runner.record).status, 'warning');
+  assert.equal(runner.record.target.buildingId, '1_2');
+  assert.equal(runner.record.pendingAttack, null);
+  assert.equal(attacks, 0);
+  assert.ok(log.events.some(e => e.event === 'occupation.teammate.timeout' && e.waitedMs >= 30000));
+  sim.roles.P.state = 'idle';
+  sim.buildings['1_2'].battleQueue = {};
+  const next = sim.makeRunner('A', { legionID: 7 });
+  await next.run();
+  assert.equal(next.record.state, 'occupied');
+  assert.equal(sim.calls.filter(c => c.cmd === 'war_startattackbuilding').length, 1);
+  await sim.diagnostic.flush();
 });

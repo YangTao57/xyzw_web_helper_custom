@@ -16,7 +16,7 @@
       </n-button>
     </div>
     <p class="salt-test-diagnostics-note">
-      运行“盐场测试”时独立记录（不影响原“盐场参与一次”历史），本机保留最近 5 批；包含行军、加速、连续攻击、HP 变化、占领、驻守拦截与死亡事件。不保存 Token/SID/Cookie。
+      运行“盐场测试”时独立记录（不影响原“盐场参与一次”历史），每批持续记录至结束，本机保留最近 5 批。包含行军、加速、连续攻击、HP 变化、占领、驻守拦截与死亡事件。不保存 Token/SID/Cookie。
     </p>
     <p v-if="selectedStatus" class="salt-test-diagnostics-note">
       所选批次：{{ selectedStatus.accountCount }} 个账号，已记录 {{ selectedStatus.eventCount }} 条；{{ selectedStatus.finishedAt ? '已结束' : '未结束/运行中' }}。
@@ -32,7 +32,7 @@ import { NAlert, NButton, NCard, NSelect, useMessage } from 'naive-ui';
 import {
   getSaltTestDiagnosticStatus,
   listSaltTestDiagnostics,
-  readSaltTestDiagnostic,
+  exportSaltTestDiagnostic,
   subscribeSaltTestDiagnostics,
 } from '@/utils/saltTest/diagnostics.js';
 
@@ -62,7 +62,7 @@ const selectedStatus = computed(() =>
 const warning = computed(() => [
   selectedStatus.value?.storageWarning,
   selectedStatus.value?.droppedEvents
-    ? `已达记录上限，另有 ${selectedStatus.value.droppedEvents} 条未收录；导出文件不是完整记录。`
+    ? `本批有 ${selectedStatus.value.droppedEvents} 条事件未收录，导出包含实际留存部分。`
     : '',
 ].filter(Boolean).join('；'));
 
@@ -98,11 +98,11 @@ async function download() {
   exporting.value = true;
   let url;
   try {
-    const run = await readSaltTestDiagnostic(selected.value);
-    url = URL.createObjectURL(new Blob([JSON.stringify(run, null, 2)], { type: 'application/json;charset=utf-8' }));
+    const runId = selected.value;
+    url = URL.createObjectURL(await exportSaltTestDiagnostic(runId));
     const link = document.createElement('a');
     link.href = url;
-    link.download = `${run.runId}.json`;
+    link.download = `${runId}.json`;
     document.body.appendChild(link);
     link.click();
     link.remove();
