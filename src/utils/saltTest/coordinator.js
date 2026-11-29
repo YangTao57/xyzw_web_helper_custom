@@ -9,7 +9,7 @@ import {
   saltTestTargetLegal,
 } from './model.js';
 
-// SALT_TEST_V6_20261128
+// SALT_TEST_V7_20261129
 
 export function legionGroupKey(battlefieldId, legionId) {
   return `${String(battlefieldId)}:${String(legionId)}`;
@@ -64,6 +64,8 @@ export class SaltTestCoordinator {
         captureCredits: new Map(),
         newCaptureCount: 0,
         verifiedBattles: new Map(), // buildingId -> last observed friendly combat ID and role
+        observers: new Map(), // one read-only observation loop per target, shared by waiting runners
+        turns: new Map(), // FIFO handoff between local attackers; waiting runners hold no socket
         inFlightAttacks: new Map(), // buildingId -> Set<roleCodeId>
         pendingVerificationTargets: new Map(), // buildingId -> (roleCodeId -> unresolved attack)
         attackCount: 0,
@@ -269,6 +271,7 @@ export class SaltTestCoordinator {
     }
     const freeze = this.getTargetVerificationFreeze(battlefieldId, legionId, buildingId);
     if (freeze) return { granted: false, reason: 'target-verification-pending', freeze };
+    if (group.blockedTargets.has(buildingId)) return { granted: false, reason: 'target-blocked' };
     if (observedHp != null && group.currentTarget?.buildingId === buildingId) {
       group.targetHp = group.targetHp == null ? observedHp : Math.min(group.targetHp, observedHp);
     }
@@ -287,10 +290,13 @@ export class SaltTestCoordinator {
     if (inFlight.size >= 1) {
       return { granted: false, reason: 'teammate-attacking', inFlightCount: inFlight.size };
     }
+    const next = group.turns.get(buildingId)?.keys().next().value;
+    if (next != null && next !== id) return { granted: false, reason: 'teammate-queued' };
     if (effectiveHp != null && inFlight.size >= effectiveHp) {
       return { granted: false, reason: 'remaining-hp-reserved', inFlightCount: inFlight.size, effectiveHp };
     }
     inFlight.add(id);
+    this.leaveTurn(group, buildingId, id);
     return { granted: true, reason: 'acquired' };
   }
 
@@ -299,7 +305,35 @@ export class SaltTestCoordinator {
     const inFlight = group.inFlightAttacks.get(buildingId);
     if (!inFlight) return;
     inFlight.delete(String(roleCodeId));
-    if (inFlight.size === 0) group.inFlightAttacks.delete(buildingId);
+    if (inFlight.size === 0) {
+      group.inFlightAttacks.delete(buildingId);
+      group.turns.get(buildingId)?.values().next().value?.();
+    }
+  }
+
+  async waitForTurn(group, target, roleId, signal) {
+    if (signal.aborted) throw new Error('任务已停止');
+    if (!group.turns.has(target)) group.turns.set(target, new Map());
+    const queue = group.turns.get(target);
+    let onAbort;
+    try {
+      await new Promise((resolve, reject) => {
+        onAbort = () => reject(new Error('任务已停止'));
+        signal.addEventListener('abort', onAbort, { once: true });
+        queue.set(roleId, resolve);
+        if (!group.inFlightAttacks.get(target)?.size && queue.keys().next().value === roleId) resolve();
+      });
+    } finally {
+      signal.removeEventListener('abort', onAbort);
+      if (signal.aborted) this.leaveTurn(group, target, roleId);
+    }
+  }
+
+  leaveTurn(group, target, roleId) {
+    const queue = group.turns.get(target);
+    if (!queue?.delete(roleId)) return;
+    if (!queue.size) group.turns.delete(target);
+    else if (!group.inFlightAttacks.get(target)?.size) queue.values().next().value();
   }
 
   inspectOccupancy(battlefieldId, legionId, buildingId, snapshot, options = this.occupancyOptions) {
@@ -311,6 +345,14 @@ export class SaltTestCoordinator {
     if (result.waitForTeammate) group.verifiedBattles.set(buildingId, result.evidence);
     else group.verifiedBattles.delete(buildingId);
     return result;
+  }
+
+  observeTarget(battlefieldId, legionId, buildingId, read) {
+    const observers = this.getGroup(battlefieldId, legionId).observers;
+    if (observers.has(buildingId)) return observers.get(buildingId);
+    const observation = Promise.resolve().then(read).finally(() => observers.delete(buildingId));
+    observers.set(buildingId, observation);
+    return observation;
   }
 
   blockTarget(battlefieldId, legionId, buildingId, roleCodeId) {
@@ -512,6 +554,7 @@ export class SaltTestCoordinator {
     if (group.batchCaptures.has(buildingId)) return 'occupied';
     if (group.pendingCaptures.has(buildingId)) return 'pending';
     if (group.pendingVerificationTargets.has(buildingId)) return 'verification_pending';
+    if (group.blockedTargets.has(buildingId)) return 'blocked';
     return null;
   }
 
@@ -519,7 +562,9 @@ export class SaltTestCoordinator {
     const group = this.getGroup(battlefieldId, legionId);
     group.deadRoles.add(String(roleCodeId));
     for (const targetId of group.claims.keys()) this.releaseTarget(battlefieldId, legionId, targetId, roleCodeId);
-    for (const set of group.inFlightAttacks.values()) set.delete(String(roleCodeId));
+    for (const [target, set] of group.inFlightAttacks) {
+      if (set.has(String(roleCodeId))) this.releaseAttackPermit(battlefieldId, legionId, target, roleCodeId);
+    }
     const acc = group.accounts.get(String(roleCodeId));
     if (acc) acc.state = 'dead';
   }
@@ -527,7 +572,9 @@ export class SaltTestCoordinator {
   markRoleFailed(battlefieldId, legionId, roleCodeId) {
     const group = this.getGroup(battlefieldId, legionId);
     group.failedRoles.add(String(roleCodeId));
-    for (const set of group.inFlightAttacks.values()) set.delete(String(roleCodeId));
+    for (const [target, set] of group.inFlightAttacks) {
+      if (set.has(String(roleCodeId))) this.releaseAttackPermit(battlefieldId, legionId, target, roleCodeId);
+    }
     const acc = group.accounts.get(String(roleCodeId));
     if (acc) acc.state = 'failed';
   }

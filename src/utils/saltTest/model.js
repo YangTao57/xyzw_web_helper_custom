@@ -15,7 +15,7 @@ import {
   counters,
 } from '../saltField/model.js';
 
-// SALT_TEST_V6_20261128
+// SALT_TEST_V7_20261129
 export {
   TEAM,
   NAVIGATION_VERSION,
@@ -68,6 +68,7 @@ export const SALT_TEST_LABELS = {
   attacking: '连续攻击中',
   attack_unknown: '攻击结果待核验',
   teammate_pending: '等待队友结算超时',
+  idle_pending: '等待本人空闲',
   occupation_pending: '占领待确认',
   occupied: '已占领',
   no_target: '无可用目标',
@@ -90,6 +91,7 @@ export function saltTestResult(row) {
     case 'no_target':
     case 'ended': status = progress ? 'completed' : 'skipped'; break;
     case 'teammate_pending':
+    case 'idle_pending':
     case 'attack_unknown':
     case 'occupation_pending':
     case 'round_limit': status = progress ? 'partial' : 'warning'; break;
@@ -452,35 +454,41 @@ export function inspectBuildingOccupancy(buildingId, selfLegionId, snapshot, opt
 
   const otherLegions = new Set();
   const inspectedFields = [];
-  let opaqueBattle = null;
+  const opaqueBattles = [];
+  let queueCount = 0;
+  let unknownField = null;
   const roles = snapshot?.roles || {};
   for (const field of occupancyFields) {
     const value = building.raw[field];
+    if (value === null && ['memberV2', 'membersV2', 'battleQueue'].includes(field)) unknownField ||= field;
     if (value == null) continue;
     const list = Array.isArray(value);
     if (!list && !isDictionary(value)) {
-      return { blocked: true, reason: 'building-occupant-legion-unverifiable', buildingId, evidence: { field } };
+      unknownField ||= field;
+      continue;
     }
     inspectedFields.push(field);
     const entries = Object.entries(value);
+    if (field === 'battleQueue') queueCount = entries.length;
     for (const [key, entry] of entries) {
-      // A single numeric combat ID with a timestamp is an observed queue format, not a role ID.
-      if (field === 'battleQueue' && !list && entries.length === 1 && /^\d+$/.test(key)
+      // Queue keys identify battles. Never interpret them as role IDs.
+      if (field === 'battleQueue' && !list && /^\d+$/.test(key)
         && Number.isSafeInteger(entry) && entry > 0) {
-        opaqueBattle = { queueId: key, queueTime: entry };
+        opaqueBattles.push({ queueId: key, queueTime: entry });
         continue;
       }
       let legion = extractEntryLegionId(entry);
-      if (legion == null) {
-        // memberV2 uses role-code keys and timestamp values. Battle queue keys can be combat IDs.
-        const memberId = entry?.roleCodeId ?? entry?.codeIdV2 ?? entry?.codeId
-          ?? (!list && ['memberV2', 'membersV2'].includes(field) && entry != null ? key : null);
-        if (memberId != null) legion = extractEntryLegionId(roles[String(memberId)]);
-      }
+      const listedByRole = !list && ['memberV2', 'membersV2'].includes(field);
+      const declaredId = entry?.roleCodeId ?? entry?.codeIdV2 ?? entry?.codeId;
+      const memberId = listedByRole ? key : declaredId;
+      if (listedByRole && declaredId != null && String(declaredId) !== key) unknownField ||= field;
+      const roleLegion = memberId == null ? null : extractEntryLegionId(roles[String(memberId)]);
+      if (listedByRole && (!(roleLegion > 0) || entry == null)) unknownField ||= field;
+      if (roleLegion > 0 && roleLegion !== selfLegion) otherLegions.add(roleLegion);
+      if (legion == null) legion = roleLegion;
       if (!(legion > 0)) {
-        return { blocked: true, reason: 'building-occupant-legion-unverifiable',
-          buildingId, isNeutral: true, otherLegions: [...otherLegions],
-          occupantCount: Object.keys(value).length, evidence: { field } };
+        unknownField ||= field;
+        continue;
       }
       if (legion !== selfLegion) otherLegions.add(legion);
     }
@@ -505,22 +513,16 @@ export function inspectBuildingOccupancy(buildingId, selfLegionId, snapshot, opt
 
   let sameTileCount = 0;
   const combatants = [];
+  let unknownRole = null;
   for (const [roleKey, role] of roleEntries) {
     if (role.state === 'over') continue;
     if (!samePosition(role.position, targetPos)) continue;
     sameTileCount++;
     if (role.state === 'combat') combatants.push(roleKey);
     const legion = integer(role.legionID ?? role.legionId);
-    if (legion == null) {
-      return {
-        blocked: true,
-        reason: 'role-legion-unverifiable',
-        buildingId,
-        isNeutral: true,
-        otherLegions: [...otherLegions],
-        occupantCount: sameTileCount,
-        evidence: { roleKey, state: role.state, roleKeys: Object.keys(role).slice(0, 12) },
-      };
+    if (!(legion > 0)) {
+      unknownRole ||= roleKey;
+      continue;
     }
     if (legion !== selfLegion) otherLegions.add(legion);
   }
@@ -537,16 +539,31 @@ export function inspectBuildingOccupancy(buildingId, selfLegionId, snapshot, opt
     };
   }
 
-  if (opaqueBattle) {
+  if (unknownField || unknownRole) {
+    return { blocked: true, buildingId, isNeutral: true, otherLegions: [], occupantCount: sameTileCount,
+      reason: unknownField ? 'building-occupant-legion-unverifiable' : 'role-legion-unverifiable',
+      evidence: { field: unknownField, roleKey: unknownRole } };
+  }
+
+  const fullRoles = (snapshot.rolesSnapshotComplete === true || options.rolesSnapshotComplete === true)
+    && roleEntries.length > 0;
+  if (queueCount || combatants.length) {
     const [actor] = combatants;
     const members = building.memberV2;
     const previous = options.verifiedBattle;
+    const opaqueBattle = opaqueBattles[0];
     const previouslyVerified = previous != null && previous.roleCodeId === actor
-      && previous.queueId === opaqueBattle.queueId && previous.queueTime === opaqueBattle.queueTime;
-    const verified = combatants.length === 1 && isDictionary(members) && Object.hasOwn(members, actor)
+      && opaqueBattle && previous.queueId === opaqueBattle.queueId && previous.queueTime === opaqueBattle.queueTime;
+    const memberActors = isDictionary(members) && combatants.length > 0
+      && combatants.every(id => Object.hasOwn(members, id));
+    const leased = queueCount === 1 && opaqueBattles.length === 1 && combatants.length === 1 && memberActors
       && (options.inFlightAttacks?.has(actor) || previouslyVerified);
-    const evidence = { field: 'battleQueue', ...opaqueBattle };
-    if (verified) evidence.roleCodeId = actor;
+    // Full membership/position evidence permits waiting for human teammates too.
+    // Even unanimous affiliation does not authorize a second concurrent write.
+    const verified = leased || (fullRoles && memberActors && combatants.length >= queueCount);
+    const evidence = { field: 'battleQueue', ...opaqueBattle, queueCount,
+      combatants, basis: leased ? 'local-permit' : verified ? 'roster-and-position' : 'unresolved' };
+    if (leased) evidence.roleCodeId = actor;
     return { blocked: true, waitForTeammate: Boolean(verified), buildingId, isNeutral: true,
       reason: verified ? 'teammate-in-combat' : 'building-occupant-legion-unverifiable',
       otherLegions: [], occupantCount: sameTileCount, evidence };
@@ -554,9 +571,8 @@ export function inspectBuildingOccupancy(buildingId, selfLegionId, snapshot, opt
 
   // 3. 若快照中完全缺少其他角色视图（仅含自己且无据点驻守字段），按失败关闭策略阻止盲攻
   const hasMemberList = inspectedFields.some(field => field !== 'battleQueue');
-  const fullRoles = options.rolesSnapshotComplete === true && roleEntries.length > 0;
   const testRoleView = options.allowSingleRoleSnapshot === true && roleEntries.length > 0;
-  if (!hasMemberList && !fullRoles && !testRoleView) {
+  if (!hasMemberList && !testRoleView) {
     return {
       blocked: true,
       reason: 'occupancy-unverifiable-single-role-snapshot',

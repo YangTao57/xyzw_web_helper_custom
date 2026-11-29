@@ -2,8 +2,8 @@ import { openDB } from 'idb';
 import { diagnosticValue } from '../saltField/diagnostics.js';
 import { saltTestNavigationPlan } from './model.js';
 
-export const SALT_TEST_DIAGNOSTIC_VERSION = 'SALT_TEST_V6_20261128';
-const SOURCE_BASELINE = 'eb7b4c12f04ee670e2adfd17d7b3688417508aca';
+export const SALT_TEST_DIAGNOSTIC_VERSION = 'SALT_TEST_V7_20261129';
+const SOURCE_BASELINE = '9ce6b6430a33a15ad62a16fb99843f52864e01bf';
 const DB_NAME = 'xyzw-salt-test-diagnostics-v1';
 const MAX_BATCHES = 5;
 // These are chunk sizes. A run may contain any number of chunks.
@@ -83,7 +83,7 @@ const browserStorage = {
     }
     return rows;
   },
-  async source(id) {
+  async source(id, end = null) {
     const tx = (await db()).transaction(['runs', 'eventChunks']);
     const run = await tx.objectStore('runs').get(id);
     if (!run) return null;
@@ -97,7 +97,8 @@ const browserStorage = {
       }
       return { meta, chunks };
     }
-    const chunks = await tx.objectStore('eventChunks').getAll(chunkRange(id));
+    const range = end == null ? chunkRange(id) : IDBKeyRange.bound([id, 0], [id, end], false, true);
+    const chunks = await tx.objectStore('eventChunks').getAll(range);
     let count = 0;
     for (const chunk of chunks) {
       if (chunk.start !== count || chunk.count < 1 || !(chunk.body instanceof Blob)) {
@@ -105,7 +106,7 @@ const browserStorage = {
       }
       count += chunk.count;
     }
-    if (count !== run.eventCount) throw new Error('诊断事件条数与已保存批次不符，请保留本机记录');
+    if (count !== (end ?? run.eventCount)) throw new Error('诊断事件条数与已保存批次不符，请保留本机记录');
     return { meta: run, chunks };
   },
 };
@@ -121,6 +122,87 @@ function jsonBlob({ meta, chunks }) {
   return new Blob(parts, { type: 'application/json;charset=utf-8' });
 }
 
+// Describe changes to an already redacted JSON value. [path] deletes; [path, value] sets (including null).
+function collectEdits(before, after, path, edits) {
+  if (before === after) return;
+  if (!before || !after || typeof before !== 'object' || typeof after !== 'object'
+    || Array.isArray(before) !== Array.isArray(after)
+    || (Array.isArray(after) && before.length !== after.length)) {
+    edits.push([path, after]);
+    return;
+  }
+  for (const key of Object.keys(before)) {
+    if (!Object.hasOwn(after, key)) edits.push([[...path, key]]);
+  }
+  for (const key of Object.keys(after)) {
+    if (!Object.hasOwn(before, key)) edits.push([[...path, key], after[key]]);
+    else collectEdits(before[key], after[key], [...path, key], edits);
+  }
+}
+
+function compactEvent(entry, bases) {
+  const packet = entry.event === 'battlefield.packet';
+  const field = packet ? 'battlefield' : 'record';
+  const value = entry[field];
+  if ((!packet && entry.event !== 'record.updated') || !value || typeof value !== 'object') return null;
+  // Keep full maps apart from push fragments. Do not tie the archive to WebSocket session lifetimes.
+  const family = packet ? (value.id != null && value.buildingData && value.roleCount > 0 ? 'full' :
+    (value.battlefieldKeys || []).join(',')) : String(value.roleCodeId);
+  const key = JSON.stringify([field, packet ? entry.battlefieldId ?? value.id ?? entry.sessionId : value.battlefieldId, family]);
+  const base = bases.get(key);
+  let depth = 0;
+  if (base && base.depth < 64) {
+    const edits = [];
+    collectEdits(base.value, value, [], edits);
+    const delta = { base: base.index, edits };
+    if (JSON.stringify(delta).length < JSON.stringify(value).length) {
+      delete entry[field];
+      entry[field + 'Delta'] = delta;
+      if (!edits.length) return null; // next reference can point to the same event directly
+      depth = base.depth + 1;
+    }
+  }
+  return () => {
+    // The cache controls encoder memory only. Eviction starts a new full frame; the export loses no events.
+    bases.delete(key);
+    bases.set(key, { value, depth, index: entry.index });
+    if (bases.size > 96) bases.delete(bases.keys().next().value);
+  };
+}
+
+// The downloaded JSON stays compact. Programmatic readers can recover every original evidence field.
+export function expandSaltTestEvents(events) {
+  const frames = new Map();
+  return events.map(event => {
+    const field = event.event === 'battlefield.packet' ? 'battlefield' : event.event === 'record.updated' ? 'record' : null;
+    if (!field) return event;
+    const key = field + 'Delta';
+    const delta = event[key];
+    let entry = event;
+    if (delta) {
+      const reference = frames.get(delta.base);
+      if (!reference || reference.field !== field || delta.base >= event.index) throw new Error('诊断基准事件缺失或顺序不符');
+      let value = structuredClone(reference.value);
+      for (const [path, ...replacement] of delta.edits) {
+        if (!path.length) { value = replacement[0]; continue; }
+        let parent = value;
+        for (const part of path.slice(0, -1)) {
+          if (!parent || !Object.hasOwn(parent, part)) throw new Error('诊断差异路径无效');
+          parent = parent[part];
+        }
+        const name = path.at(-1);
+        if (replacement.length) Object.defineProperty(parent, name,
+          { value: replacement[0], enumerable: true, configurable: true, writable: true });
+        else delete parent[name];
+      }
+      entry = { ...event, [field]: value };
+      delete entry[key];
+    }
+    if (entry[field] != null) frames.set(event.index, { field, value: entry[field] });
+    return entry;
+  });
+}
+
 export class SaltTestDiagnosticRecorder {
   constructor({ accounts = [], settings = {}, storage = browserStorage, onStatus = () => {},
     now = () => new Date().toISOString() } = {}) {
@@ -130,14 +212,18 @@ export class SaltTestDiagnosticRecorder {
     this.timer = null;
     this.saving = Promise.resolve();
     this.dirty = false;
-    this.persistedChunks = 0;
+    this.persistedChunks = 0; // retained only for injected write-only storage
+    this.persistedEvents = 0;
+    this.bases = new Map();
+    this.lastStatusAt = 0;
     this.hasSaved = false;
     this.chunks = [];
     this.tail = [];
     this.tailBytes = 0;
     const startedAt = now();
     this.data = {
-      schemaVersion: 2, module: 'salt-test', diagnosticVersion: SALT_TEST_DIAGNOSTIC_VERSION,
+      schemaVersion: 3, evidenceEncoding: 'event-index-path-edits-v1', module: 'salt-test', diagnosticVersion: SALT_TEST_DIAGNOSTIC_VERSION,
+      evidenceFormat: 'battlefieldDelta / recordDelta 引用同批 base 事件索引。复制其还原后的同名字段，依次执行 edits。[路径, 值] 设置（含 null），[路径] 删除，空 edits 表示与基准相同。',
       sourceBaseline: SOURCE_BASELINE,
       runId: `salt-test-${startedAt.replace(/[^0-9]/g, '')}-${globalThis.crypto?.randomUUID?.() || Math.random().toString(36).slice(2)}`,
       startedAt, finishedAt: null, accounts: diagnosticValue(accounts), legionGroups: {},
@@ -173,8 +259,10 @@ export class SaltTestDiagnosticRecorder {
   }
 
   record(event, detail = {}) {
+    if (this.finished) return;
     try {
       const entry = diagnosticValue({ ...detail, index: this.data.eventCount + this.data.droppedEvents + 1, at: this.now(), event });
+      const commitBase = compactEvent(entry, this.bases);
       const line = JSON.stringify(entry);
       const size = encoder.encode(line).byteLength;
       if (this.tail.length && this.tailBytes + size > CHUNK_BYTES) this.seal();
@@ -182,12 +270,16 @@ export class SaltTestDiagnosticRecorder {
       this.tailBytes += size;
       this.data.bytes += size;
       this.data.eventCount++;
+      commitBase?.();
     } catch {
       this.data.droppedEvents++;
     }
     if (this.tail.length >= CHUNK_EVENTS || this.tailBytes >= CHUNK_BYTES) this.seal();
     this.changed();
-    this.notify();
+    if (Date.now() - this.lastStatusAt >= 250) {
+      this.lastStatusAt = Date.now();
+      this.notify();
+    }
   }
 
   scope(context) {
@@ -206,7 +298,14 @@ export class SaltTestDiagnosticRecorder {
         const end = this.chunks.length;
         await this.storage.append({ ...this.data, storageWarning: '' },
           this.chunks.slice(this.persistedChunks, end), !this.hasSaved);
-        this.persistedChunks = end;
+        if (this.storage.source) {
+          // Drop Blob handles only after the atomic IDB transaction has committed.
+          const last = this.chunks[end - 1];
+          if (last) this.persistedEvents = last.start + last.count;
+          this.chunks.splice(0, end);
+        } else {
+          this.persistedChunks = end;
+        }
         this.hasSaved = true;
         this.data.storageWarning = '';
       } catch {
@@ -219,19 +318,30 @@ export class SaltTestDiagnosticRecorder {
   }
 
   finish(results, legionGroups = null) {
+    if (this.finished) return this.flush();
     if (legionGroups) this.data.legionGroups = diagnosticValue(legionGroups);
     this.data.results = diagnosticValue(results);
     this.data.finishedAt = this.now();
     this.record('batch.finished', { results });
+    this.finished = true;
+    this.bases.clear();
     return this.flush();
   }
 
-  source() {
+  async source() {
     this.seal();
-    return { meta: { ...this.data }, chunks: this.chunks.slice() };
+    // Freeze the cut before the first await. Concurrent flushes may move the tail to disk.
+    const meta = { ...this.data };
+    const chunks = this.chunks.slice();
+    const end = this.persistedEvents;
+    if (!end) return { meta, chunks };
+    const prefix = await this.storage.source(meta.runId, end);
+    if (!prefix || !prefix.chunks.length
+      || prefix.chunks.at(-1).start + prefix.chunks.at(-1).count !== end) throw new Error('诊断已保存前缀缺失，无法完整导出');
+    return { meta, chunks: prefix.chunks.concat(chunks) };
   }
 
-  async snapshot() { return JSON.parse(await jsonBlob(this.source()).text()); }
+  async snapshot() { return JSON.parse(await jsonBlob(await this.source()).text()); }
 }
 
 export function startSaltTestDiagnostic(accounts, settings) {
@@ -276,7 +386,7 @@ export async function listSaltTestDiagnostics() {
 
 export async function exportSaltTestDiagnostic(runId) {
   const live = current?.data.runId === runId ? current : memoryRuns.get(runId);
-  const source = live ? live.source() : await browserStorage.source(runId);
+  const source = live ? await live.source() : await browserStorage.source(runId);
   if (!source) throw new Error('未找到该批次盐场测试诊断，请先运行盐场测试');
   const meta = { ...source.meta, exportedAt: new Date().toISOString(),
     captureState: source.meta.finishedAt ? 'finished' : 'unfinished-or-running' };
@@ -284,7 +394,9 @@ export async function exportSaltTestDiagnostic(runId) {
 }
 
 export async function readSaltTestDiagnostic(runId) {
-  return JSON.parse(await (await exportSaltTestDiagnostic(runId)).text());
+  const run = JSON.parse(await (await exportSaltTestDiagnostic(runId)).text());
+  if (run.evidenceEncoding === 'event-index-path-edits-v1') run.events = expandSaltTestEvents(run.events);
+  return run;
 }
 
 /**
@@ -302,7 +414,7 @@ export function saltTestBattlefieldEvidence(battlefield, roleCodeId) {
   result.rolePresent = Object.prototype.hasOwnProperty.call(roles, String(roleCodeId));
   if (result.rolePresent) result.self = roles[String(roleCodeId)];
   // 仅保留用于验证据点驻守归属的脱敏摘要（不含昵称、头像、凭据）
-  result.roleOccupancySummary = Object.entries(roles).slice(0, 500).map(([codeId, role]) => ({
+  result.roleOccupancySummary = Object.entries(roles).map(([codeId, role]) => ({
     roleCodeId: String(codeId),
     legionID: role?.legionID ?? null,
     state: role?.state ?? null,

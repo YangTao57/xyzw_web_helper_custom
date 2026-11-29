@@ -16,10 +16,10 @@
       </n-button>
     </div>
     <p class="salt-test-diagnostics-note">
-      运行“盐场测试”时独立记录（不影响原“盐场参与一次”历史），每批持续记录至结束，本机保留最近 5 批。包含行军、加速、连续攻击、HP 变化、占领、驻守拦截与死亡事件。不保存 Token/SID/Cookie。
+      每批持续记录至结束，本机保留最近 5 批。活动结束后可直接导出 JSON，里面包含本人结算、队友等待、连接排队和切目标经过。
     </p>
     <p v-if="selectedStatus" class="salt-test-diagnostics-note">
-      所选批次：{{ selectedStatus.accountCount }} 个账号，已记录 {{ selectedStatus.eventCount }} 条；{{ selectedStatus.finishedAt ? '已结束' : '未结束/运行中' }}。
+      所选批次：{{ selectedStatus.accountCount }} 个账号，已记录 {{ selectedStatus.eventCount }} 条（事件数据约 {{ ((selectedStatus.bytes || 0) / 1048576).toFixed(1) }} MiB），{{ selectedStatus.finishedAt ? '已结束' : '未结束/运行中' }}。
     </p>
     <n-alert v-if="warning" type="warning" :show-icon="true">{{ warning }}</n-alert>
     <n-alert v-if="error" type="warning" :show-icon="true">{{ error }}</n-alert>
@@ -76,7 +76,7 @@ async function refresh() {
       selected.value = options.value[0]?.value || null;
     }
   } catch {
-    error.value = '无法读取盐场测试历史记录；当前批次仍可从内存导出。';
+    error.value = '无法读取盐场测试历史。请保留当前页面，稍后重试读取或导出。';
   } finally {
     loading.value = false;
   }

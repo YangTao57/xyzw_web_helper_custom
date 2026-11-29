@@ -8,13 +8,48 @@ import {
   pick,
 } from '../saltTest/model.js';
 import { openSaltTestSession } from '../saltTest/session.js';
-import { SaltTestRunner, runSaltTestBatch, wait } from '../saltTest/runner.js';
+import { SaltTestRunner, abortError, runSaltTestBatch, wait } from '../saltTest/runner.js';
 import { SaltTestCoordinator } from '../saltTest/coordinator.js';
 import { SALT_TEST_DIAGNOSTIC_VERSION, startSaltTestDiagnostic } from '../saltTest/diagnostics.js';
 
 // SALT_TEST_V1_20261126
 // 完全独立于 tasksSaltOnce.js：独立状态存储 xyzw_salt_test_v1、独立诊断库、独立 AbortController。
 // 同时通过跨标签锁与原盐场参与一次批次锁互斥，确保两模块不能同时操作同一战场中的同一角色。
+
+// Queue only this batch's callers; reserve from the same global slots used by other tasks.
+export function createSaltTestSlotQueue(slots, limit, releaseSlot) {
+  const tickets = [];
+  let timer;
+  function drain() {
+    clearTimeout(timer);
+    while (tickets.length && slots.active < Math.max(1, Number(limit()) || 1)) {
+      const ticket = tickets.shift();
+      ticket.signal.removeEventListener('abort', ticket.cancel);
+      if (ticket.signal.aborted) { ticket.reject(abortError()); continue; }
+      if (slots.reserve && !slots.reserve(ticket.id)) { ticket.reject(new Error('账号连接名额已被占用')); continue; }
+      if (!slots.reserve) slots.active++;
+      ticket.resolve();
+    }
+    if (tickets.length) timer = setTimeout(drain, 250); // another task may release without notifying us
+  }
+  return {
+    acquire(id, signal) {
+      if (signal.aborted) return Promise.reject(abortError());
+      return new Promise((resolve, reject) => {
+        const ticket = { id, resolve, reject, signal, cancel() {
+          const index = tickets.indexOf(ticket);
+          if (index >= 0) tickets.splice(index, 1);
+          reject(abortError());
+          drain();
+        } };
+        tickets.push(ticket);
+        signal.addEventListener('abort', ticket.cancel, { once: true });
+        drain();
+      });
+    },
+    release(id) { releaseSlot(id); drain(); },
+  };
+}
 
 export function createTasksSaltTest(deps) {
   const {
@@ -35,6 +70,7 @@ export function createTasksSaltTest(deps) {
   let diagnostic = null;
   let accountDiagnostics = new Map();
   let sessionNumber = 0;
+  const slots = createSaltTestSlotQueue(connectionQueue, () => batchSettings.maxActive, releaseConnectionSlot);
 
   const log = (id, text, type = 'info') => addLog({
     time: new Date().toLocaleTimeString(),
@@ -45,7 +81,7 @@ export function createTasksSaltTest(deps) {
   const stopSaltTest = () => controller?.abort();
   const isSaltTestRunning = () => controller !== null;
 
-  async function connect(tokenId, signal) {
+  async function connect(tokenId, signal, expectedRoleId) {
     let ownedMain = false;
     let slot = false;
     let session = null;
@@ -53,18 +89,16 @@ export function createTasksSaltTest(deps) {
     trace?.record('account.connect.start', {});
     const cleanup = () => {
       session?.close();
+      session = null;
       if (ownedMain) { tokenStore.closeWebSocketConnection(tokenId); ownedMain = false; }
-      if (slot) { releaseConnectionSlot(tokenId); slot = false; }
+      if (slot) { slots.release(tokenId); slot = false; }
     };
     try {
-      while (connectionQueue.active >= Math.max(1, Number(batchSettings.maxActive) || 1)) await wait(250, signal);
-      if (signal.aborted) throw new Error('任务已停止');
-      if (connectionQueue.reserve) {
-        if (!connectionQueue.reserve(tokenId)) throw new Error('账号连接名额已被占用');
-      } else {
-        connectionQueue.active++;
-      }
+      const queuedAt = Date.now();
+      await slots.acquire(tokenId, signal);
       slot = true;
+      if (signal.aborted) throw abortError();
+      trace?.record('account.slot.acquired', { queueMs: Date.now() - queuedAt, active: connectionQueue.active });
       let account = tokens.value.find(t => t.id === tokenId);
       if (!account) throw new Error('账号已删除');
       if (tokenStore.getWebSocketStatus(tokenId) !== 'connected') {
@@ -84,11 +118,12 @@ export function createTasksSaltTest(deps) {
       account = tokens.value.find(t => t.id === tokenId);
       if (!account?.token) throw new Error('账号凭据不可用');
       if (ownedMain) { tokenStore.closeWebSocketConnection(tokenId); ownedMain = false; }
-      session = await openSaltTestSession({ token: account.token, info, signal, diagnostic: trace });
+      session = await openSaltTestSession({ token: account.token, info, signal, expectedRoleId, diagnostic: trace });
       const active = session;
       return {
         send: active.send,
         refresh: active.refresh,
+        takeInitialRole: active.takeInitialRole,
         roleCodeId: active.roleCodeId,
         battlefieldId: active.battlefieldId,
         get lastSeq() { return active.lastSeq; },

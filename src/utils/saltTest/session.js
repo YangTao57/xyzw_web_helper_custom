@@ -1,6 +1,6 @@
 import { XyzwLegionWarWebSocketClient } from '../xyzwLegionWarWebSocket.js';
 import { summarizeSaltResponse } from '../saltField/debug.js';
-import { assertBattlefieldActive, mergeSaltTestBattlefield, pick } from './model.js';
+import { assertBattlefieldActive, isBattlefieldEnded, mergeSaltTestBattlefield, pick, positionValid, samePosition } from './model.js';
 import { saltTestBattlefieldEvidence } from './diagnostics.js';
 
 // SALT_TEST_V1_20261126
@@ -15,6 +15,44 @@ export const SALT_TEST_COMMANDS = [
   'war_speedup',
   'war_startattackbuilding',
 ];
+
+const dictionary = value => value != null && typeof value === 'object' && !Array.isArray(value);
+const sameId = (a, b) => a != null && b != null && String(a) === String(b);
+
+function fullView(bf, fieldId, roleId) {
+  const role = bf?.roles?.[roleId];
+  return sameId(bf?.id, fieldId) && typeof bf.state === 'string' && bf.confId != null
+    && dictionary(bf.buildingData) && Object.keys(bf.buildingData).length > 0
+    && dictionary(bf.marches) && (dictionary(bf.legions) || dictionary(bf.legionInfo))
+    && role && sameId(role.codeIdV2 ?? role.codeId ?? roleId, roleId)
+    && Number(role.legionID) > 0 && typeof role.state === 'string' && positionValid(role.position);
+}
+
+// Without a correlation ID, other players' replies can have exactly the same command.
+function matchesUnnumbered(pending, body, roleId) {
+  const cmd = pending.originalCmd;
+  const bf = pick(body, 'battlefield');
+  const field = pending.params.battlefieldId;
+  if (!sameId(pick(body, 'battlefieldId') ?? bf?.id, field) || (bf?.id != null && !sameId(bf.id, field))) return false;
+  const actor = pick(body, 'roleCodeId');
+  if (isBattlefieldEnded(bf) && sameId(bf?.id, field) &&
+    ['war_enterbattlefield', 'war_getbattlefieldinfo'].includes(cmd)) return true;
+  if (cmd === 'war_enterbattlefield') {
+    return actor != null && (roleId == null || sameId(actor, roleId))
+      && (fullView(bf, field, actor) || pick(body, 'roleMap') != null || pick(body, 'battleList') != null);
+  }
+  if (cmd === 'war_getbattlefieldinfo') return fullView(bf, field, roleId);
+  if (roleId == null || (actor != null && !sameId(actor, roleId))) return false;
+  if (cmd === 'war_startmarch') {
+    const march = bf?.marches?.[pick(body, 'marchId')];
+    return march && sameId(march.codeId ?? march.roleCodeId, roleId) && samePosition(march.to ?? march.target, pending.params.target);
+  }
+  if (cmd === 'war_speedup') return sameId(pick(body, 'marchId'), pending.params.marchId)
+    && Boolean(bf?.roles?.[roleId]);
+  if (cmd === 'war_startattackbuilding') return sameId(actor, roleId)
+    && sameId(pick(body, 'buildingId'), pending.params.buildingId);
+  return sameId(actor, roleId) && Boolean(bf?.roles?.[roleId]);
+}
 
 export class SaltTestClient extends XyzwLegionWarWebSocketClient {
   constructor(options) {
@@ -49,7 +87,7 @@ export class SaltTestClient extends XyzwLegionWarWebSocketClient {
         this.diagnostic?.record('transport.timeout', { cmd, seq, timeoutMs });
         reject(Object.assign(new Error(`盐场测试请求超时：${cmd}`), { seq, timeout: true }));
       }, timeoutMs);
-      this.promises[seq] = { resolve, reject, timer, originalCmd: cmd, seq };
+      this.promises[seq] = { resolve, reject, timer, originalCmd: cmd, seq, params };
       try {
         this.send(cmd, params, { seq });
       } catch (error) {
@@ -64,6 +102,10 @@ export class SaltTestClient extends XyzwLegionWarWebSocketClient {
     const raw = packet._raw || packet;
     const cmd = String(packet.cmd || raw.cmd || '').toLowerCase();
     const resp = packet.resp ?? raw.resp;
+    if (cmd.endsWith('notify')) {
+      this.trace('transport.notify', { cmd, seq: packet.seq ?? raw.seq });
+      return;
+    }
     let id = resp;
     if (resp != null && Number(resp) !== 0) {
       if (!this.promises[id]) {
@@ -77,6 +119,10 @@ export class SaltTestClient extends XyzwLegionWarWebSocketClient {
       }
     } else {
       const matches = Object.entries(this.promises).filter(([, p]) => cmd === `${p.originalCmd}resp`);
+      if (matches.length === 0) {
+        this.trace('transport.unsolicited', { cmd, seq: packet.seq ?? raw.seq });
+        return;
+      }
       if (matches.length !== 1) {
         this.trace('response.without-unique-command-match', {
           cmd,
@@ -87,10 +133,14 @@ export class SaltTestClient extends XyzwLegionWarWebSocketClient {
         return;
       }
       id = matches[0][0];
+      if (!matchesUnnumbered(matches[0][1], packet, this.roleCodeId)) {
+        this.trace('response.unverified-identity', { cmd, requestSeq: Number(id), seq: packet.seq ?? raw.seq });
+        return;
+      }
     }
     const pending = this.promises[id];
     if (!pending) return;
-    if (cmd && cmd !== pending.originalCmd && cmd !== `${pending.originalCmd}resp` && !Number(raw.code)) {
+    if (cmd && cmd !== pending.originalCmd && cmd !== `${pending.originalCmd}resp`) {
       this.trace('response.command-mismatch', {
         requested: pending.originalCmd,
         received: cmd,
@@ -153,31 +203,29 @@ export class SaltTestClient extends XyzwLegionWarWebSocketClient {
   }
 }
 
-export async function openSaltTestSession({ token, info, signal, Client = SaltTestClient, diagnostic = null }) {
+export async function openSaltTestSession({ token, info, signal, expectedRoleId, Client = SaltTestClient, diagnostic = null, now = Date.now }) {
   const trace = (event, detail) => { diagnostic?.record(event, detail); };
   if (signal.aborted) throw new Error('任务已停止');
   const url = 'wss://xxz-xyzw-new.hortorgames.com/agent'
     + `?p=${encodeURIComponent(token)}&e=x&sid2=${encodeURIComponent(info.sid)}&lang=chinese&sid2=${encodeURIComponent(info.sid)}`;
   const ws = new Client({ url, hint: info.battlefieldId, heartbeatMs: 5000, diagnostic });
-  let snapshot = { roles: {}, buildingData: {}, marches: {} };
+  ws.roleCodeId = expectedRoleId;
+  const snapshot = { roles: {}, buildingData: {}, marches: {} };
   let roleCodeId;
   let revision = 0;
-  let lastMapEvidence = null;
+  let initial = null;
 
-  const merge = (data, source = 'push-or-response', full = false) => {
+  const merge = (data, source = 'push-or-response', full = false, request = null) => {
     const bf = pick(data, 'battlefield');
     if (diagnostic) {
       try {
         const incomingRole = roleCodeId ?? pick(data, 'roleCodeId');
         const raw = data?._raw || data;
         const evidence = saltTestBattlefieldEvidence(bf, incomingRole);
-        if (evidence?.buildingData) {
-          const signature = JSON.stringify(evidence.buildingData);
-          if (signature === lastMapEvidence) evidence.buildingData = { $unchangedFromPreviousMap: true };
-          else lastMapEvidence = signature;
-        }
         diagnostic.record('battlefield.packet', {
           source,
+          ...request,
+          battlefieldId: info.battlefieldId,
           roleCodeId: incomingRole,
           cmd: data?.cmd ?? raw?.cmd,
           seq: data?.seq ?? raw?.seq,
@@ -194,7 +242,10 @@ export async function openSaltTestSession({ token, info, signal, Client = SaltTe
     // The socket listener also sees stale, rejected and unmatched responses. Apply replies only after matching the pending request.
     const cmd = String(data?.cmd ?? data?._raw?.cmd ?? '').toLowerCase();
     if (bf && !(source === 'socket' && cmd.endsWith('resp'))) {
+      if (bf.id != null && !sameId(bf.id, info.battlefieldId)) return;
+      if (source === 'socket' && Number(data?.code ?? data?._raw?.code ?? 0) !== 0) return;
       mergeSaltTestBattlefield(snapshot, bf, { full });
+      if (full) snapshot.rolesSnapshotComplete = true;
       revision++;
     }
   };
@@ -202,7 +253,14 @@ export async function openSaltTestSession({ token, info, signal, Client = SaltTe
   ws.setMessageListener(data => merge(data, 'socket'));
   const abort = () => ws.disconnect();
   signal.addEventListener('abort', abort, { once: true });
-  const close = () => { signal.removeEventListener('abort', abort); ws.disconnect(); };
+  let closed = false;
+  const close = () => {
+    if (closed) return;
+    closed = true;
+    signal.removeEventListener('abort', abort);
+    trace('session.release', { battlefieldId: info.battlefieldId });
+    ws.disconnect();
+  };
 
   try {
     await new Promise((resolve, reject) => {
@@ -235,13 +293,23 @@ export async function openSaltTestSession({ token, info, signal, Client = SaltTe
 
     const send = async (cmd, body = {}) => {
       if (signal.aborted) throw new Error('任务已停止');
+      initial = null;
       if (!['war_getbattlefieldinfo', 'war_enterbattlefield'].includes(cmd)) assertBattlefieldActive(snapshot);
       const requestBody = { battlefieldId: info.battlefieldId, ...body };
       const requestSeq = ws.seq + 1;
       trace('command.request', { cmd, seq: requestSeq, body: requestBody, roleCodeId: roleCodeId ?? null });
       try {
         const result = await ws.sendWithPromise(cmd, requestBody, 10000);
-        merge(result, 'resolved-body', cmd === 'war_getbattlefieldinfo');
+        const bf = pick(result, 'battlefield');
+        const field = pick(result, 'battlefieldId');
+        if ((field != null && !sameId(field, info.battlefieldId)) || (bf?.id != null && !sameId(bf.id, info.battlefieldId))) {
+          throw Object.assign(new Error('战场响应身份不一致'), { uncertain: true });
+        }
+        if (['war_getbattlefieldinfo', 'war_enterbattlefield'].includes(cmd)) assertBattlefieldActive(bf);
+        const complete = Boolean(fullView(bf, info.battlefieldId, roleCodeId ?? pick(result, 'roleCodeId')));
+        if (cmd === 'war_getbattlefieldinfo' && !complete) throw new Error('战场刷新缺少本角色或完整地图，无法核验状态');
+        merge(result, 'resolved-body', complete && ['war_getbattlefieldinfo', 'war_enterbattlefield'].includes(cmd),
+          { requestCmd: cmd, requestSeq });
         if (!pick(result, 'battlefield')) diagnostic?.record('command.result.body', { cmd, seq: requestSeq, body: result });
         return result;
       } catch (error) {
@@ -260,6 +328,8 @@ export async function openSaltTestSession({ token, info, signal, Client = SaltTe
     const entered = await send('war_enterbattlefield', { useGzip: true });
     roleCodeId = pick(entered, 'roleCodeId');
     if (roleCodeId == null || !String(roleCodeId)) throw new Error('进场响应缺少 roleCodeId');
+    if (expectedRoleId != null && !sameId(roleCodeId, expectedRoleId)) throw Object.assign(new Error('进场角色身份已变化'), { uncertain: true });
+    ws.roleCodeId = roleCodeId;
 
     const refresh = async () => {
       const result = await send('war_getbattlefieldinfo');
@@ -291,10 +361,20 @@ export async function openSaltTestSession({ token, info, signal, Client = SaltTe
       return current;
     };
 
-    await refresh();
+    if (snapshot.rolesSnapshotComplete !== true) await refresh();
+    assertBattlefieldActive(snapshot);
+    initial = { at: now(), revision };
+    trace('session.initial-view', { source: fullView(pick(entered, 'battlefield'), info.battlefieldId, roleCodeId) ? 'enter' : 'refresh' });
     return {
       send,
       refresh,
+      takeInitialRole() {
+        const seed = initial;
+        initial = null;
+        if (!seed || signal.aborted || ws.closed || ws.connected === false || revision !== seed.revision
+          || now() < seed.at || now() - seed.at > 1000) return null;
+        return snapshot.roles[String(roleCodeId)];
+      },
       close,
       roleCodeId: String(roleCodeId),
       battlefieldId: info.battlefieldId,
