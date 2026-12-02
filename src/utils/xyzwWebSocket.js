@@ -246,6 +246,8 @@ export class CommandRegistry {
   }
 }
 
+const starWriteCommands = new Set(["hero_heroupgradestar", "book_upgrade", "book_batchupgrade"]);
+
 // 活动请求均已实测支持 resp 序号。领奖共用回包名，沿用序号匹配。
 const phoenixCommands = [
   "activity_claimsignreward", "activity_warorderget", "activity_warordertaskclaim",
@@ -436,6 +438,7 @@ export function registerDefaultCommands(reg) {
     // 升星相关
     .register("hero_heroupgradestar")
     .register("book_upgrade")
+    .register("book_batchupgrade")
     .register("book_claimpointreward")
 
     // 排名相关
@@ -1044,12 +1047,13 @@ export class XyzwWebSocketClient {
 
       // 设置 Promise 状态，使用seq作为键
       this.promises[requestSeq] = { resolve, reject, originalCmd: cmd };
+      if (starWriteCommands.has(cmd)) this.promises[requestSeq].starHeroId = params.heroId;
 
       // 超时处理
       const timer = setTimeout(() => {
         const pending = this.promises[requestSeq];
         delete this.promises[requestSeq];
-        if (pending && (phoenixCommands.includes(cmd) || ["store_buy", "store_refresh", "store_purchase"].includes(cmd))) {
+        if (pending && (starWriteCommands.has(cmd) || phoenixCommands.includes(cmd) || ["store_buy", "store_refresh", "store_purchase"].includes(cmd))) {
           const index = this.sendQueue.findIndex(task => task.seq === requestSeq && task.cmd === cmd);
           if (index !== -1) this.sendQueue.splice(index, 1);
         }
@@ -1323,6 +1327,7 @@ export class XyzwWebSocketClient {
       hero_heroupgradelevelresp: "hero_heroupgradelevel",
       hero_heroupgradeorderresp: "hero_heroupgradeorder",
       book_upgraderesp: "book_upgrade",
+      book_batchupgraderesp: "book_batchupgrade",
       book_claimpointrewardresp: "book_claimpointreward",
       // 军团信息
       legion_getinforesp: "legion_getinfo",
@@ -1412,6 +1417,25 @@ export class XyzwWebSocketClient {
       if (Number(packet.resp) > 0) return;
       const candidates = Object.values(this.promises).filter(p => originalCmds.includes(p.originalCmd));
       if (candidates.length !== 1) return;
+    }
+
+    // An unnumbered generic sync may settle a star write only for its own hero,
+    // with a positive changed field and exactly one in-flight request on this socket.
+    if ((respCmdKey === "syncresp" || respCmdKey === "syncrewardresp") && !(Number(packet.resp) > 0)) {
+      const pending = Object.values(this.promises);
+      if (pending.length === 1) {
+        const request = pending[0];
+        const hero = respCmdKey === "syncrewardresp";
+        const expected = hero ? "hero_heroupgradestar" : "book_upgrade";
+        if (request.originalCmd === expected && Number(request.starHeroId) > 0) {
+          const body = packet.rawData ?? packet.decodedBody ?? packet.body;
+          const value = body?.role?.heroes?.[request.starHeroId]?.[hero ? "star" : "bookStar"];
+          if (Number.isInteger(value) && value > 0) originalCmds = [expected];
+        }
+      }
+    }
+    if (originalCmds.length === 1 && starWriteCommands.has(originalCmds[0])) {
+      if (Number(packet.resp) > 0 || Object.values(this.promises).filter(p => p.originalCmd === originalCmds[0]).length !== 1) return;
     }
 
     // 查找对应的 Promise - 遍历所有等待中的 Promise（向后兼容）

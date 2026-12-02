@@ -1,0 +1,29 @@
+{
+  "source": "2026-12-02 单账号手动记录；仅保留真实请求和回包中的业务字段。完整角色读回在测试中模拟。",
+  "records": [
+    {"cmd":"hero_heroupgradestar","args":{"heroId":106},"reply":{"cmd":"syncrewardresp","code":0,"data":{"role":{"heroes":{"106":{"star":6,"bookStar":0}},"items":{"106":{"quantity":6}}}}}},
+    {"cmd":"hero_heroupgradestar","args":{"heroId":111},"reply":{"cmd":"syncrewardresp","code":0,"data":{"role":{"heroes":{"111":{"star":7,"bookStar":0}},"items":{"111":{"quantity":13}}}}}},
+    {"cmd":"hero_heroupgradestar","args":{"heroId":115},"reply":{"cmd":"syncrewardresp","code":0,"data":{"role":{"heroes":{"115":{"star":6,"bookStar":0}},"items":{"115":{"quantity":8}}}}}},
+    {"cmd":"hero_heroupgradestar","args":{"heroId":116},"reply":{"cmd":"syncrewardresp","code":0,"data":{"role":{"heroes":{"116":{"star":6,"bookStar":0}},"items":{"116":{"quantity":3}}}}}},
+    {"cmd":"hero_heroupgradestar","args":{"heroId":121},"reply":{"cmd":"syncrewardresp","code":0,"data":{"role":{"heroes":{"121":{"star":7,"bookStar":0}},"items":{"121":{"quantity":6}}}}}},
+    {"cmd":"hero_heroupgradestar","args":{"heroId":201},"reply":{"cmd":"syncrewardresp","code":0,"data":{"role":{"heroes":{"201":{"star":5,"bookStar":0}},"items":{"201":{"quantity":7}}}}}},
+    {"cmd":"hero_heroupgradestar","args":{"heroId":209},"reply":{"cmd":"syncrewardresp","code":0,"data":{"role":{"heroes":{"209":{"star":5,"bookStar":0}},"items":{"209":{"quantity":3}}}}}},
+    {"cmd":"hero_heroupgradestar","args":{"heroId":216},"reply":{"cmd":"syncrewardresp","code":0,"data":{"role":{"heroes":{"216":{"star":5,"bookStar":0}},"items":{"216":{"quantity":1}}}}}},
+    {"cmd":"hero_heroupgradestar","args":{"heroId":217},"reply":{"cmd":"syncrewardresp","code":0,"data":{"role":{"heroes":{"217":{"star":5,"bookStar":0}},"items":{"217":{"quantity":6}}}}}},
+    {"cmd":"hero_heroupgradestar","args":{"heroId":218},"reply":{"cmd":"syncrewardresp","code":0,"data":{"role":{"heroes":{"218":{"star":5,"bookStar":0}},"items":{}}}}},
+    {"cmd":"hero_heroupgradestar","args":{"heroId":221},"reply":{"cmd":"syncrewardresp","code":0,"data":{"role":{"heroes":{"221":{"star":5,"bookStar":0}},"items":{"221":{"quantity":7}}}}}},
+    {"cmd":"hero_heroupgradestar","args":{"heroId":228},"reply":{"cmd":"syncrewardresp","code":0,"data":{"role":{"heroes":{"228":{"star":6,"bookStar":0}},"items":{"228":{"quantity":2}}}}}},
+    {"cmd":"hero_heroupgradestar","args":{"heroId":301},"reply":{"cmd":"syncrewardresp","code":0,"data":{"role":{"heroes":{"301":{"star":8,"bookStar":0}},"items":{"301":{"quantity":4}}}}}},
+    {"cmd":"book_batchupgrade","args":{"club":1,"isArtifact":false,"isSkin":false},"reply":{"cmd":"book_batchupgraderesp","code":0,"data":{"role":{"heroes":{"201":{"star":0,"bookStar":5},"216":{"star":0,"bookStar":5}},"book":{"bookPoint":854}}}}},
+    {"cmd":"book_batchupgrade","args":{"club":2,"isArtifact":false,"isSkin":false},"reply":{"cmd":"book_batchupgraderesp","code":0,"data":{"role":{"heroes":{"217":{"star":0,"bookStar":5},"218":{"star":0,"bookStar":5}},"book":{"bookPoint":858}}}}},
+    {"cmd":"book_batchupgrade","args":{"club":3,"isArtifact":false,"isSkin":false},"reply":{"cmd":"book_batchupgraderesp","code":0,"data":{"role":{"heroes":{"106":{"star":0,"bookStar":6},"111":{"star":0,"bookStar":7},"115":{"star":0,"bookStar":6},"121":{"star":0,"bookStar":7},"209":{"star":0,"bookStar":5},"221":{"star":0,"bookStar":5},"301":{"star":0,"bookStar":8}},"book":{"bookPoint":875}}}}},
+    {"cmd":"book_batchupgrade","args":{"club":4,"isArtifact":false,"isSkin":false},"reply":{"cmd":"book_batchupgraderesp","code":0,"data":{"role":{"heroes":{"116":{"star":0,"bookStar":6},"228":{"star":0,"bookStar":6}},"book":{"bookPoint":879}}}}},
+    {"cmd":"item_openpack","args":{"itemId":3007,"number":150,"index":0},"reply":{"cmd":"item_openboxresp","code":0,"data":{"role":{"items":{"101":{"quantity":13},"102":{"quantity":26},"103":{"quantity":29},"104":{"quantity":20},"105":{"quantity":26},"106":{"quantity":13},"107":{"quantity":156},"108":{"quantity":27},"109":{"quantity":44},"110":{"quantity":31},"111":{"quantity":24},"112":{"quantity":17},"113":{"quantity":24},"114":{"quantity":28},"115":{"quantity":16},"116":{"quantity":10},"117":{"quantity":10},"118":{"quantity":9},"119":{"quantity":32},"120":{"quantity":40},"121":{"quantity":10},"122":{"quantity":18}}}}}},
+    {"cmd":"hero_heroupgradestar","args":{"heroId":120},"reply":{"cmd":"syncrewardresp","code":0,"data":{"role":{"heroes":{"120":{"star":6,"bookStar":0}},"items":{}}}}},
+    {"cmd":"hero_heroupgradestar","args":{"heroId":109},"reply":{"cmd":"syncrewardresp","code":0,"data":{"role":{"heroes":{"109":{"star":7,"bookStar":0}},"items":{"109":{"quantity":4}}}}}},
+    {"cmd":"hero_heroupgradestar","args":{"heroId":101},"reply":{"cmd":"syncrewardresp","code":0,"data":{"role":{"heroes":{"101":{"star":4,"bookStar":0}},"items":{"101":{"quantity":5}}}}}},
+    {"cmd":"book_upgrade","args":{"heroId":101},"reply":{"cmd":"syncresp","code":0,"data":{"role":{"heroes":{"101":{"star":0,"bookStar":4}},"book":{"bookPoint":882}}}}},
+    {"cmd":"book_upgrade","args":{"heroId":109},"reply":{"cmd":"syncresp","code":0,"data":{"role":{"heroes":{"109":{"star":0,"bookStar":7}},"book":{"bookPoint":885}}}}},
+    {"cmd":"book_upgrade","args":{"heroId":120},"reply":{"cmd":"syncresp","code":0,"data":{"role":{"heroes":{"120":{"star":0,"bookStar":6}},"book":{"bookPoint":888}}}}}
+  ]
+}

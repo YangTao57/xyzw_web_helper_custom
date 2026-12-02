@@ -16,6 +16,8 @@
     "src/utils/pushPlusNotifier.js",
     "src/utils/batch/boxPointsRuntime.js",
     "src/utils/batch/tasksItem.js",
+    "src/utils/batch/tasksStarUpgrade.js",
+    "src/utils/batch/starUpgrade.js",
     "src/utils/batch/tasksStore.js",
     "src/utils/batch/dailyBlackMarket.js",
     "src/utils/dreamTeam.js",
@@ -111,6 +113,9 @@
     ],
     "box-benefit": [
       "test/boxWeekBenefit.test.js"
+    ],
+    "star-upgrade": [
+      "test/starUpgrade.test.js"
     ],
     "salt-test": [
       "test/saltTest.test.js",

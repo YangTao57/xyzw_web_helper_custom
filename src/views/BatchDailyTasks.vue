@@ -6733,6 +6733,8 @@ const createTaskDeps = (overrides = {}) => ({
   addLog,
   message,
   currentRunningTokenId,
+  openStarConnection: (id, stopped) => openGenieReadOnly(id, stopped),
+  closeStarConnection: id => closeGenieReadOnly(id),
   // 延迟配置
   delayConfig: {
     command: batchSettings.commandDelay,
