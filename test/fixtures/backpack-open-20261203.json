@@ -1,0 +1,539 @@
+{
+  "source": "2026-12-03 用户手动开包，前十笔。回执保留物品变化、首条奖励及原奖励行数。完整角色库存查询在测试中模拟。",
+  "records": [
+    {
+      "cmd": "item_openpack",
+      "args": {
+        "itemId": 3001,
+        "number": 22,
+        "index": 0
+      },
+      "reply": {
+        "cmd": "item_openboxresp",
+        "code": 0,
+        "data": {
+          "role": {
+            "roleId": 0,
+            "items": {}
+          },
+          "reward": [
+            {
+              "type": 1,
+              "itemId": 0,
+              "value": 21110544,
+              "ext": 0
+            }
+          ]
+        }
+      },
+      "recordedRewardRows": 22
+    },
+    {
+      "cmd": "item_openpack",
+      "args": {
+        "itemId": 3002,
+        "number": 4,
+        "index": 0
+      },
+      "reply": {
+        "cmd": "item_openboxresp",
+        "code": 0,
+        "data": {
+          "role": {
+            "roleId": 0,
+            "items": {}
+          },
+          "reward": [
+            {
+              "type": 2,
+              "itemId": 0,
+              "value": 288,
+              "ext": 0
+            }
+          ]
+        }
+      },
+      "recordedRewardRows": 4
+    },
+    {
+      "cmd": "item_openpack",
+      "args": {
+        "itemId": 3005,
+        "number": 943,
+        "index": 0
+      },
+      "reply": {
+        "cmd": "item_openboxresp",
+        "code": 0,
+        "data": {
+          "role": {
+            "roleId": 0,
+            "items": {
+              "215": {
+                "itemId": 0,
+                "quantity": 474
+              },
+              "227": {
+                "itemId": 0,
+                "quantity": 214
+              },
+              "228": {
+                "itemId": 0,
+                "quantity": 206
+              },
+              "301": {
+                "itemId": 0,
+                "quantity": 182
+              },
+              "302": {
+                "itemId": 0,
+                "quantity": 99
+              },
+              "303": {
+                "itemId": 0,
+                "quantity": 168
+              },
+              "306": {
+                "itemId": 0,
+                "quantity": 470
+              },
+              "307": {
+                "itemId": 0,
+                "quantity": 144
+              },
+              "308": {
+                "itemId": 0,
+                "quantity": 118
+              },
+              "309": {
+                "itemId": 0,
+                "quantity": 482
+              },
+              "311": {
+                "itemId": 0,
+                "quantity": 268
+              },
+              "312": {
+                "itemId": 0,
+                "quantity": 194
+              }
+            }
+          },
+          "reward": [
+            {
+              "type": 3,
+              "itemId": 215,
+              "value": 1,
+              "ext": 0
+            }
+          ]
+        }
+      },
+      "recordedRewardRows": 943
+    },
+    {
+      "cmd": "item_openpack",
+      "args": {
+        "itemId": 3006,
+        "number": 330,
+        "index": 0
+      },
+      "reply": {
+        "cmd": "item_openboxresp",
+        "code": 0,
+        "data": {
+          "role": {
+            "roleId": 0,
+            "items": {
+              "201": {
+                "itemId": 0,
+                "quantity": 30
+              },
+              "202": {
+                "itemId": 0,
+                "quantity": 57
+              },
+              "203": {
+                "itemId": 0,
+                "quantity": 79
+              },
+              "204": {
+                "itemId": 0,
+                "quantity": 47
+              },
+              "205": {
+                "itemId": 0,
+                "quantity": 44
+              },
+              "206": {
+                "itemId": 0,
+                "quantity": 84
+              },
+              "207": {
+                "itemId": 0,
+                "quantity": 81
+              },
+              "208": {
+                "itemId": 0,
+                "quantity": 35
+              },
+              "209": {
+                "itemId": 0,
+                "quantity": 43
+              },
+              "210": {
+                "itemId": 0,
+                "quantity": 34
+              },
+              "211": {
+                "itemId": 0,
+                "quantity": 32
+              },
+              "212": {
+                "itemId": 0,
+                "quantity": 66
+              },
+              "213": {
+                "itemId": 0,
+                "quantity": 70
+              },
+              "214": {
+                "itemId": 0,
+                "quantity": 84
+              },
+              "216": {
+                "itemId": 0,
+                "quantity": 96
+              },
+              "217": {
+                "itemId": 0,
+                "quantity": 27
+              },
+              "218": {
+                "itemId": 0,
+                "quantity": 96
+              },
+              "219": {
+                "itemId": 0,
+                "quantity": 73
+              },
+              "220": {
+                "itemId": 0,
+                "quantity": 76
+              },
+              "221": {
+                "itemId": 0,
+                "quantity": 37
+              },
+              "222": {
+                "itemId": 0,
+                "quantity": 66
+              },
+              "225": {
+                "itemId": 0,
+                "quantity": 45
+              },
+              "226": {
+                "itemId": 0,
+                "quantity": 66
+              },
+              "313": {
+                "itemId": 0,
+                "quantity": 75
+              },
+              "314": {
+                "itemId": 0,
+                "quantity": 31
+              }
+            }
+          },
+          "reward": [
+            {
+              "type": 3,
+              "itemId": 203,
+              "value": 1,
+              "ext": 0
+            }
+          ]
+        }
+      },
+      "recordedRewardRows": 330
+    },
+    {
+      "cmd": "item_openpack",
+      "args": {
+        "itemId": 3007,
+        "number": 470,
+        "index": 0
+      },
+      "reply": {
+        "cmd": "item_openboxresp",
+        "code": 0,
+        "data": {
+          "role": {
+            "roleId": 0,
+            "items": {
+              "101": {
+                "itemId": 0,
+                "quantity": 69
+              },
+              "102": {
+                "itemId": 0,
+                "quantity": 187
+              },
+              "103": {
+                "itemId": 0,
+                "quantity": 202
+              },
+              "104": {
+                "itemId": 0,
+                "quantity": 124
+              },
+              "105": {
+                "itemId": 0,
+                "quantity": 74
+              },
+              "106": {
+                "itemId": 0,
+                "quantity": 78
+              },
+              "107": {
+                "itemId": 0,
+                "quantity": 646
+              },
+              "108": {
+                "itemId": 0,
+                "quantity": 220
+              },
+              "109": {
+                "itemId": 0,
+                "quantity": 167
+              },
+              "110": {
+                "itemId": 0,
+                "quantity": 184
+              },
+              "111": {
+                "itemId": 0,
+                "quantity": 198
+              },
+              "112": {
+                "itemId": 0,
+                "quantity": 94
+              },
+              "113": {
+                "itemId": 0,
+                "quantity": 191
+              },
+              "114": {
+                "itemId": 0,
+                "quantity": 132
+              },
+              "115": {
+                "itemId": 0,
+                "quantity": 78
+              },
+              "116": {
+                "itemId": 0,
+                "quantity": 206
+              },
+              "117": {
+                "itemId": 0,
+                "quantity": 67
+              },
+              "118": {
+                "itemId": 0,
+                "quantity": 150
+              },
+              "119": {
+                "itemId": 0,
+                "quantity": 27
+              },
+              "120": {
+                "itemId": 0,
+                "quantity": 113
+              },
+              "121": {
+                "itemId": 0,
+                "quantity": 190
+              },
+              "122": {
+                "itemId": 0,
+                "quantity": 26
+              }
+            }
+          },
+          "reward": [
+            {
+              "type": 3,
+              "itemId": 120,
+              "value": 1,
+              "ext": 0
+            }
+          ]
+        }
+      },
+      "recordedRewardRows": 470
+    },
+    {
+      "cmd": "item_openpack",
+      "args": {
+        "itemId": 3008,
+        "number": 40,
+        "index": 0
+      },
+      "reply": {
+        "cmd": "item_openboxresp",
+        "code": 0,
+        "data": {
+          "role": {
+            "roleId": 0,
+            "items": {
+              "1006": {
+                "itemId": 0,
+                "quantity": 639800
+              }
+            }
+          },
+          "reward": [
+            {
+              "type": 3,
+              "itemId": 1006,
+              "value": 188,
+              "ext": 0
+            }
+          ]
+        }
+      },
+      "recordedRewardRows": 40
+    },
+    {
+      "cmd": "item_openpack",
+      "args": {
+        "itemId": 3009,
+        "number": 33,
+        "index": 0
+      },
+      "reply": {
+        "cmd": "item_openboxresp",
+        "code": 0,
+        "data": {
+          "role": {
+            "roleId": 0,
+            "items": {
+              "1003": {
+                "itemId": 0,
+                "quantity": 2207807
+              }
+            }
+          },
+          "reward": [
+            {
+              "type": 3,
+              "itemId": 1003,
+              "value": 88,
+              "ext": 0
+            }
+          ]
+        }
+      },
+      "recordedRewardRows": 33
+    },
+    {
+      "cmd": "item_openpack",
+      "args": {
+        "itemId": 3010,
+        "number": 150,
+        "index": 0
+      },
+      "reply": {
+        "cmd": "item_openboxresp",
+        "code": 0,
+        "data": {
+          "role": {
+            "roleId": 0,
+            "items": {
+              "1016": {
+                "itemId": 0,
+                "quantity": 124476
+              }
+            }
+          },
+          "reward": [
+            {
+              "type": 3,
+              "itemId": 1016,
+              "value": 38,
+              "ext": 0
+            }
+          ]
+        }
+      },
+      "recordedRewardRows": 150
+    },
+    {
+      "cmd": "item_openpack",
+      "args": {
+        "itemId": 3011,
+        "number": 4,
+        "index": 0
+      },
+      "reply": {
+        "cmd": "item_openboxresp",
+        "code": 0,
+        "data": {
+          "role": {
+            "roleId": 0,
+            "items": {
+              "1022": {
+                "itemId": 0,
+                "quantity": 174258
+              }
+            }
+          },
+          "reward": [
+            {
+              "type": 3,
+              "itemId": 1022,
+              "value": 388,
+              "ext": 0
+            }
+          ]
+        }
+      },
+      "recordedRewardRows": 4
+    },
+    {
+      "cmd": "item_openpack",
+      "args": {
+        "itemId": 3012,
+        "number": 39,
+        "index": 0
+      },
+      "reply": {
+        "cmd": "item_openboxresp",
+        "code": 0,
+        "data": {
+          "role": {
+            "roleId": 0,
+            "items": {
+              "1026": {
+                "itemId": 0,
+                "quantity": 11533
+              }
+            }
+          },
+          "reward": [
+            {
+              "type": 3,
+              "itemId": 1026,
+              "value": 328,
+              "ext": 0
+            }
+          ]
+        }
+      },
+      "recordedRewardRows": 39
+    }
+  ]
+}

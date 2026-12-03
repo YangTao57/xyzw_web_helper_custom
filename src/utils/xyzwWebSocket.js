@@ -626,6 +626,8 @@ export class XyzwWebSocketClient {
 
     this.socket.onopen = () => {
       wsLogger.info("连接成功");
+      this.roleInfoReads = new Set();
+      this.unnumberedRoleReplies = 0;
       this.connected = true;
       // 启动心跳机制
       this._setupHeartbeat();
@@ -1053,11 +1055,16 @@ export class XyzwWebSocketClient {
       const timer = setTimeout(() => {
         const pending = this.promises[requestSeq];
         delete this.promises[requestSeq];
-        if (pending && (starWriteCommands.has(cmd) || phoenixCommands.includes(cmd) || ["store_buy", "store_refresh", "store_purchase"].includes(cmd))) {
+        if (pending && (cmd === "role_getroleinfo" || cmd === "item_openpack" || starWriteCommands.has(cmd) || phoenixCommands.includes(cmd) || ["store_buy", "store_refresh", "store_purchase"].includes(cmd))) {
           const index = this.sendQueue.findIndex(task => task.seq === requestSeq && task.cmd === cmd);
           if (index !== -1) this.sendQueue.splice(index, 1);
         }
         const timeoutError = new Error(`请求超时: ${cmd} (${timeoutMs}ms)`);
+        if (pending?.ignoredRoleReply) {
+          const ignored = pending.ignoredRoleReply;
+          timeoutError.message += "（请求序号 " + requestSeq + "，最近忽略 " + ignored.cmd
+            + "，回包对应序号 " + (ignored.resp || "无") + "）";
+        }
         if (dreamV4WireCommands.has(cmd)) {
           Object.assign(timeoutError, { requestCmd: cmd, requestSeq, matchMode: "timeout", request: pending?.dreamRequest });
         }
@@ -1164,6 +1171,12 @@ export class XyzwWebSocketClient {
         // 编码并发送
         const bin = this.registry.encodePacket(raw);
         this.socket?.send(bin);
+        if (task.cmd === "role_getroleinfo" && this.roleInfoReads) {
+          // Includes the unpromised bootstrap read. With a long run of lost replies,
+          // retain numbered matching and bound the memory used by the legacy fallback.
+          if (this.roleInfoReads.size >= 64) this.roleInfoReads = null;
+          else this.roleInfoReads.add(task.seq);
+        }
 
         if ((this.showMsg || task.cmd === "heart_beat") && !dreamProductionWsQuiet(task.cmd)) {
           wsLogger.wsMessage("local", task.cmd, false);
@@ -1207,35 +1220,69 @@ export class XyzwWebSocketClient {
     }, 50);
   }
 
+  // A role-info response can belong to the connection bootstrap (send without a Promise).
+  // A numbered reply can only settle its exact request. In the legacy unnumbered case
+  // only one role read actually sent on this socket can identify the caller.
+  _roleInfoReplyId(resp) {
+    const sent = this.roleInfoReads;
+    const seq = Number(resp);
+    if (Number.isSafeInteger(seq) && seq > 0) {
+      if (!sent?.has(seq) && this.sendQueue?.some(task => task.seq === seq && task.cmd === "role_getroleinfo")) return null;
+      if (sent?.delete(seq) && sent.size === this.unnumberedRoleReplies) {
+        sent.clear();
+        this.unnumberedRoleReplies = 0;
+      }
+      return seq;
+    }
+    if (!(resp == null || resp === 0 || resp === "0") || !sent?.size) return null;
+    const sole = sent.size === 1 ? sent.values().next().value : null;
+    if (++this.unnumberedRoleReplies === sent.size) {
+      sent.clear();
+      this.unnumberedRoleReplies = 0;
+    }
+    return sole;
+  }
+
   /** 处理 Promise 响应 */
   _handlePromiseResponse(packet) {
-    // 优先使用resp字段进行响应匹配（新的正确方式）
-    if (packet.resp !== undefined && this.promises[packet.resp]) {
-      const promiseData = this.promises[packet.resp];
-      delete this.promises[packet.resp];
-
-      // 获取响应数据，优先使用 rawData（ProtoMsg 自动解码），然后 decodedBody（手动解码），最后 body
-      const responseBody =
-        packet.rawData !== undefined
-          ? packet.rawData
-          : packet.decodedBody !== undefined
-            ? packet.decodedBody
-            : packet.body;
-
+    const cmd = packet.cmd;
+    const respCmdKey = typeof cmd === "string" ? cmd.toLowerCase() : cmd;
+    const roleReply = respCmdKey === "role_getroleinforesp" || respCmdKey === "role_getroleinfo";
+    let requestId = packet.resp;
+    let matchMode = "resp";
+    if (roleReply) {
+      requestId = this._roleInfoReplyId(packet.resp);
+      if (requestId == null || this.promises[requestId]?.originalCmd !== "role_getroleinfo") {
+        for (const pending of Object.values(this.promises)) {
+          if (pending.originalCmd === "role_getroleinfo") {
+            pending.ignoredRoleReply = { cmd: respCmdKey, resp: Number(packet.resp) || 0 };
+          }
+        }
+        return;
+      }
+      if (!Number(packet.resp)) matchMode = "cmd-fallback";
+    } else if (this.promises[requestId]?.originalCmd === "role_getroleinfo") {
+      // Some errors travel on a generic envelope. Preserve their original error code.
+      this._roleInfoReplyId(requestId);
+    }
+    if (requestId !== undefined && this.promises[requestId]) {
+      const promiseData = this.promises[requestId];
+      delete this.promises[requestId];
+      const responseBody = packet.rawData !== undefined ? packet.rawData
+        : packet.decodedBody !== undefined ? packet.decodedBody : packet.body;
       if (packet.code === 0 || packet.code === undefined) {
-        promiseData.resolve(dreamDiagnosticAttach(responseBody || packet, packet, promiseData, packet.resp, "resp"));
+        if (matchMode === "cmd-fallback" && responseBody && typeof responseBody === "object" && Object.isExtensible(responseBody)) {
+          responseBody._originalCmd = promiseData.originalCmd;
+        }
+        promiseData.resolve(dreamDiagnosticAttach(responseBody || packet, packet, promiseData, requestId, matchMode));
       } else {
-        promiseData.reject(
-          dreamDiagnosticServerError(packet, promiseData, packet.resp, "resp"),
-        );
+        promiseData.reject(dreamDiagnosticServerError(packet, promiseData, requestId, matchMode));
       }
       return;
     }
 
     // 兼容旧的基于cmd名称的匹配方式（保留为向后兼容）
-    const cmd = packet.cmd;
     if (!cmd) return;
-    const respCmdKey = typeof cmd === "string" ? cmd.toLowerCase() : cmd;
 
     // 丢弃序号已过期的战令回执，防止迟到的活动包结算旧版通行证请求。
     if (respCmdKey === "activity_warorderclaimresp" && Number(packet.resp) > 0) return;
@@ -1257,7 +1304,6 @@ export class XyzwWebSocketClient {
       fight_calcleveltimeresp: "fight_calcleveltime",
       fight_levelresp: "fight_level",
       studyresp: "study_startgame",
-      role_getroleinforesp: "role_getroleinfo",
       apex_getroleinforesp: "apex_getroleinfo",
       apex_getguesslistresp: "apex_getguesslist",
       apex_guessresp: "apex_guess",
@@ -1410,6 +1456,19 @@ export class XyzwWebSocketClient {
       originalCmds = [respCmdKey]; // 如果没有映射，使用响应命令本身（小写）
     } else if (typeof originalCmds === "string") {
       originalCmds = [originalCmds]; // 转换为数组
+    }
+
+    // Direct packs and point boxes can share item_openboxresp. Only an unambiguous
+    // unnumbered reward may settle a direct pack by name. A late sequence belongs to its old request.
+    if (respCmdKey === "item_openboxresp" || respCmdKey === "item_openpackresp") {
+      if (Number(packet.resp) > 0) return;
+      const pending = Object.values(this.promises);
+      if (pending.some(request => request.originalCmd === "item_openpack")) {
+        if (pending.length !== 1) return;
+        const body = packet.rawData ?? packet.decodedBody ?? packet.body;
+        if (respCmdKey === "item_openboxresp" && (!body?.role || !Array.isArray(body.reward))) return;
+        originalCmds = ["item_openpack"];
+      }
     }
 
     // 黑市的两种购买共用回包名。迟到的有序号回包和含糊的无序号回包都不能归给另一笔交易。

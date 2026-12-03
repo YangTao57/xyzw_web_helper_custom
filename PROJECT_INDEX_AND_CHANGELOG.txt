@@ -1,4 +1,12 @@
-﻿[2026-12-02] BATCH_STAR_UPGRADE_20261202 批量英雄和普通图鉴升星按账号核验
+﻿[2026-12-03] BATCH_BACKPACK_OPEN_20261203_R2 首次库存查询与建连回包分别结算
+输入为 main b576d6fac7abb22e22d03f611d3ee48e2a4d816d 或已安装的 BATCH_BACKPACK_OPEN_20261203。用户反馈 15:06 首次库存校验失败。离线重现序号 1 的初始化回包被误配到等待序号 2 的请求，开包发送数为 0。修正共享 WebSocket 中本角色查询的归属，背包兼容项目记录的两种命令名，遇到异常只读复查并显示诊断。
+Chromium 双模拟账号按同一回包顺序复现首版零开包，R2 确认 999 + 1 和 4 个。R2 专项 36 项、全仓 754 项和生产构建通过。专项命令 node scripts/maintenance/test.mjs backpack-open，全仓命令 node scripts/maintenance/verify.mjs。现场复测见 TODO-024。
+
+[2026-12-03] BATCH_BACKPACK_OPEN_20261203 批量日常资源新增开启背包物品
+基线 GitHub main b576d6fac7abb22e22d03f611d3ee48e2a4d816d。清单含十种常用礼包，可手填直接开启的礼包 ID。按账号固定全部或指定数量，单笔最多 999，回读后至少间隔两秒。每笔按库存实扣确认，中断后先核对上次进度。
+手动十笔共 2035 个的脱敏回执用于离线回放。专项 27 项、全仓 745 项、维护检查和生产构建通过。Chromium 双账号验证保存、拆批、定量和空库存重跑。专项命令 node scripts/maintenance/test.mjs backpack-open，全量维护验证 node scripts/maintenance/verify.mjs。实际账号验收见 docs/TODO.md 的 TODO-024。
+
+[2026-12-02] BATCH_STAR_UPGRADE_20261202 批量英雄和普通图鉴升星按账号核验
 输入 GitHub main e78cd8cb913dac57a6409eb7f14a1f7231c96ee6。英雄读取本角色名单和专属碎片，逐笔核对星级与实耗。图鉴优先按阵营批量，余项逐个核验。最多同时连接两号，共用一个写队列，回包后英雄 4 秒、阵营 3 秒、单点 2 秒。
 12 月 2 日脱敏手动回执和模拟角色回读覆盖两个阶段。测试包括超时、重开核验、15 个模拟账号和入口汇总。Chromium 两号模拟从页面按钮完成升星，重跑图鉴零写入；补丁实际账号运行待验收。专项命令 node scripts/maintenance/test.mjs star-upgrade，现场见 TODO-023。
 

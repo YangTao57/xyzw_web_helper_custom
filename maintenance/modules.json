@@ -17,6 +17,9 @@
     "src/utils/batch/boxPointsRuntime.js",
     "src/utils/batch/tasksItem.js",
     "src/utils/batch/tasksStarUpgrade.js",
+    "src/components/Batch/BackpackOpenModal.vue",
+    "src/utils/batch/backpackOpen.js",
+    "src/utils/batch/tasksBackpackOpen.js",
     "src/utils/batch/starUpgrade.js",
     "src/utils/batch/tasksStore.js",
     "src/utils/batch/dailyBlackMarket.js",
@@ -120,6 +123,10 @@
     "salt-test": [
       "test/saltTest.test.js",
       "test/saltTestCompat.test.js"
+    ],
+    "backpack-open": [
+      "test/backpackOpen.test.js",
+      "test/backpackRoleReply.test.js"
     ]
   }
 }

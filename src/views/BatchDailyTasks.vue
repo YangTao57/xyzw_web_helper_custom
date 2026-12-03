@@ -557,6 +557,7 @@
                 >
                   批量开箱
                 </n-button>
+                <n-button size="small" @click="showBackpackOpen = true">开启背包物品</n-button>
                 <n-button
                   size="small"
                   @click="openHelperModal('pointsBox')"
@@ -2963,6 +2964,8 @@
       </div>
     </n-modal>
   </div>
+  <BackpackOpenModal v-model:show="showBackpackOpen" :selected-count="selectedTokens.length"
+    :busy="isRunning || autoExecutionActive || scheduledExecutionActive" @start="handleBackpackOpen" />
   <JianghuMarketModal v-model:show="showJianghuMarket" v-model:list="jianghuList" :running="isRunning" :can-start="selectedTokens.length > 0 && !autoExecutionActive && !scheduledExecutionActive" :rows="jianghuRows" @save="saveJianghuList" @start="handleJianghuStart" @stop="stopJianghuMarket" />
   <GenieChallengeModal v-model:show="showGenieChallenge" v-model:config="genieConfig"
     :rows="genieRows" :running="isRunning || autoExecutionActive || scheduledExecutionActive"
@@ -2995,6 +2998,9 @@ import {
   onBeforeUnmount,
   h,
 } from "vue";
+import BackpackOpenModal from "@/components/Batch/BackpackOpenModal.vue";
+import { createPackJournal } from "@/utils/batch/backpackOpen.js";
+import { batchOpenBackpack } from "@/utils/batch/tasksBackpackOpen.js";
 import AutoWeeklyPanel from "@/components/Batch/AutoWeeklyPanel.vue";
 import SaltDiagnosticsPanel from "@/components/Batch/SaltDiagnosticsPanel.vue";
 import { SALT_TEST_LABELS } from "@/utils/saltTest/model.js";
@@ -6815,6 +6821,21 @@ const openGenieReadOnly = async (id, stopped) => {
       await new Promise(resolve => setTimeout(resolve, 100));
     }
   } catch (error) { await closeGenieReadOnly(id); throw error; }
+};
+const showBackpackOpen = ref(false);
+let backpackDisposed = false;
+onBeforeUnmount(() => { backpackDisposed = true; });
+const handleBackpackOpen = async rows => {
+  if (isRunning.value || autoExecutionActive.value || scheduledExecutionActive.value || !selectedTokens.value.length) return;
+  await batchOpenBackpack({
+    ...createTaskDeps(),
+    journal: createPackJournal(localStorage),
+    disposed: () => backpackDisposed,
+    openReadOnly: openGenieReadOnly,
+    closeReadOnly: closeGenieReadOnly,
+    acquireLease: () => acquireTaskPreemption({ name: "开启背包物品" }, false),
+    releaseLease: lease => releasePreemptionLease(lease, "backpack-open-finished"),
+  }, rows);
 };
 const { batchGenieChallenge, stopGenieChallenge } = createTasksGenieChallenge({
   ...createTaskDeps(), rows: genieRows, ledger: createGenieLedger(localStorage), technologyLedger: createTechnologyLedger(localStorage),
