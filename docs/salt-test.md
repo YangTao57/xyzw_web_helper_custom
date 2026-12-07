@@ -25,6 +25,12 @@
 
 `tryAcquireAttackPermit` 同步预留每个目标的剩余 HP，1 HP 最多一笔，0 HP 或未知 HP 暂停发攻。容量不足时按目标 FIFO 释放连接等待，新连接重新核验本人和目标。收到超时或不明回执即冻结此点，已发出的同伴独立结算。每个未决由原角色单独核销。V8 并发攻击或断线留下的意图即使先看到队友已占领，也继续等本人计数与终态。本人命中要求本人 `aB` 增长并回到空闲，公共归属确认只用于占领。多名角色观察到同一次占领时只登记一次。
 
+### 12 月 7 日 P1 增量修复
+
+当 A 的发攻超时、B 的发攻仍在结算时，无未决请求的 C 释放连接等待。确认己方占领后，C 核实本人仍存活且已到点，释放认领，按本批目标上限继续选点。C 观察到的占领不增加个人攻击次数或军团占领次数。A 的未决继续按 A 的角色证据核验。如果其他在途请求均已结束、归属仍未确认，原点继续禁攻。
+
+在同一批次、战场及军团内，`updateShared` 保存已接收过的最高数值版本。完整图显式返回 `null` 或省略以前存在的据点都会留下删除标记。无版本或同版本的完整图仍能更新其他据点，但只有读序靠后且数值版本严格递增的图可以重建已删除的点。此前一直没有数值版本时，首个数值版本只建立比较基准。占领核验使用已接受的建筑状态，个人计数仍取自角色回包。
+
 ### V8 核心函数与回归
 
 | 源码 | 核心函数与责任 |
@@ -49,8 +55,11 @@
 | 同点并发 | 对齐同点不同角色的 `occupation.attack.permit.granted`、`occupation.attack.accepted`、`occupation.attack.settled`、`occupation.attack.permit.released`；前一轮尚未结算时应能发出后一人的请求。`peakInFlight` 受 HP、可用账号及连接槽共同约束。 |
 | 保护 | HP=1 时在途峰值最多 1；0 或未知时后续新攻击为 0。`freeze` 至最后一个 `freeze.cleared` 之间不得新增许可。核对各角色自己的 `round`、`requestAt`、`settledAt`、`aBBefore/aBAfter` 与断线前的已存意图。 |
 | 结束与连接 | 区分服务器明确拒绝、回执不明和角色死亡。检查每次停止后的连接释放及后续账号能否取得槽位。对照 `legionGroups` 的逐目标统计及占领去重。 |
+| P1 队友与删除记录 | 核对 `patchVersion=SALT_TEST_V8_20261207_P1`。按目标与角色关联 `occupation.teammate.settlement.wait`、`occupation.teammate.capture.observed` 及原发攻人的结算。共享图的 `highestServerVersion` 应保持单调，`retainedDeletions` 给出本帧试图恢复但仍维持删除的据点。 |
 
 一键补丁为 `patch_salt_test_v8_20261207.py`。从上述 main 输入提交运行 `--check`、`--apply`。`--rollback` 使用本次安装前保存的原始字节。默认备份在 `_patch_backups/SALT_TEST_V8_20261207/`。备份含安装脚本副本、脚本 SHA-256、各文件原始字节及前后指纹。保留至验收结束。
+
+已提交 V8 的 main `38d5fd7842014089b137b5792a55ea4541cf4ce5` 使用增量补丁 `patch_salt_test_v8_p1_20261207.py`。同样支持 `--check`、`--apply`、`--rollback`，备份位于 `_patch_backups/SALT_TEST_V8_20261207_P1/`。导出的 JSON 保留 V8 的 `diagnosticVersion`，另列 `patchVersion` 和本次输入提交。
 
 ## 数据与验证
 

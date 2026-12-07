@@ -25,7 +25,7 @@ import {
 import { computeMarchCheckDeadlineMs, inspectOwnMarch, tryAccelerateMarch } from './accelerator.js';
 import { SaltTestCoordinator } from './coordinator.js';
 
-// SALT_TEST_V8_20261207
+// SALT_TEST_V8_20261207_P1
 export { abortError, wait };
 
 const MAX_BLOCKED_RESELECTS = 3;
@@ -431,7 +431,8 @@ export class SaltTestRunner {
     }
     if (this.record.pendingAttack || this.record.capturePending) return { done: false, readyForOccupy: true };
     if (this.record.frozenTarget?.reason === 'consecutive-zero-hp-delta') {
-      const building = readBuildingState(session.snapshot, this.record.frozenTarget.buildingId);
+      const group = this.coordinator.getGroup(session.battlefieldId, this.record.legionId);
+      const building = readBuildingState(group.sharedBattlefield ?? session.snapshot, this.record.frozenTarget.buildingId);
       if (building.belongsLegionId === this.record.legionId) {
         this.save({ state: 'occupation_pending', capturePending: { buildingId: this.record.frozenTarget.buildingId,
           previousOwner: this.record.target?.belongsLegionId } });
@@ -707,9 +708,9 @@ export class SaltTestRunner {
     let polls = 0;
     while (true) {
       const afterRole = await this.fresh(session);
-      const bAfter = readBuildingState(session.snapshot, targetId);
+      const group = this.coordinator.getGroup(session.battlefieldId, this.record.legionId);
+      const bAfter = readBuildingState(group.sharedBattlefield ?? session.snapshot, targetId);
       if (pending.settlementVersion === 8 && !pending.requirePersonalEvidence) {
-        const group = this.coordinator.getGroup(session.battlefieldId, this.record.legionId);
         if (group.targets.get(targetId)?.peakInFlight > 1) pending.requirePersonalEvidence = true;
       }
       const proof = attackEvidence(pending, afterRole, bAfter, this.record.legionId);
@@ -885,6 +886,14 @@ export class SaltTestRunner {
     await this.sleep(waitMs, this.signal);
   }
 
+  async waitForAttackCapacity(sessionRef, group, targetId) {
+    const session = sessionRef.current;
+    session.close();
+    sessionRef.current = null;
+    await this.coordinator.waitForTurn(group, targetId, session.roleCodeId, this.signal);
+    sessionRef.current = await this.open();
+  }
+
   async observeBusyTarget(field, legion, targetId, initialHp) {
     let hp = initialHp;
     let observedMs = 0;
@@ -978,14 +987,6 @@ export class SaltTestRunner {
     );
     if (arrival.dead) return { status: 'dead' };
 
-    // 若抵达前同军团队友已占领该目标，直接清理本目标并允许切往下一目标
-    const preStop = this.coordinator.isTargetStoppedForGroup(sessionRef.current.battlefieldId, this.record.legionId, targetId);
-    if (preStop === 'occupied') {
-      this.handledThisRun.add(targetId);
-      this.save({ state: 'occupied', target: null, capturePending: null, marchIntentAt: null, marchStartedAt: null, marchAccepted: false });
-      return { status: 'occupied' };
-    }
-
     this.save({ state: 'ready', error: null });
 
     let roundsOnThisTarget = 0;
@@ -994,7 +995,8 @@ export class SaltTestRunner {
       this.check();
       const session = sessionRef.current;
 
-      const groupStop = this.coordinator.isTargetStoppedForGroup(session.battlefieldId, this.record.legionId, targetId);
+      const group = this.coordinator.getGroup(session.battlefieldId, this.record.legionId);
+      const groupStop = this.coordinator.isTargetStoppedForGroup(session.battlefieldId, this.record.legionId, targetId, session.roleCodeId);
       if (groupStop === 'blocked') {
         this.coordinator.releaseTarget(session.battlefieldId, this.record.legionId, targetId, session.roleCodeId);
         this.save({ state: 'blocked', blockedTargets: [...new Set([...(this.record.blockedTargets || []), targetId])],
@@ -1002,13 +1004,29 @@ export class SaltTestRunner {
         return { status: 'blocked', reselectable: true, reason: 'group-target-blocked' };
       }
       if (groupStop === 'occupied') {
+        // A FIFO waiter may have reconnected after moving, entering combat or dying.
+        if (!arrived(session.role, this.record.target)) {
+          const result = await this.waitUntil(session, r => arrived(r, this.record.target),
+            this.arrivalPollTimeoutMs, 'march.arrival.check');
+          if (result.dead) return { status: 'dead' };
+          continue;
+        }
+        this.coordinator.releaseTarget(session.battlefieldId, this.record.legionId, targetId, session.roleCodeId);
         this.handledThisRun.add(targetId);
         this.save({ state: 'occupied', target: null, capturePending: null, marchIntentAt: null, marchStartedAt: null, marchAccepted: false });
+        this.diagnostic?.record('occupation.teammate.capture.observed', { battlefieldId: session.battlefieldId,
+          legionId: this.record.legionId, roleCodeId: session.roleCodeId, buildingId: targetId,
+          pendingOwners: group.pendingVerificationTargets.get(targetId)?.size ?? 0 });
         return { status: 'occupied' };
       }
       if (groupStop === 'pending') {
-        const group = this.coordinator.getGroup(session.battlefieldId, this.record.legionId);
         return this.confirmOccupation(session, targetId, group.pendingCaptures.get(targetId));
+      }
+      if (groupStop === 'settling') {
+        this.diagnostic?.record('occupation.teammate.settlement.wait', { battlefieldId: session.battlefieldId,
+          legionId: this.record.legionId, roleCodeId: session.roleCodeId, buildingId: targetId });
+        await this.waitForAttackCapacity(sessionRef, group, targetId);
+        continue;
       }
       if (groupStop === 'verification_pending') {
         this.save({
@@ -1048,7 +1066,6 @@ export class SaltTestRunner {
         throw new Error(`角色状态(${currentRole?.state})或坐标已不在目标 ${targetId}，停止攻击`);
       }
 
-      const group = this.coordinator.getGroup(activeSession.battlefieldId, this.record.legionId);
       const shared = group.sharedBattlefield;
       const bBefore = readBuildingState(activeSession.snapshot, targetId);
       const publicTile = shared ? readBuildingState(shared, targetId) : bBefore;
@@ -1063,7 +1080,7 @@ export class SaltTestRunner {
           error: '目标最新归属已变为第三方，停止发攻并重选' });
         return { status: 'blocked', reselectable: true, reason: 'captured-by-other-legion' };
       }
-      if (bBefore.belongsLegionId === this.record.legionId) {
+      if (publicTile.exists && bBefore.belongsLegionId === this.record.legionId) {
         return this.confirmOccupation(activeSession, targetId, this.record.target.belongsLegionId);
       }
       const tileForCheck = bBefore.exists
@@ -1130,22 +1147,13 @@ export class SaltTestRunner {
             error: '中立据点存在其他军团的未完成认领' });
           return { status: 'blocked', reselectable: true, reason: permit.reason };
         }
-        if (permit.reason === 'target-verification-pending') {
-          this.save({
-            state: 'attack_unknown',
-            error: `同军团目标 ${targetId} 存在待核验攻击，已冻结后续攻击`,
-          });
-          return { status: 'attack_unknown' };
-        }
-        const group = this.coordinator.getGroup(activeSession.battlefieldId, this.record.legionId);
+        // A teammate may have frozen the target during our read. Re-evaluate the actor's status.
+        if (permit.reason === 'target-verification-pending') continue;
         if (['remaining-hp-reserved', 'teammate-queued'].includes(permit.reason)) {
           this.diagnostic?.record('occupation.attack.capacity.wait', { battlefieldId: activeSession.battlefieldId,
             legionId: this.record.legionId, roleCodeId: activeSession.roleCodeId, buildingId: targetId,
             reason: permit.reason, hP: permit.effectiveHp, inFlightCount: permit.inFlightCount });
-          activeSession.close();
-          sessionRef.current = null;
-          await this.coordinator.waitForTurn(group, targetId, activeSession.roleCodeId, this.signal);
-          sessionRef.current = await this.open();
+          await this.waitForAttackCapacity(sessionRef, group, targetId);
           continue;
         }
         if (permit.reason === 'teammate-in-combat' || permit.reason === 'teammate-attacking'

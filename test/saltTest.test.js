@@ -2189,3 +2189,223 @@ test('V8：队友先占领时，仍为本人未决攻击等待个人计数；跨
   assert.equal(writes, 2);
   await sim.diagnostic.flush();
 });
+
+for (const arrival of ['占领之后', '冻结期间', '重连时阵亡']) {
+  test(`V8 P1：第三号${arrival}，按本人状态收尾，队友未决和占领记账独立`, { timeout: 5000 }, async () => {
+    const oldSite = '1_2', nextSite = '1_1';
+    const bothSent = Promise.withResolvers(), frozen = Promise.withResolvers();
+    const captured = Promise.withResolvers(), letBFinish = Promise.withResolvers();
+    let oldWrites = 0;
+    const sim = createSimulation({
+      buildings: { [oldSite]: tile(2), [nextSite]: tile(1) },
+      async onSend({ id, cmd, params, roles, buildings }) {
+        if (cmd !== 'war_startattackbuilding' || params.buildingId !== oldSite) return;
+        if (++oldWrites === 2) bothSent.resolve();
+        await bothSent.promise;
+        if (id === 'A') throw Object.assign(Error('attack timeout'), { uncertain: true });
+        assert.equal(id, 'B');
+        await frozen.promise;
+        if (arrival !== '占领之后') await letBFinish.promise;
+        roles.B.aB++;
+        Object.assign(buildings[oldSite], { hP: 0, belongsLegionId: 7, seizeTime: 101 });
+        return {};
+      },
+    });
+    const log = sim.diagnostic.record.bind(sim.diagnostic);
+    sim.diagnostic.record = (name, detail) => {
+      log(name, detail);
+      if (name === 'occupation.attack.freeze' && detail.roleCodeId === 'A') frozen.resolve();
+      if (name === 'occupation.capture.confirmed' && detail.buildingId === oldSite) captured.resolve();
+    };
+    const runners = ['A', 'B', 'C'].map(id => {
+      seedAtTarget(sim, id);
+      const runner = sim.makeRunner(id, atTarget, {
+        maxTargets: id === 'C' ? 2 : 1, maxRoundsPerTarget: 1, enableAcceleration: false,
+      });
+      if (id === 'C') {
+        let opens = 0;
+        const connect = runner.connect;
+        runner.connect = async (...args) => {
+          const executionEntry = ++opens === 2;
+          if (executionEntry) await (arrival === '占领之后' ? captured.promise : frozen.promise);
+          if (opens === 3 && arrival === '重连时阵亡') Object.assign(sim.roles.C, { state: 'over', d: 1 });
+          const session = await connect(...args);
+          if (executionEntry) {
+            const close = session.close;
+            session.close = () => { close(); letBFinish.resolve(); };
+          }
+          return session;
+        };
+      }
+      return runner;
+    });
+
+    const coordinator = await runSaltTestBatch(runners, sim.controller.signal, { diagnostic: sim.diagnostic });
+    const [a, b, c] = runners.map(r => r.record);
+    const dead = arrival === '重连时阵亡';
+    const expectedWrites = [['A', oldSite], ['B', oldSite]];
+    if (!dead) expectedWrites.push(['C', nextSite]);
+    assert.deepEqual(attacks(sim).map(({ id, params }) => [id, params.buildingId]).sort(), expectedWrites);
+    assert.equal(a.state, 'attack_unknown');
+    assert.equal(a.pendingAttack.targetId, oldSite);
+    assert.equal(a.attackHistory.length, 0);
+    assert.equal(b.attackHistory.length, 1);
+    assert.equal(c.state, dead ? 'dead' : 'occupied');
+    assert.equal(c.pendingAttack, null);
+    assert.deepEqual(c.attackHistory.map(hit => hit.targetId), dead ? [] : [nextSite]);
+    assert.deepEqual((c.occupiedTargets ?? []).map(t => t.buildingId), dead ? [] : [nextSite]);
+    const group = coordinator.getGroup('bf-sim-1', 7);
+    assert.deepEqual([...group.pendingVerificationTargets.get(oldSite).keys()], ['A']);
+    assert.equal(group.newCaptureCount, dead ? 1 : 2);
+    assert.equal(group.inFlightAttacks.size, 0);
+    assert.equal(group.turns.size, 0);
+    const { events } = await sim.diagnostic.snapshot();
+    const observations = events.filter(e => e.event === 'occupation.teammate.capture.observed'
+      && e.buildingId === oldSite && e.roleCodeId === 'C');
+    assert.deepEqual(observations.map(e => e.pendingOwners), dead ? [] : [1]);
+    await sim.diagnostic.flush();
+  });
+}
+
+test('V8 P1：重载后凭本团当前归属放行无未决队友，旧占领只记一次', async () => {
+  const sim = createSimulation({ buildings: { '1_2': { ...tile(0, 7), seizeTime: 101 }, '1_1': tile(1) } });
+  const pending = { settlementVersion: 8, requirePersonalEvidence: true, targetId: '1_2',
+    round: 1, hpBefore: 2, aBBefore: 0, dBefore: 0, previousOwner: -1, requestAt: 90000 };
+  seedAtTarget(sim, 'A', { state: 'attack_unknown', pendingAttack: pending });
+  seedAtTarget(sim, 'B', { state: 'occupied', target: null, marchIntentAt: null, marchAccepted: false,
+    occupiedTargets: [{ buildingId: '1_2', roleCodeId: 'B', seizeTime: 101 }] });
+  seedAtTarget(sim, 'C', { state: 'attack_unknown' });
+  const c = sim.makeRunner('C', atTarget, { maxTargets: 2, enableAcceleration: false });
+  const coordinator = await runBatch(sim, c);
+  assert.deepEqual(attacks(sim).map(x => [x.id, x.params.buildingId]), [['C', '1_1']]);
+  assert.deepEqual(sim.records.get('bf-sim-1', 'A').pendingAttack, pending);
+  assert.deepEqual(c.record.occupiedTargets.map(t => t.buildingId), ['1_1']);
+  const group = coordinator.getGroup('bf-sim-1', 7);
+  assert.equal(group.newCaptureCount, 1);
+  assert.equal(group.occupiedTargets.filter(t => t.buildingId === '1_2').length, 1);
+  assert.ok(group.pendingVerificationTargets.get('1_2').has('A'));
+  await sim.diagnostic.flush();
+});
+
+function versionedMapFixture(field = 'bf', legion = 7) {
+  const c = new SaltTestCoordinator();
+  const g = c.registerRole({ battlefieldId: field, legionId: legion, roleCodeId: 'A' });
+  c.registerRole({ battlefieldId: field, legionId: legion, roleCodeId: 'B' });
+  function frame(order, version, buildings, actor = 'A') {
+    const bf = { id: field, confId: 1, state: 'started', marches: {}, legions: { [legion]: { strongholdId: '2_2' } },
+      buildingData: { '2_2': tile(20, legion, 4), ...buildings },
+      roles: { A: { ...atTarget, legionID: legion }, B: { ...atTarget, legionID: legion } } };
+    if (version !== undefined) bf.version = version;
+    return { battlefieldId: field, sourceRoleCodeId: actor, observedAt: order * 1000, order,
+      revision: order, snapshot: publicBattlefieldView(bf) };
+  }
+  const publish = (order, version, buildings, actor) => {
+    const observation = frame(order, version, buildings, actor);
+    return c.updateShared(g, observation.sourceRoleCodeId, observation);
+  };
+  return { c, g, frame, publish };
+}
+
+test('V8 P1：缺版本帧不能填回删除的据点，仍能更新其他点，旧版本整帧被拒', () => {
+  const { c, g, publish, frame } = versionedMapFixture();
+  assert.ok(publish(1, 19, { '1_2': tile(4), '1_1': tile(5) }));
+  c.claimTarget('bf', 7, '1_2', 'A');
+  assert.ok(publish(2, 21, { '1_2': null, '1_1': tile(4) }, 'B'));
+  const bad = frame(3, undefined, { '1_2': tile(3, 7), '1_1': tile(2) });
+  assert.ok(c.updateShared(g, 'A', bad));
+  assert.equal(bad.snapshot.buildingData['1_2'].hP, 3);
+  assert.equal(g.sharedBattlefield.buildingData['1_2'], null);
+  assert.equal(g.sharedBattlefield.confirmedOccupied.has('1_2'), false);
+  assert.equal(g.sharedBattlefield.buildingData['1_1'].hP, 2);
+  assert.equal(c.tryAcquireAttackPermit('bf', 7, '1_2', 'A', 3).granted, false);
+  const accepted = g.sharedBattlefield;
+  assert.equal(publish(4, 20, { '1_2': tile(3), '1_1': tile(8) }, 'B'), false);
+  assert.equal(g.sharedBattlefield, accepted);
+  assert.ok(publish(5, 21, { '1_2': tile(3) }));
+  assert.equal(g.sharedBattlefield.buildingData['1_2'], null);
+  assert.equal(publish(4, 999, { '1_2': tile(8) }), false);
+  assert.ok(publish(6, 22, { '1_2': tile(1) }, 'B'));
+  assert.equal(c.tryAcquireAttackPermit('bf', 7, '1_2', 'A', 3).effectiveHp, 1);
+  c.claimTarget('bf', 7, '1_2', 'B');
+  assert.equal(c.tryAcquireAttackPermit('bf', 7, '1_2', 'B', 3).granted, false);
+});
+
+test('V8 P1：全程无版本时保留完整图的省略删除；首次数字版本建基线，再次递增才能重建', () => {
+  const { g, publish } = versionedMapFixture();
+  publish(1, undefined, { '1_2': tile(4) });
+  publish(2, undefined, {});
+  for (const [order, version] of [[3, undefined], [4, null], [5, '8'], [6, 0], [7, 0]]) {
+    assert.ok(publish(order, version, { '1_2': tile(4), '1_1': tile(order) }));
+    assert.equal(g.sharedBattlefield.buildingData['1_2'], null);
+    assert.equal(g.sharedBattlefield.buildingData['1_1'].hP, order);
+  }
+  assert.ok(publish(8, 1, { '1_2': tile(2) }));
+  assert.equal(g.sharedBattlefield.buildingData['1_2'].hP, 2);
+});
+
+test('V8 P1：未参加本批的账号核验占领时，私有旧图不能把已删除据点写回军团占领记录', () => {
+  const { c, g, publish, frame } = versionedMapFixture();
+  const records = createSaltTestRecordStore(memoryStorage(), { disableIndexedDb: true });
+  records.save({ battlefieldId: 'bf', legionId: 7, roleCodeId: 'X', tokenId: 'X',
+    state: 'occupation_pending', capturePending: { buildingId: '1_2', previousOwner: -1 }, occupiedTargets: [] });
+  c.restoreBattlefield('bf', records);
+  publish(1, 21, { '1_2': null });
+  const stale = frame(2, undefined, { '1_2': tile(0, 7) });
+  c.updateShared(g, 'A', stale);
+  c.reconcileAbsentRoles({ battlefieldId: 'bf', snapshot: stale.snapshot }, 7, records, 100);
+  assert.equal(records.get('bf', 'X').state, 'occupation_pending');
+  assert.equal(g.newCaptureCount, 0);
+  assert.equal(g.sharedBattlefield.confirmedOccupied.has('1_2'), false);
+});
+
+test('V8 P1：冻结期间可取消等待；其他在途结束仍未确认占领时保持禁攻', async () => {
+  const { c, g, take, release } = permitFixture(4);
+  assert.ok(take(1, 2).granted && take(2, 2).granted);
+  c.markTargetVerificationPending('bf', 7, 'A', { roleCodeId: '1', round: 1 });
+  release(1);
+  const stop = new AbortController(), keep = new AbortController();
+  const cancelled = c.waitForTurn(g, 'A', '3', stop.signal);
+  const waiting = c.waitForTurn(g, 'A', '4', keep.signal);
+  assert.equal(c.isTargetStoppedForGroup('bf', 7, 'A', '1'), 'verification_pending');
+  assert.equal(c.isTargetStoppedForGroup('bf', 7, 'A', '2'), 'verification_pending');
+  assert.equal(c.isTargetStoppedForGroup('bf', 7, 'A', '4'), 'settling');
+  stop.abort();
+  await assert.rejects(cancelled, /已停止/);
+  assert.deepEqual([...g.turns.get('A').keys()], ['4']);
+  release(2);
+  await waiting;
+  assert.equal(c.isTargetStoppedForGroup('bf', 7, 'A', '4'), 'verification_pending');
+  assert.equal(take(4, 2).reason, 'target-verification-pending');
+  c.leaveTurn(g, 'A', '4');
+  assert.equal(g.turns.size, 0);
+  assert.deepEqual([...g.pendingVerificationTargets.get('A').keys()], ['1']);
+});
+
+test('V8 P1：旧私图的己方归属不能核销本人攻击，删除标记下仍可凭本人计数独立结算', async () => {
+  const { c, publish, frame } = versionedMapFixture();
+  publish(1, 21, { '1_2': null });
+  const stale = frame(2, undefined, { '1_2': tile(0, 7) });
+  c.updateShared(c.getGroup('bf', 7), 'A', stale);
+  const sim = createSimulation();
+  const runner = sim.makeRunner('A', atTarget, { coordinator: c });
+  runner.record = { legionId: 7 };
+  const personal = { ...atTarget, aB: 0, d: 0 };
+  runner.fresh = async () => personal;
+  const session = { battlefieldId: 'bf', snapshot: stale.snapshot };
+  const read = () => runner.waitForAttackSettlement(session,
+    '1_2', 2, { aB: 0, d: 0 }, { settlementVersion: 8, requirePersonalEvidence: false });
+  assert.equal((await read()).proof.resolved, false);
+  personal.aB++;
+  const { proof, bAfter } = await read();
+  assert.deepEqual(proof, { hit: true, death: false, captured: false, resolved: true });
+  assert.equal(bAfter.exists, false);
+  runner.record = { battlefieldId: 'bf', legionId: 7, roleCodeId: 'A', tokenId: 'A',
+    frozenTarget: { buildingId: '1_2', reason: 'consecutive-zero-hp-delta' } };
+  assert.deepEqual(await runner.prepareAndMarch(session), { done: true, reason: 'blocked' });
+  assert.equal(runner.record.capturePending ?? null, null);
+  const diagnostic = await sim.diagnostic.snapshot();
+  assert.equal(diagnostic.diagnosticVersion, 'SALT_TEST_V8_20261207');
+  assert.equal(diagnostic.patchVersion, 'SALT_TEST_V8_20261207_P1');
+  assert.equal(diagnostic.sourceBaseline, '38d5fd7842014089b137b5792a55ea4541cf4ce5');
+  await sim.diagnostic.flush();
+});

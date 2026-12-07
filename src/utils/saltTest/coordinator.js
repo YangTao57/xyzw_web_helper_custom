@@ -19,7 +19,7 @@ export function legionGroupKey(battlefieldId, legionId) {
   return `${String(battlefieldId)}:${String(legionId)}`;
 }
 
-// SALT_TEST_V8_20261207
+// SALT_TEST_V8_20261207_P1
 export class SaltTestCoordinator {
   constructor({ occupancyOptions = {}, diagnostic = null, random = Math.random } = {}) {
     this.occupancyOptions = occupancyOptions;
@@ -144,15 +144,27 @@ export class SaltTestCoordinator {
       return false;
     }
     const previous = group.sharedBattlefield;
-    const olderVersion = Number.isSafeInteger(view.version) && Number.isSafeInteger(previous?.serverVersion)
-      && view.version < previous.serverVersion;
+    const version = Number.isSafeInteger(view.version) ? view.version : null;
+    const lastVersion = previous?.highestServerVersion ?? null;
+    const olderVersion = version != null && lastVersion != null && version < lastVersion;
     if (previous && (olderVersion || observation.order <= previous.order)) {
-      if (olderVersion || observation.order < previous.order) this.diagnostic?.record('battlefield.shared.stale-rejected', context);
+      if (olderVersion || observation.order < previous.order) {
+        this.diagnostic?.record('battlefield.shared.stale-rejected', { ...context, highestServerVersion: lastVersion });
+      }
       return false;
     }
+    const highestServerVersion = version ?? lastVersion;
+    const newerVersion = version != null && lastVersion != null && version > lastVersion;
     const buildingData = { ...view.buildingData };
-    for (const key of Object.keys(previous?.buildingData || {})) {
-      if (!Object.hasOwn(buildingData, key)) buildingData[key] = null;
+    const retainedDeletions = [];
+    for (const [key, prior] of Object.entries(previous?.buildingData || {})) {
+      if (!Object.hasOwn(buildingData, key) || buildingData[key] == null) {
+        buildingData[key] = null;
+      } else if (prior === null && !newerVersion) {
+        // Request order alone cannot establish that a deleted building was recreated.
+        buildingData[key] = null;
+        retainedDeletions.push(key);
+      }
     }
     const origin = originEvidence(role, buildingData, view);
     const ids = new Set([...origin.ownStrongholds, ...origin.reported.map(r => r.strongholdId)]);
@@ -176,10 +188,11 @@ export class SaltTestCoordinator {
       const tile = buildingData[key];
       return tile && Number(tile.belongsLegionId) === group.legionId && buildingScoreOfType(tile.type) > 0;
     }));
-    const shared = { ...view, ...context, buildingData, strongholdId: group.strongholdId, confirmedOccupied };
+    const shared = { ...view, ...context, highestServerVersion, buildingData, strongholdId: group.strongholdId, confirmedOccupied };
     group.sharedBattlefield = shared;
     for (const state of group.targets.values()) this.observeBuilding(group, state, shared);
-    this.diagnostic?.record('battlefield.shared.updated', { ...context, strongholdId: group.strongholdId,
+    this.diagnostic?.record('battlefield.shared.updated', { ...context, highestServerVersion,
+      ...(retainedDeletions.length ? { retainedDeletions } : {}), strongholdId: group.strongholdId,
       buildingCount: Object.values(buildingData).filter(Boolean).length, roleCount: Object.keys(view.roles).length,
       targets: [...group.targets.values()].map(t => [t.buildingId, t.hP, t.belongsLegionId]) });
     return true;
@@ -273,6 +286,7 @@ export class SaltTestCoordinator {
   reconcileAbsentRoles(session, legionId, records, now) {
     const { battlefieldId, snapshot } = session;
     const group = this.getGroup(battlefieldId, legionId);
+    const battlefield = group.sharedBattlefield ?? snapshot;
     for (const [targetId, owners] of group.pendingVerificationTargets) {
       for (const id of owners.keys()) {
         if (group.accounts.has(id)) continue;
@@ -289,7 +303,7 @@ export class SaltTestCoordinator {
             records.save({ ...record, state: 'dead', frozenTarget: null, deadAt: now, updatedAt: now });
             this.clearTargetVerificationPending(battlefieldId, legionId, targetId, id);
             this.markRoleDead(battlefieldId, legionId, id);
-          } else if (readBuildingState(snapshot, targetId).belongsLegionId === Number(legionId)) {
+          } else if (readBuildingState(battlefield, targetId).belongsLegionId === Number(legionId)) {
             const previousOwner = record.target?.belongsLegionId ?? null;
             records.save({ ...record, frozenTarget: null, state: 'occupation_pending',
               capturePending: { buildingId: targetId, previousOwner }, updatedAt: now, error: null });
@@ -299,7 +313,7 @@ export class SaltTestCoordinator {
           continue;
         }
         const role = snapshot.roles?.[id];
-        const building = readBuildingState(snapshot, targetId);
+        const building = readBuildingState(battlefield, targetId);
         const proof = attackEvidence(pending.settlementVersion === 8
           ? { ...pending, requirePersonalEvidence: true } : pending, role, building, legionId);
         if (!proof.resolved) continue;
@@ -322,7 +336,7 @@ export class SaltTestCoordinator {
     // Only reread durable records once ownership has actually changed.
     const settledTargets = new Map();
     for (const [id, previous] of group.pendingCaptures) {
-      const building = readBuildingState(snapshot, id);
+      const building = readBuildingState(battlefield, id);
       if (building.belongsLegionId > 0 && (building.belongsLegionId === Number(legionId)
         || (previous != null && building.belongsLegionId !== Number(previous)))) settledTargets.set(id, building);
     }
@@ -359,8 +373,10 @@ export class SaltTestCoordinator {
     const free = stopped || hp == null || hp <= 0 || state.belongsLegionId === group.legionId
       ? queue.size : Math.max(0, hp - state.inFlightAttacks.size);
     let i = 0;
-    for (const wake of queue.values()) {
+    for (const [roleId, wake] of queue) {
       if (i++ >= free) break;
+      if (stopped === 'verification_pending'
+        && this.isTargetStoppedForGroup(group.battlefieldId, group.legionId, buildingId, roleId) === 'settling') continue;
       wake();
     }
   }
@@ -734,9 +750,19 @@ export class SaltTestCoordinator {
     return added;
   }
 
-  isTargetStoppedForGroup(battlefieldId, legionId, buildingId) {
+  isTargetStoppedForGroup(battlefieldId, legionId, buildingId, roleCodeId = null) {
     const group = this.getGroup(battlefieldId, legionId);
-    if (group.pendingVerificationTargets.has(buildingId)) return 'verification_pending';
+    const pending = group.pendingVerificationTargets.get(buildingId);
+    if (pending) {
+      const active = group.inFlightAttacks.get(buildingId);
+      const id = roleCodeId == null ? null : String(roleCodeId);
+      if (id == null || pending.has(id) || active?.has(id)) return 'verification_pending';
+      // Public ownership can end a bystander's visit; it never settles another role's attack.
+      const occupied = group.sharedBattlefield?.confirmedOccupied ?? group.batchCaptures;
+      if (occupied.has(buildingId)) return 'occupied';
+      if (active?.size) return 'settling';
+      return 'verification_pending';
+    }
     if (group.batchCaptures.has(buildingId)) return 'occupied';
     if (group.pendingCaptures.has(buildingId)) return 'pending';
     if (group.blockedTargets.has(buildingId)) return 'blocked';

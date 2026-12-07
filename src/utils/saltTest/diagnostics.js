@@ -3,7 +3,8 @@ import { diagnosticValue } from '../saltField/diagnostics.js';
 import { saltTestNavigationPlan } from './model.js';
 
 export const SALT_TEST_DIAGNOSTIC_VERSION = 'SALT_TEST_V8_20261207';
-const SOURCE_BASELINE = '8d77a16249e84ec9eeef4d79dab02c72b8d01f42';
+const PATCH_VERSION = 'SALT_TEST_V8_20261207_P1';
+const SOURCE_BASELINE = '38d5fd7842014089b137b5792a55ea4541cf4ce5';
 const DB_NAME = 'xyzw-salt-test-diagnostics-v1';
 const MAX_BATCHES = 5;
 // These are chunk sizes. A run may contain any number of chunks.
@@ -224,7 +225,7 @@ export class SaltTestDiagnosticRecorder {
     this.data = {
       schemaVersion: 3, evidenceEncoding: 'event-index-path-edits-v1', module: 'salt-test', diagnosticVersion: SALT_TEST_DIAGNOSTIC_VERSION,
       evidenceFormat: 'battlefieldDelta / recordDelta 引用同批 base 事件索引。复制其还原后的同名字段，依次执行 edits。[路径, 值] 设置（含 null），[路径] 删除，空 edits 表示与基准相同。',
-      sourceBaseline: SOURCE_BASELINE,
+      patchVersion: PATCH_VERSION, sourceBaseline: SOURCE_BASELINE,
       runId: `salt-test-${startedAt.replace(/[^0-9]/g, '')}-${globalThis.crypto?.randomUUID?.() || Math.random().toString(36).slice(2)}`,
       startedAt, finishedAt: null, accounts: diagnosticValue(accounts), legionGroups: {},
       settings: diagnosticValue(settings), retention: { maxBatches: MAX_BATCHES },
