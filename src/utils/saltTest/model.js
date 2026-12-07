@@ -15,7 +15,7 @@ import {
   counters,
 } from '../saltField/model.js';
 
-// SALT_TEST_V7_20261129
+// SALT_TEST_V8_20261207
 export {
   TEAM,
   NAVIGATION_VERSION,
@@ -183,6 +183,47 @@ function evaluateSteppingStonePotential(buildingId, legionId, map) {
   return { lookaheadBestScore, lookaheadHighCount };
 }
 
+// Lower keys sort first. Coordinates only stabilize presentation. Server point is metadata.
+export function targetPriorityKey(target) {
+  return [-target.score, target.buildingHops, -target.lookaheadBestScore,
+    -target.lookaheadHighCount, target.distance, target.belongsLegionId === -1 ? 0 : 1];
+}
+
+export function compareTargetPriority(a, b) {
+  const left = targetPriorityKey(a), right = targetPriorityKey(b);
+  for (let i = 0; i < left.length; i++) {
+    if (left[i] !== right[i]) return left[i] - right[i];
+  }
+  return 0;
+}
+
+export function shuffled(values, random) {
+  const list = [...values];
+  for (let i = list.length - 1; i > 0; i--) {
+    const j = Math.floor(random() * (i + 1));
+    [list[i], list[j]] = [list[j], list[i]];
+  }
+  return list;
+}
+
+export function chooseBalanced(candidates, count, random) {
+  if (!candidates.length) return null;
+  const best = candidates.filter(candidate => !compareTargetPriority(candidate, candidates[0]));
+  const load = Math.min(...best.map(target => count(target.buildingId)));
+  const ties = best.filter(target => count(target.buildingId) === load);
+  return shuffled(ties, random)[0];
+}
+
+export function firstMarchStarted(record) {
+  return Boolean(record.initialTargetAssignment?.dispatchedAt != null || record.marchIntentAt != null
+    || record.marchAccepted || record.marchStartedAt != null || record.marchId != null
+    || record.pendingAttack || record.frozenTarget || record.capturePending || record.attackRound > 0
+    || record.lastAttackRequestAt > 0 || record.lastAttackAcceptedAt > 0 || record.lastAttackSettledAt > 0
+    || record.accelerationIntentAt != null || record.accelerationAttempts > 0 || record.pendingAcceleration || record.attackHistory?.length || record.occupiedTargets?.length
+    || ['occupied', 'round_limit'].includes(record.state) || (record.target && ['submitting', 'marching',
+      'accelerating', 'waiting_arrival', 'ready', 'attacking', 'attack_unknown', 'occupation_pending'].includes(record.state)));
+}
+
 /**
  * 盐场测试独立导航规划：
  * 1. 允许己方大本营（type=4）与己方已占领据点（type=1/2/3/5/6）作为中转通行；
@@ -287,16 +328,8 @@ export function saltTestNavigationPlan(role, buildings, excluded = [], metadata 
     }
   }
 
-  const candidates = [...candidateMap.values()].sort((a, b) => (
-    b.score - a.score
-    || a.buildingHops - b.buildingHops
-    || b.lookaheadBestScore - a.lookaheadBestScore
-    || b.lookaheadHighCount - a.lookaheadHighCount
-    || a.distance - b.distance
-    || Number(b.belongsLegionId === -1) - Number(a.belongsLegionId === -1)
-    || a.x - b.x
-    || a.y - b.y
-  ));
+  const candidates = [...candidateMap.values()].sort((a, b) =>
+    compareTargetPriority(a, b) || a.x - b.x || a.y - b.y);
 
   return {
     navigationVersion: NAVIGATION_VERSION,
@@ -333,6 +366,24 @@ function mergeBuildingDelta(old, value) {
   return next;
 }
 
+const publicFields = (value, fields) => Object.fromEntries(fields.filter(k => Object.hasOwn(value || {}, k))
+  .map(k => [k, value[k]]));
+
+export function publicBattlefieldView(bf) {
+  const view = publicFields(bf, ['id', 'version', 'confId', 'state', 'legionWarMap', 'mapName', 'type', 'subType']);
+  const project = (map, fields) => Object.fromEntries(Object.entries(map || {}).map(([id, item]) =>
+    [id, item == null ? null : publicFields(item, fields)]));
+  view.roles = project(bf.roles, ['legionID', 'legionId', 'state', 'position', 'codeIdV2', 'codeId']);
+  view.marches = project(bf.marches, ['id', 'marchId', 'codeId', 'roleCodeId', 'from', 'to', 'target', 'endTime']);
+  view.buildingData = project(bf.buildingData, ['id', 'type', 'point', 'hP', 'hp', 'maxHP', 'maxHp',
+    'belongsLegionId', 'seizeTime', 'protectTime', 'memberV2', 'membersV2', 'members',
+    'battleQueue', 'garrison', 'defenders']);
+  for (const field of ['legions', 'legionInfo']) view[field] = project(bf[field], ['id', 'strongholdId', 'buildings']);
+  view.rolesSnapshotComplete = true;
+  // Full frames are immutable observations, independent of subsequent socket deltas.
+  return structuredClone(view);
+}
+
 export function mergeSaltTestBattlefield(snapshot, delta, { full = false } = {}) {
   if (!delta || typeof delta !== 'object') return;
   for (const field of ['id', 'confId', 'legionWarMap', 'mapName', 'type', 'subType', 'state']) {
@@ -355,6 +406,7 @@ export function mergeSaltTestBattlefield(snapshot, delta, { full = false } = {})
     }
   }
   for (const field of ['legions', 'legionInfo']) {
+    if (full) snapshot[field] = {};
     if (delta[field] === null) { snapshot[field] = {}; continue; }
     if (!delta[field] || typeof delta[field] !== 'object') continue;
     snapshot[field] ||= {};
@@ -559,7 +611,7 @@ export function inspectBuildingOccupancy(buildingId, selfLegionId, snapshot, opt
     const leased = queueCount === 1 && opaqueBattles.length === 1 && combatants.length === 1 && memberActors
       && (options.inFlightAttacks?.has(actor) || previouslyVerified);
     // Full membership/position evidence permits waiting for human teammates too.
-    // Even unanimous affiliation does not authorize a second concurrent write.
+    // Human teammates remain under observation. The coordinator checks live local permits separately.
     const verified = leased || (fullRoles && memberActors && combatants.length >= queueCount);
     const evidence = { field: 'battleQueue', ...opaqueBattle, queueCount,
       combatants, basis: leased ? 'local-permit' : verified ? 'roster-and-position' : 'unresolved' };
@@ -614,7 +666,11 @@ export function attackEvidence(pending, role, building, legionId) {
   const hit = pending.aBBefore != null && after.aB > pending.aBBefore && role?.state === 'idle';
   const death = pending.dBefore != null && after.d > pending.dBefore && role?.state === 'over';
   const captured = Number(legionId) > 0 && building?.belongsLegionId === Number(legionId);
-  return { hit, death, captured, resolved: hit || death || captured };
+  // A partner can capture while our request is still settling. Only the actor's own
+  // counters close a concurrent or uncertain V8 intent, even after the map changes owner.
+  const publicClosure = captured && !pending.requirePersonalEvidence
+    && (pending.settlementVersion !== 8 || role?.state === 'idle');
+  return { hit, death, captured, resolved: hit || death || publicClosure };
 }
 
 // Live, reconnected and unselected attackers use the same attribution and no-damage guard.

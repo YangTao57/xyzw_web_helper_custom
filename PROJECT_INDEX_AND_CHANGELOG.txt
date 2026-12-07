@@ -1,4 +1,8 @@
-﻿[2026-12-03] BATCH_BACKPACK_OPEN_20261203_R2 首次库存查询与建连回包分别结算
+﻿[2026-12-07] SALT_TEST_V8_20261207 盐场测试同级均衡分配与多目标 HP 并发
+输入 main 8d77a16249e84ec9eeef4d79dab02c72b8d01f42。修改盐场测试模型、协调器、执行器、独立会话、批量入口、诊断面板和专项测试。登记后统一保存首次分配，每点按 HP 预留，按角色核销未决。
+补丁 patch_salt_test_v8_20261207.py，备份 _patch_backups/SALT_TEST_V8_20261207/。盐场专项 158 项、全量离线测试 783 项与生产构建通过。实服验收见 docs/salt-test.md 及 TODO-025。
+
+[2026-12-03] BATCH_BACKPACK_OPEN_20261203_R2 首次库存查询与建连回包分别结算
 输入为 main b576d6fac7abb22e22d03f611d3ee48e2a4d816d 或已安装的 BATCH_BACKPACK_OPEN_20261203。用户反馈 15:06 首次库存校验失败。离线重现序号 1 的初始化回包被误配到等待序号 2 的请求，开包发送数为 0。修正共享 WebSocket 中本角色查询的归属，背包兼容项目记录的两种命令名，遇到异常只读复查并显示诊断。
 Chromium 双模拟账号按同一回包顺序复现首版零开包，R2 确认 999 + 1 和 4 个。R2 专项 36 项、全仓 754 项和生产构建通过。专项命令 node scripts/maintenance/test.mjs backpack-open，全仓命令 node scripts/maintenance/verify.mjs。现场复测见 TODO-024。
 

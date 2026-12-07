@@ -2,8 +2,8 @@ import { openDB } from 'idb';
 import { diagnosticValue } from '../saltField/diagnostics.js';
 import { saltTestNavigationPlan } from './model.js';
 
-export const SALT_TEST_DIAGNOSTIC_VERSION = 'SALT_TEST_V7_20261129';
-const SOURCE_BASELINE = '9ce6b6430a33a15ad62a16fb99843f52864e01bf';
+export const SALT_TEST_DIAGNOSTIC_VERSION = 'SALT_TEST_V8_20261207';
+const SOURCE_BASELINE = '8d77a16249e84ec9eeef4d79dab02c72b8d01f42';
 const DB_NAME = 'xyzw-salt-test-diagnostics-v1';
 const MAX_BATCHES = 5;
 // These are chunk sizes. A run may contain any number of chunks.

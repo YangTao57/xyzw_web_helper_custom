@@ -1,6 +1,6 @@
-# 盐场测试 V7
+# 盐场测试 V8
 
-运行入口为「批量日常 → 副本 → 盐场测试」，自建定时任务调用同一个 `batchSaltTest`。V7 补丁基于已应用 V6 的 GitHub main `9ce6b6430a33a15ad62a16fb99843f52864e01bf`，导出的诊断版本为 `SALT_TEST_V7_20261129`。原「盐场参与一次」与本入口共用跨标签互斥锁。自动周计划沿用已取消盐场的配置。
+运行入口为「批量日常 → 副本 → 盐场测试」，自建定时任务调用同一个 `batchSaltTest`。开发基线为 main `8d77a16249e84ec9eeef4d79dab02c72b8d01f42`，诊断版本为 `SALT_TEST_V8_20261207`。原「盐场参与一次」与本入口共用跨标签互斥锁。自动周计划沿用已取消盐场的配置。
 
 ## 正常流程与中断恢复
 
@@ -9,11 +9,48 @@
 | 进场、布阵 | 每次只读进场最多尝试 3 次，进场失败与业务重试分开计数。按战场和角色核对身份，识别已结束的战场后停止。布阵、行军和攻击先记录意图。 |
 | 寻路 | 按本人位置选择最多两跳的动态目标。按据点类型 6、5、3、2、1 排序，选择诊断分别记录类型权重与实时地图字段 `point`。队友可以集火同一点，每人的路径、跳数及加速预算单独核算。服务端明确拒绝的行军目标只在本批排除。改选前重新读取本人位置与状态。已布阵后暂时繁忙时最多观察 15 秒，仍未确认空闲则以 `idle_pending` 暂停。 |
 | 中立驻守 | `memberV2` 的键可为角色 ID，值可为时间戳。按角色表确定军团，再用同地块角色交叉核对。发现他团或归属未知的成员时停止。空对象表示已返回空集合，显式 null 或缺少必要信息保留未知。 |
-| 同团队友交战 | 核验驻守名单及所有同格活跃角色。完整本人快照中，交战角色均为已登记驻守的同团成员时，可以只读等候真人队友。多条队列须有足够交战角色佐证；选点时跳过证据不足的候选；到点后遇到暂时不可核验的占用则进入观察。已确认外团驻守会拦截该点。批内同点发攻按许可顺序交接，等待者释放连接。多名账号遇到真人或未知占用时共用一个观察者，以 2、4、8 秒退避，累计有效采样间隔满 30 秒且 HP 无进展则保留目标。 |
+| 同团队友交战 | 核验驻守名单及所有同格活跃角色。完整本人快照中，交战角色均为已登记驻守的同团成员时，可以只读等候真人队友。多条队列须有足够交战角色佐证；选点时跳过证据不足的候选；到点后遇到暂时不可核验的占用则进入观察。已确认外团驻守会拦截该点。同点交战者全部具备当前本地许可且驻守与完整位置证据一致时，可在剩余 HP 容量内继续发攻。等待者释放连接。多名账号遇到真人或未知占用时共用一个观察者，以 2、4、8 秒退避，累计有效采样间隔满 30 秒且 HP 无进展则保留目标。 |
 | 加速 | 核对本人的行军 ID、目的地及其剩余时间，剩余超过 10 秒才允许请求。一跳最多一次，两跳最多两次。发出前记录本次行军、尝试次数、时刻及时间基准。扣除自然流逝后净缩时至少 3 秒才确认效果，第二次须距已确认的第一次至少 3 秒。V4 缺少足够基准的未决请求保守等待到达。 |
-| 到达、攻击 | 本人处于空闲且位于目标，重读据点及驻守后再发攻。个人默认冷却 6 秒，硬下限 5 秒。同军团同点一次一个攻击许可。结算每隔约 1 秒只读核验，轮询窗口 15 秒，单次网络读取另有超时。本人刨地计数增长且回到空闲才记个人命中。公共 HP 变化单独记录。 |
+| 到达、攻击 | 本人处于空闲且位于目标，重读据点及驻守后再发攻。个人默认冷却 6 秒，硬下限 5 秒。每个角色一笔在途，每个据点的许可总数受该点当前已确认 HP 限制。结算每隔约 1 秒只读核验，轮询窗口 15 秒，单次网络读取另有超时。本人刨地计数增长且回到空闲才记个人命中。公共 HP 变化单独记录。 |
 | 冻结、死亡 | 发攻结果或后续读取不明时保留原角色与轮次的意图，队友避开对应目标。重新开批时也加载同战场未选账号的记录。本人死亡计数增长并处于 over 时停止该号，核验后释放其冻结。连续两轮个人已结算但 HP 未降时暂停该点。 |
 | 占领与汇总 | HP 归零即停攻。己方归属确认后记一次，原敌方、0 或未更新时保留待确认，新第三方接手后可换点。本人历史和本批新增分别显示，同一军团的同点成果在批次汇总中去重。无目标、达到轮数上限、死亡、停止和战场结束各有终态。 |
+
+## 首次分配与并发
+
+`runSaltTestBatch` 逐号登记，复用 V7 布阵并核验空闲位置，然后关闭连接。已在行军、攻击或待确认占领的账号按原意图恢复。未能识别战场或军团的账号会推迟本批新的首次行军。已知作用域内登记失败时只推迟对应组。完整图缺少组内待分配角色、大本营冲突或位置不符时暂停相应分配。
+
+`updateShared` 按 `battlefieldId + legionId` 接受经过身份核验的完整读回包。跨连接按发起读取的全局次序拒收倒序图，有可比的数值服务器版本时同时拒收较旧版本。连接自己的 `revision` 只用于本连接。公共视图记录道路与据点、归属、原始 `point`、位置、驻守及行军信息。个人计数及死亡由角色的服务器证据核验。一个目标的许可、冻结、占领待确认均可独立于其他目标。
+
+`allocateInitial` 对同一份公共快照从各角色的位置执行道路 BFS。比较类型权重、据点跳数、类型 1 的前瞻权重及数量、道路距离和归属。`point` 仅供诊断。最高优先级并列时，对账号实施 Fisher–Yates 洗牌；对并列候选中负载最低的一组随机择一。全部分配落盘后才进入执行。`initialTargetAssignment` 保存候选、权重键、选中点、批号和发送时刻。首次请求超时恢复原意图，确认拒绝或目标已证实失效才可受限改选。后续每号保留自己的目标，切点再次核验本人空闲和可达路线。
+
+`tryAcquireAttackPermit` 同步预留每个目标的剩余 HP，1 HP 最多一笔，0 HP 或未知 HP 暂停发攻。容量不足时按目标 FIFO 释放连接等待，新连接重新核验本人和目标。收到超时或不明回执即冻结此点，已发出的同伴独立结算。每个未决由原角色单独核销。V8 并发攻击或断线留下的意图即使先看到队友已占领，也继续等本人计数与终态。本人命中要求本人 `aB` 增长并回到空闲，公共归属确认只用于占领。多名角色观察到同一次占领时只登记一次。
+
+### V8 核心函数与回归
+
+| 源码 | 核心函数与责任 |
+| --- | --- |
+| `src/utils/saltTest/model.js` | `saltTestNavigationPlan` 与 `targetPriorityKey / compareTargetPriority` 共用排序，`shuffled / chooseBalanced` 实现可注入随机源的同级分配。`publicBattlefieldView` 复制战场公共字段，`firstMarchStarted` 识别旧执行证据。 |
+| `src/utils/saltTest/session.js` | `openSaltTestSession` 通过 `fullView` 的身份与结构校验后生成带读请求次序的 `fullObservation`，推送与其他账号迟到回执不会成为新的完整共享帧。 |
+| `src/utils/saltTest/coordinator.js` | `registerRole / updateShared / observeBuilding` 按作用域纳入新图及独立目标状态。`candidatesFor / allocateInitial / selectTarget` 用各号合法路径分配和恢复目标。`claimTarget / releaseTarget` 只改对应角色的认领。 |
+| 同上 | `tryAcquireAttackPermit / releaseAttackPermit / waitForTurn / wakeTurns / leaveTurn` 实现按 HP 预留与 FIFO 通知。`recordAttackProgress` 仅接收个人结算证据。`markTargetVerificationPending / clearTargetVerificationPending` 逐人冻结解冻。`markCapturePending / markCaptureConfirmed / isTargetStoppedForGroup` 根据 HP 和归属停止新攻击并去重占领。 |
+| `src/utils/saltTest/runner.js` | `discover / runSaltTestBatch` 设置登记和落盘屏障。`open / publishFull / fresh` 发布完整读取，包括加速过程的只读刷新。`prepareAndMarch / invalidateInitial` 在行军前重新核验，明确拒绝后保存候补。`occupyTarget / reconcilePendingAttack / confirmOccupation` 连接个人意图、同点容量及公共占领证据。 |
+| `src/utils/batch/tasksSaltTest.js`、`src/utils/saltTest/diagnostics.js`、`src/components/Batch/SaltTestDiagnosticsPanel.vue` | `batchSaltTest` 汇总单点在途峰值，连接包装暴露快照修订。记录器写入 V8 标记及输入 SHA，面板沿用同一个 JSON 导出入口。 |
+| `test/saltTest.test.js` | 新增 29 项，覆盖分配顺序与持久化、缺帧与冲突、六向路网、不同 HP 与冻结、5 笔真实重叠的模拟请求、FIFO、明确拒绝及旧意图恢复。原有布阵、加速、冷却、占领、分块及连接队列测试一同执行。 |
+
+在指定基线的独立副本，盐场专项通过 158 项，维护检查与全量离线回归通过 783 项，生产构建通过。模拟 IndexedDB 中新批次 30,752 条事件重载后导出哈希一致，轮换后保留 5 批。V7 实服留存的 27,583 条事件可继续展开。V8 的服务端并发接受率、实际耗时、活动期掉线和后台限速须用新诊断核对。
+
+### 下一场活动的验收
+
+| 查什么 | 在导出的结束批次中如何判断 |
+| --- | --- |
+| 版本、完整性 | 核对 `diagnosticVersion`、`sourceBaseline`、`captureState=finished`、`droppedEvents=0` 与末条 `batch.finished`。 |
+| 首次分流 | 按战场、军团、`allocationId` 检查 `allocation.discovery.*` 及 `allocation.assignment` 在首条 `march.intent.saved` 之前。15 号同属三个最高优先级目标应为 5/5/5，四个为 4/4/4/3。候选不同时逐号比对 `candidateIds`。 |
+| 共享图 | 查看 `battlefield.shared.updated` 的 `order`、`sourceRoleCodeId`、大本营和目标 HP。用 `stale-rejected`、`identity-conflict` 定位读回包倒序或身份缺失。 |
+| 同点并发 | 对齐同点不同角色的 `occupation.attack.permit.granted`、`occupation.attack.accepted`、`occupation.attack.settled`、`occupation.attack.permit.released`；前一轮尚未结算时应能发出后一人的请求。`peakInFlight` 受 HP、可用账号及连接槽共同约束。 |
+| 保护 | HP=1 时在途峰值最多 1；0 或未知时后续新攻击为 0。`freeze` 至最后一个 `freeze.cleared` 之间不得新增许可。核对各角色自己的 `round`、`requestAt`、`settledAt`、`aBBefore/aBAfter` 与断线前的已存意图。 |
+| 结束与连接 | 区分服务器明确拒绝、回执不明和角色死亡。检查每次停止后的连接释放及后续账号能否取得槽位。对照 `legionGroups` 的逐目标统计及占领去重。 |
+
+一键补丁为 `patch_salt_test_v8_20261207.py`。从上述 main 输入提交运行 `--check`、`--apply`。`--rollback` 使用本次安装前保存的原始字节。默认备份在 `_patch_backups/SALT_TEST_V8_20261207/`。备份含安装脚本副本、脚本 SHA-256、各文件原始字节及前后指纹。保留至验收结束。
 
 ## 数据与验证
 
@@ -31,7 +68,7 @@ V6 取消单批 12 MiB 和 30,000 条事件上限。事件分块追加到 Indexe
 
 11 月 28 日的四份同点快照均回放为只读等待。角色 401 的第 417 条布阵回执实际携带角色 104，随后第 425 条才出现本人布阵帧。另有 81 条通知及 107 条当时无对应请求的响应。将 808 条留存战场包的旧地图引用补回后，用 V7 编码并逐条还原核对，按包含事件外层字段的紧凑 JSON 比较，V5 为 11,187,650 字节，V7 为 872,824 字节。原始日志被 V5 截断后的 10,421 条没有可供回放的内容。
 
-下次仅需上传「盐场测试诊断」的结束批次，核对 `droppedEvents`、`storageWarning`、`entry.failed`、`account.slot.acquired`、`session.initial-view`、`occupation.turn.wait`、`occupation.teammate.sample`、`march.idle.*` 及各角色结算。重点检查真实队友接力、后续据点和本号未决写入。实服、真实浏览器配额与后台节流效果待活动核验。
+V7 的现场核对项包括 `droppedEvents`、`storageWarning`、`entry.failed`、`account.slot.acquired`、`session.initial-view`、`occupation.turn.wait`、`occupation.teammate.sample`、`march.idle.*` 及各角色结算。重点检查真实队友接力、后续据点和本号未决写入。实服、真实浏览器配额与后台节流效果待活动核验。
 
 离线回归通过盐场专项 129 项及全仓 704 项。24 号 / 3 槽接力模拟中各号各完成一次，真实投入使用前的实服验收以本批活动 JSON 为准。模拟 IndexedDB 重新加载后导出 34,275 条，末条为 `batch.finished`，事件哈希一致。
 

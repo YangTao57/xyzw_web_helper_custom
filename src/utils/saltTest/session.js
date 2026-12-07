@@ -1,6 +1,6 @@
 import { XyzwLegionWarWebSocketClient } from '../xyzwLegionWarWebSocket.js';
 import { summarizeSaltResponse } from '../saltField/debug.js';
-import { assertBattlefieldActive, isBattlefieldEnded, mergeSaltTestBattlefield, pick, positionValid, samePosition } from './model.js';
+import { assertBattlefieldActive, isBattlefieldEnded, mergeSaltTestBattlefield, pick, positionValid, publicBattlefieldView, samePosition } from './model.js';
 import { saltTestBattlefieldEvidence } from './diagnostics.js';
 
 // SALT_TEST_V1_20261126
@@ -19,6 +19,8 @@ export const SALT_TEST_COMMANDS = [
 const dictionary = value => value != null && typeof value === 'object' && !Array.isArray(value);
 const sameId = (a, b) => a != null && b != null && String(a) === String(b);
 
+// Request order is comparable across the independent sockets of this page.
+let nextReadOrder = 0;
 function fullView(bf, fieldId, roleId) {
   const role = bf?.roles?.[roleId];
   return sameId(bf?.id, fieldId) && typeof bf.state === 'string' && bf.confId != null
@@ -41,7 +43,7 @@ function matchesUnnumbered(pending, body, roleId) {
     return actor != null && (roleId == null || sameId(actor, roleId))
       && (fullView(bf, field, actor) || pick(body, 'roleMap') != null || pick(body, 'battleList') != null);
   }
-  if (cmd === 'war_getbattlefieldinfo') return fullView(bf, field, roleId);
+  if (cmd === 'war_getbattlefieldinfo') return (actor == null || sameId(actor, roleId)) && fullView(bf, field, roleId);
   if (roleId == null || (actor != null && !sameId(actor, roleId))) return false;
   if (cmd === 'war_startmarch') {
     const march = bf?.marches?.[pick(body, 'marchId')];
@@ -214,6 +216,7 @@ export async function openSaltTestSession({ token, info, signal, expectedRoleId,
   let roleCodeId;
   let revision = 0;
   let initial = null;
+  let fullObservation = null;
 
   const merge = (data, source = 'push-or-response', full = false, request = null) => {
     const bf = pick(data, 'battlefield');
@@ -297,6 +300,8 @@ export async function openSaltTestSession({ token, info, signal, expectedRoleId,
       if (!['war_getbattlefieldinfo', 'war_enterbattlefield'].includes(cmd)) assertBattlefieldActive(snapshot);
       const requestBody = { battlefieldId: info.battlefieldId, ...body };
       const requestSeq = ws.seq + 1;
+      const read = cmd === 'war_getbattlefieldinfo' || cmd === 'war_enterbattlefield';
+      const order = read ? ++nextReadOrder : null;
       trace('command.request', { cmd, seq: requestSeq, body: requestBody, roleCodeId: roleCodeId ?? null });
       try {
         const result = await ws.sendWithPromise(cmd, requestBody, 10000);
@@ -305,11 +310,20 @@ export async function openSaltTestSession({ token, info, signal, expectedRoleId,
         if ((field != null && !sameId(field, info.battlefieldId)) || (bf?.id != null && !sameId(bf.id, info.battlefieldId))) {
           throw Object.assign(new Error('战场响应身份不一致'), { uncertain: true });
         }
-        if (['war_getbattlefieldinfo', 'war_enterbattlefield'].includes(cmd)) assertBattlefieldActive(bf);
+        const actor = pick(result, 'roleCodeId');
+        if (read && actor != null && roleCodeId != null && !sameId(actor, roleCodeId)) {
+          throw Object.assign(new Error('战场全量响应角色不一致'), { uncertain: true });
+        }
+        if (read) assertBattlefieldActive(bf);
         const complete = Boolean(fullView(bf, info.battlefieldId, roleCodeId ?? pick(result, 'roleCodeId')));
         if (cmd === 'war_getbattlefieldinfo' && !complete) throw new Error('战场刷新缺少本角色或完整地图，无法核验状态');
         merge(result, 'resolved-body', complete && ['war_getbattlefieldinfo', 'war_enterbattlefield'].includes(cmd),
           { requestCmd: cmd, requestSeq });
+        if (complete && read) {
+          const sourceRoleCodeId = String(roleCodeId ?? pick(result, 'roleCodeId'));
+          fullObservation = { battlefieldId: String(info.battlefieldId), sourceRoleCodeId,
+            order, revision, observedAt: now(), snapshot: publicBattlefieldView(bf) };
+        }
         if (!pick(result, 'battlefield')) diagnostic?.record('command.result.body', { cmd, seq: requestSeq, body: result });
         return result;
       } catch (error) {
@@ -382,6 +396,7 @@ export async function openSaltTestSession({ token, info, signal, expectedRoleId,
       get role() { return snapshot.roles[String(roleCodeId)]; },
       get snapshot() { return snapshot; },
       get revision() { return revision; },
+      get fullObservation() { return fullObservation; },
     };
   } catch (error) {
     trace('session.open.failed', {

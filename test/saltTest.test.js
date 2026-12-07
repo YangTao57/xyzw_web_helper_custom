@@ -12,6 +12,11 @@ import {
   detectRoleDeath,
   inspectBuildingOccupancy,
   mergeSaltTestBattlefield,
+  publicBattlefieldView,
+  neighbors,
+  chooseBalanced,
+  compareTargetPriority,
+  firstMarchStarted,
   saltTestResult,
   saltTestNavigationPlan,
 } from '../src/utils/saltTest/model.js';
@@ -50,6 +55,7 @@ function createSimulation(options = {}) {
   const marches = {};
   const calls = [];
   let marchSeq = 10;
+  let readOrder = 0;
 
   const sleep = async (ms, signal) => {
     if (signal?.aborted) throw Object.assign(new Error('任务已停止'), { stopped: true });
@@ -78,13 +84,18 @@ function createSimulation(options = {}) {
     const connect = async () => {
       const snapshot = {
         id: 'bf-sim-1',
+        confId: 1,
+        rolesSnapshotComplete: true,
         state: options.battlefieldState ?? 'started',
         roles,
         buildingData: buildings,
         marches,
-        legions: { [legionID]: { id: legionID, strongholdId: '2_2' } },
+        legions: { [legionID]: { id: legionID, strongholdId: options.strongholdId || '2_2' } },
       };
 
+      const observe = () => ({ order: ++readOrder, revision: readOrder, observedAt: now,
+        battlefieldId: snapshot.id, sourceRoleCodeId: id, snapshot: publicBattlefieldView(snapshot) });
+      let observation = observe();
       const refresh = async () => {
         for (const [mId, m] of Object.entries(marches)) {
           if (!options.neverArrive && now >= m.endTime && roles[m.roleCodeId]?.state === 'march') {
@@ -93,12 +104,14 @@ function createSimulation(options = {}) {
             delete marches[mId];
           }
         }
+        observation = observe();
         return roles[id];
       };
 
       return {
         battlefieldId: 'bf-sim-1',
         roleCodeId: id,
+        get fullObservation() { return observation; },
         get lastSeq() { return calls.length; },
         get role() { return roles[id]; },
         get snapshot() { return snapshot; },
@@ -353,7 +366,7 @@ test('行军加速规则：剩余<=10秒不加速、每次行军最多加速一�
 test('多军团独立分组、同军团协作攻击同一目标、跨军团冲突避让且单军团失败不影响他团', async () => {
   const sim = createSimulation({
     buildings: {
-      '1_2': { id: '1_2', type: 1, hP: 4, maxHP: 4, belongsLegionId: -1 },
+      '1_2': { id: '1_2', type: 3, hP: 4, maxHP: 4, belongsLegionId: -1 },
       '2_1': { id: '2_1', type: 1, hP: 2, maxHP: 2, belongsLegionId: -1 },
       '1_1': { id: '1_1', type: 1, hP: 2, maxHP: 2, belongsLegionId: -1 },
     },
@@ -631,6 +644,7 @@ test('V3：加速核验扣除自然时间流逝且不可读时保守回退；跨
     };
   }
   const sim2Hop = createSimulation({
+    strongholdId: '26_22',
     buildings: mapBuildings,
     marchDurationMs: 240000,
   });
@@ -652,8 +666,8 @@ test('V3：加速核验扣除自然时间流逝且不可读时保守回退；跨
   assert.equal(sim2Hop.buildings['29_26'].belongsLegionId, 100);
 });
 
-test('V3：页面刷新后新协调器自动回填跨军团目标认领与待核验状态，且诊断版本为 V7', async () => {
-  assert.equal(SALT_TEST_DIAGNOSTIC_VERSION, 'SALT_TEST_V7_20261129');
+test('V3：页面刷新后新协调器自动回填跨军团目标认领与待核验状态，且诊断版本为 V8', async () => {
+  assert.equal(SALT_TEST_DIAGNOSTIC_VERSION, 'SALT_TEST_V8_20261207');
   const storage = memoryStorage();
   const store = createSaltTestRecordStore(storage, { disableIndexedDb: true });
   store.save({
@@ -712,7 +726,7 @@ test('V4：P0-2 blocked 态持久化冻结与 blockedTargets 在刷新后完整�
 
 test('V4：P0-3 延迟结算（轮询无任何变化）保留 pendingAttack 并全军团冻结，原账号与队友均不发第2击', async () => {
   const sim = createSimulation({
-    buildings: { '1_2': { id: '1_2', type: 1, hP: 5, maxHP: 5, belongsLegionId: -1 } },
+    buildings: { '1_2': { id: '1_2', type: 1, hP: 1, maxHP: 5, belongsLegionId: -1 } },
     onSend: ({ cmd }) => {
       if (cmd === 'war_startattackbuilding') {
         // 模拟服务端延迟结算：接受请求但 3 次轮询内 HP 与 aB 均无变化
@@ -728,8 +742,11 @@ test('V4：P0-3 延迟结算（轮询无任何变化）保留 pendingAttack 并�
   });
   assert.equal(sim.calls.filter(c => c.cmd === 'war_startattackbuilding').length, 1);
   assert.equal(a1.record.state, 'attack_unknown');
-  assert.ok(a1.record.pendingAttack, '延迟未结算必须保留 pendingAttack');
-  assert.equal(a1.record.frozenTarget?.buildingId, '1_2');
+  const sender = [a1, a2].find(r => r.tokenId === attacks(sim)[0].id);
+  const waiter = sender === a1 ? a2 : a1;
+  assert.ok(sender.record.pendingAttack, '实际发送者必须保留 pendingAttack');
+  assert.equal(sender.record.frozenTarget?.buildingId, '1_2');
+  assert.equal(waiter.record.pendingAttack, null);
   assert.equal(a2.record.state, 'attack_unknown');
 });
 
@@ -1005,7 +1022,7 @@ test('只读进场可限次重试，已明确拒绝的唯一目标可在下批�
   let tries = 0;
   a.connect = (...args) => { if (++tries === 1) throw Error('首次读超时'); return connect(...args); };
   await runBatch(sim, a);
-  assert.equal(tries, 2);
+  assert.equal(tries, 3); // failed entry, discovery, then execution
   assert.equal(a.record.state, 'failed');
   rejecting = false;
   const b = sim.makeRunner('A', { legionID: 7 });
@@ -1197,8 +1214,12 @@ test('V6：友方等待须匹配同点攻击许可、唯一交战角色及驻守
   const tile = snapshot.buildingData['1_2'];
   const inspect = () => coordinator.inspectOccupancy('bf', 7, '1_2', snapshot);
   assert.equal(inspect().reason, 'building-occupant-legion-unverifiable');
+  coordinator.registerRole({ battlefieldId: 'bf', legionId: 7, roleCodeId: 'P' });
+  coordinator.claimTarget('bf', 7, '2_1', 'P');
   coordinator.tryAcquireAttackPermit('bf', 7, '2_1', 'P', 1);
   assert.equal(inspect().waitForTeammate, false);
+  coordinator.releaseAttackPermit('bf', 7, '2_1', 'P');
+  coordinator.claimTarget('bf', 7, '1_2', 'P');
   coordinator.tryAcquireAttackPermit('bf', 7, '1_2', 'P', 1);
   assert.equal(inspect().reason, 'teammate-in-combat');
   assert.equal(inspect().blocked, true);
@@ -1229,10 +1250,11 @@ async function runWithCombatPeer(outcome) {
   const tile = snapshot.buildingData['1_2'];
   const sim = createSimulation({ buildings: snapshot.buildingData, roles: snapshot.roles });
   const coordinator = new SaltTestCoordinator();
-  coordinator.tryAcquireAttackPermit('bf-sim-1', 7, '1_2', 'P', 1);
+  snapshot.rolesSnapshotComplete = true;
   const assignment = coordinator.selectTarget({ battlefieldId: 'bf-sim-1', legionId: 7, roleCodeId: 'P',
     role: { ...snapshot.roles.P, position: { x: 2, y: 2 } }, snapshot });
   assert.equal(assignment.target?.buildingId, '1_2');
+  seedAtTarget(sim, 'A', { pendingAttack: null });
   const runner = sim.makeRunner('A', { legionID: 7 }, { coordinator });
   const baseSleep = runner.sleep;
   let polls = 0;
@@ -1390,7 +1412,7 @@ test('V7：初次入口两次超时单独计数，持续繁忙收敛为警告，
   let opens = 0;
   runner.connect = (...args) => ++opens < 3 ? Promise.reject(new Error('legion_getbattlefield timeout')) : connect(...args);
   await runBatch(sim, runner);
-  assert.equal(opens, 3);
+  assert.equal(opens, 4); // two timeouts, discovery, then execution
   assert.equal(runner.record.state, 'idle_pending');
   assert.equal(runner.record.entryFailures, 2);
   assert.equal(runner.record.attempts, 1);
@@ -1636,5 +1658,534 @@ test('V7：已确认行军且本人到点后暂处战斗，等待空闲再续攻
   await runner.run();
   assert.equal(runner.record.state,'occupied');
   assert.deepEqual(sim.calls.map(c=>c.cmd),['war_startattackbuilding']);
+  await sim.diagnostic.flush();
+});
+
+function seededRandom(seed) {
+  return () => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return seed / 2 ** 32;
+  };
+}
+
+function allocationSim(count, siteIds, options = {}) {
+  const sim = createSimulation({ buildings: Object.fromEntries(siteIds.map((id, i) =>
+    [id, { ...tile(100), point: i * 70 }])), ...options });
+  const runners = Array.from({ length: count }, (_, i) =>
+    sim.makeRunner(String(i + 1), { state: 'idle', legionID: 7 }, { enableAcceleration: false, maxRoundsPerTarget: 1 }));
+  return { sim, runners };
+}
+
+for (const [sites, expected] of [[['1_1', '1_2', '2_1'], [5, 5, 5]],
+  [['1_1', '1_2', '2_1', '3_2'], [3, 4, 4, 4]]]) {
+  test(`V8：15 号在 ${sites.length} 个同级目标均衡、不同 point 不影响，所有分配先于首个行军`, async () => {
+    const play = async (seed, reverse = false) => {
+      const { sim, runners } = allocationSim(15, sites, { onSend({ cmd }) {
+        if (['war_startmarch', 'war_startattackbuilding'].includes(cmd)) {
+          assert.equal(sim.records.listBattlefield('bf-sim-1').filter(r => r.initialTargetAssignment).length, 15);
+        }
+      } });
+      if (reverse) runners.reverse();
+      const co = await runSaltTestBatch(runners, sim.controller.signal, { random: seededRandom(seed), diagnostic: sim.diagnostic });
+      const log = (await sim.diagnostic.snapshot()).events;
+      const allocated = log.filter(e => e.event === 'allocation.assignment');
+      assert.equal(allocated.length, 15);
+      assert.ok(allocated[0].index > log.filter(e => e.event === 'allocation.discovery.completed').at(-1).index);
+      assert.ok(allocated.at(-1).index < log.find(e => e.event === 'march.intent.saved').index);
+      assert.deepEqual(Object.values(allocated[0].counts).sort((a, b) => a - b), expected);
+      assert.ok(runners.every(r => r.record.initialTargetAssignment.dispatchedAt != null));
+      assert.ok(co.summarize()['bf-sim-1']['7'].targets.every(t => t.inFlight === 0));
+      await sim.diagnostic.flush();
+      return runners.map(r => r.record.initialTargetAssignment.buildingId);
+    };
+    assert.deepEqual(await play(32), await play(32));
+    await play(21, true);
+  });
+}
+
+test('V8：唯一期望类型接收全部账号，首选组内部遵守跳数、前瞻、距离和中立归属', async () => {
+  const { sim, runners } = allocationSim(8, ['1_1', '1_2', '2_1']);
+  sim.buildings['1_1'].type = 6;
+  await runSaltTestBatch(runners, sim.controller.signal, { random: seededRandom(2) });
+  assert.ok(runners.every(r => r.record.initialTargetAssignment.buildingId === '1_1'));
+  const a = { buildingId: 'A', score: 30, buildingHops: 1, lookaheadBestScore: 100,
+    lookaheadHighCount: 3, distance: 3, belongsLegionId: -1 };
+  for (const lower of [{ score: 10 }, { buildingHops: 2 }, { lookaheadBestScore: 80 },
+    { lookaheadHighCount: 2 }, { distance: 8 }, { belongsLegionId: 123 }]) {
+    const b = { ...a, ...lower, buildingId: 'B', mapPoints: 10000 };
+    assert.ok(compareTargetPriority(a, b) < 0);
+    assert.equal(chooseBalanced([a, b], id => id === 'A' ? 15 : 0, seededRandom(1)), a);
+  }
+  await sim.diagnostic.flush();
+});
+
+test('V8：每个账号只从自身的合法候选分配，排除目标和被阻断的路线不能补人数', async () => {
+  const { sim, runners } = allocationSim(6, ['1_1', '1_2', '2_1']);
+  const c = new SaltTestCoordinator({ random: seededRandom(19) });
+  for (const r of runners) {
+    r.coordinator = c;
+    const session = await r.open();
+    await r.discover(session);
+    session.close();
+    // Coordinate and ownership belong to the group. Each explicit rejection belongs to its actor.
+    if (r.tokenId === '1') r.save({ excluded: ['1_2', '2_1'] });
+    if (r.tokenId === '2') r.save({ excluded: ['1_1', '2_1'] });
+  }
+  const group = c.getGroup('bf-sim-1', 7);
+  c.allocateInitial(group, runners);
+  assert.deepEqual(runners.slice(0, 2).map(r => r.record.initialTargetAssignment.candidateIds), [['1_1'], ['1_2']]);
+  const result = c.candidatesFor({ ...runners[2].record, snapshot: group.sharedBattlefield,
+    role: { ...atTarget, position: { x: 200, y: 200 } } });
+  assert.deepEqual(result.eligible, []);
+  assert.equal(attacks(sim).length, 0);
+  await sim.diagnostic.flush();
+});
+
+test('V8：共同快照只采纳同身份的完整新帧，保留删除、未知HP、阵营和强攻点隔离', async () => {
+  const c = new SaltTestCoordinator();
+  const g = c.registerRole({ battlefieldId: 'bf', legionId: 7, roleCodeId: 'A' });
+  c.registerRole({ battlefieldId: 'bf', legionId: 7, roleCodeId: 'B' });
+  const base = { id: 'bf', confId: 1, version: 20, state: 'started', marches: {},
+    buildingData: { '2_2': tile(20, 7, 4), '1_2': { ...tile(6), point: 51 }, '1_1': tile(2) },
+    roles: { A: { ...atTarget, aB: 9, token: 'private' }, B: { ...atTarget, position: { x: 2, y: 2 } } },
+    legions: { 7: { strongholdId: '2_2' } } };
+  const frame = (id, order, bf) => ({ battlefieldId: 'bf', sourceRoleCodeId: id, order,
+    observedAt: order * 1000, revision: 1, snapshot: publicBattlefieldView(bf) });
+  const old = frame('A', 1, base);
+  assert.equal(c.updateShared(g, 'A', old), true);
+  const state = c.targetState(g, '1_2');
+  assert.deepEqual([state.type, state.point, state.hP, state.maxHP], [1, 51, 6, 6]);
+  assert.equal(g.sharedBattlefield.roles.A.aB, undefined);
+  assert.equal(g.sharedBattlefield.roles.A.token, undefined);
+  const next = structuredClone(base);
+  next.buildingData['1_1'] = null;
+  next.buildingData['1_2'] = { type: 1, point: 51, belongsLegionId: 7 };
+  next.roles.A.position = { x: 4, y: 7 };
+  assert.equal(c.updateShared(g, 'B', frame('B', 4, next)), true);
+  assert.deepEqual([g.strongholdId, state.hP, state.belongsLegionId], ['2_2', null, 7]);
+  assert.deepEqual(g.sharedBattlefield.roles.A.position, { x: 4, y: 7 });
+  assert.equal(g.sharedBattlefield.roles.B.legionID, 7);
+  assert.equal(c.updateShared(g, 'A', old), false);
+  assert.equal(c.updateShared(g, 'A', frame('A', 5, { ...base, version: 19 })), false);
+  assert.equal(g.sharedBattlefield.buildingData['1_1'], null);
+  delete next.buildingData['1_1'];
+  c.updateShared(g, 'B', frame('B', 6, next));
+  assert.equal(g.sharedBattlefield.buildingData['1_1'], null);
+  c.markCaptureConfirmed('bf', 7, '1_2', { roleCodeId: 'A' });
+  assert.equal(g.sharedBattlefield.confirmedOccupied.has('1_2'), true);
+  const other = c.registerRole({ battlefieldId: 'bf', legionId: 9, roleCodeId: 'Z' });
+  assert.equal(c.updateShared(other, 'Z', frame('A', 7, base)), false);
+  assert.equal(other.sharedBattlefield, null);
+  assert.equal(c.getGroup('bf2', 7).sharedBattlefield, null);
+  const partial = frame('A', 8, next);
+  partial.snapshot.rolesSnapshotComplete = false;
+  assert.equal(c.updateShared(g, 'A', partial), false);
+  assert.equal(g.sharedBattlefield.order, 6);
+  const conflict = structuredClone(next); conflict.legions[7].strongholdId = '4_4';
+  c.updateShared(g, 'B', frame('B', 9, conflict));
+  assert.equal(g.strongholdId, null);
+});
+
+test('V8：大本营证据冲突或本人完整回包缺失，首个行军前关闭', async () => {
+  for (const missing of [false, true]) {
+    const { sim, runners: [runner] } = allocationSim(1, ['1_1']);
+    if (missing) {
+      const connect = runner.connect;
+      runner.connect = async (...args) => {
+        const session = await connect(...args);
+        Object.defineProperty(session, 'fullObservation', { get: () => null });
+        return session;
+      };
+    } else sim.buildings['1_2'] = tile(2, 7, 4);
+    await runBatch(sim, runner);
+    assert.equal(runner.record.initialTargetAssignment, undefined);
+    assert.equal(sim.calls.some(c => ['war_startmarch', 'war_startattackbuilding'].includes(c.cmd)), false);
+    await sim.diagnostic.flush();
+  }
+});
+
+test('V8：分配写到一半遇到配额错误时零行军，重载保留已落盘的抽签', async () => {
+  let fault = false;
+  const storage = memoryStorage(), put = storage.setItem;
+  storage.setItem = (key, value) => {
+    if (fault && Object.values(JSON.parse(value)).filter(row => row.initialTargetAssignment).length >= 2) throw Error('QuotaExceededError');
+    put(key, value);
+  };
+  const { sim, runners } = allocationSim(4, ['1_1', '1_2'], { storage });
+  fault = true;
+  await assert.rejects(runSaltTestBatch(runners, sim.controller.signal, { random: seededRandom(7) }), /Quota/);
+  assert.equal(sim.calls.some(c => c.cmd === 'war_startmarch'), false);
+  const existing = sim.records.listBattlefield('bf-sim-1').find(r => r.initialTargetAssignment);
+  fault = false;
+  const next = runners.map(r => sim.makeRunner(r.tokenId, { legionID: 7 }, { maxRoundsPerTarget: 1, enableAcceleration: false }));
+  await runSaltTestBatch(next, sim.controller.signal, { random: seededRandom(2), diagnostic: sim.diagnostic });
+  const restored = sim.records.get('bf-sim-1', existing.roleCodeId).initialTargetAssignment;
+  assert.equal(restored.allocationId, existing.initialTargetAssignment.allocationId);
+  assert.equal(restored.buildingId, existing.initialTargetAssignment.buildingId);
+  assert.ok(next.every(runner => runner.record.initialTargetAssignment.dispatchedAt != null));
+  assert.ok((await sim.diagnostic.snapshot()).events.some(e => e.event === 'allocation.assignment.restored'));
+  await sim.diagnostic.flush();
+});
+
+test('V8：首次行军超时重载仍用原点，明确拒绝才记录排除并持久化候补', async () => {
+  for (const uncertain of [true, false]) {
+    let first = true;
+    const { sim, runners: [runner] } = allocationSim(1, ['1_1', '1_2'], { onSend({ cmd }) {
+      if (cmd === 'war_startmarch' && first) {
+        first = false;
+        throw Object.assign(Error('march'), uncertain ? { uncertain: true } : { serverRejected: true });
+      }
+    } });
+    await runSaltTestBatch([runner], sim.controller.signal, { diagnostic: sim.diagnostic, random: seededRandom(1) });
+    const saved = runner.record.initialTargetAssignment;
+    if (uncertain) {
+      const next = sim.makeRunner('1', { legionID: 7 });
+      await runSaltTestBatch([next], sim.controller.signal, { random() { throw Error('redraw'); } });
+      assert.deepEqual(next.record.initialTargetAssignment, saved);
+      assert.equal(sim.calls.filter(c => c.cmd === 'war_startmarch').length, 1);
+      assert.ok(next.record.marchIntentAt);
+    } else {
+      assert.equal(sim.calls.filter(c => c.cmd === 'war_startmarch').length, 2);
+      assert.equal(saved.reason, 'rebalanced');
+      assert.notEqual(saved.buildingId, saved.priorBuildingId);
+      assert.ok(saved.dispatchedAt != null);
+      const events = (await sim.diagnostic.snapshot()).events;
+      assert.ok(events.some(e => e.event === 'allocation.assignment.invalidated'));
+      assert.ok(events.some(e => e.event === 'allocation.assignment.rebalanced'));
+    }
+    await sim.diagnostic.flush();
+  }
+});
+
+test('V8：旧版已有操作证据的记录跳过抽签，布阵完成本身仍可首次分配', () => {
+  for (const r of [{ marchIntentAt: 1 }, { pendingAttack: {} }, { attackRound: 2 }, { capturePending: {} },
+    { occupiedTargets: [testTarget] }, { lastAttackAcceptedAt: 2 }, { pendingAcceleration: {} },
+    { state: 'waiting_arrival', target: testTarget }]) assert.equal(firstMarchStarted(r), true);
+  assert.equal(firstMarchStarted({ state: 'preparing', teamReady: true, occupiedTargets: [] }), false);
+});
+
+test('V8：六方向道路 BFS、有路才相邻，仅己方动态建筑可中转且最多两跳', () => {
+  assert.deepEqual(neighbors({ x: 50, y: 50 }).map(p => [p.x, p.y]),
+    [[49,50],[49,49],[50,49],[50,51],[51,50],[51,49]]);
+  assert.ok(!neighbors({ x: 51, y: 50 }).some(p => p.x === 52 && p.y === 49));
+  const role = { legionID: 7, position: { x: 50, y: 50 } };
+  const route = data => saltTestNavigationPlan(role, data).candidates.map(c => [c.buildingId, c.buildingHops, c.distance]);
+  const path = { '50_51': { type: 9 }, '50_52': { type: 9 }, '50_53': tile(3) };
+  assert.deepEqual(route(path), [['50_53', 1, 3]]);
+  assert.deepEqual(route({ ...path, '50_52': null }), []);
+  for (const owner of [-1, 9, null]) {
+    assert.ok(!route({ ...path, '50_52': tile(1, owner) }).some(t => t[0] === '50_53'));
+  }
+  assert.deepEqual(route({ ...path, '50_52': tile(1, 7) }), [['50_53', 2, 3]]);
+  assert.deepEqual(route({ ...path, '50_51': tile(1, 7), '50_52': tile(1, 7) }), []);
+});
+
+function permitFixture(count) {
+  const c = new SaltTestCoordinator(), field = 'bf', legion = 7;
+  const g = c.getGroup(field, legion);
+  for (let i = 1; i <= count; i++) {
+    const id = String(i);
+    c.registerRole({ battlefieldId: field, legionId: legion, roleCodeId: id });
+    c.claimTarget(field, legion, 'A', id);
+  }
+  return { c, g, take: (id, hp, target = 'A') => c.tryAcquireAttackPermit(field, legion, target, String(id), hp),
+    release: (id, target = 'A') => c.releaseAttackPermit(field, legion, target, String(id)) };
+}
+
+for (const [hp, expected] of [[10, 5], [3, 3], [1, 1], [0, 0], [null, 0]]) {
+  test(`V8：HP=${hp} 时 5 号最多 ${expected} 笔在途，重复角色不能再取许可`, () => {
+    const { c, g, take } = permitFixture(5);
+    const grants = [1, 2, 3, 4, 5].filter(id => take(id, hp).granted);
+    assert.equal(grants.length, expected);
+    if (grants.length) assert.equal(take(grants[0], hp).granted, false);
+    assert.equal(take('unassigned', 20).granted, false);
+    assert.equal(g.targets.get('A').inFlightAttacks.size, expected);
+    c.claimTarget('bf', 7, 'B', '1');
+    if (grants.length) assert.equal(take(1, 8, 'B').granted, false);
+  });
+}
+
+test('V8：在途账号逐笔释放，FIFO 在容量出现时即可唤醒；停止排队后不留名额', async () => {
+  const { c, g, take, release } = permitFixture(5);
+  assert.ok(take(1, 2).granted && take(2, 2).granted);
+  const stopped = new AbortController(), ready = [];
+  const waits = [3, 4, 5].map(id => c.waitForTurn(g, 'A', String(id), stopped.signal)
+    .then(() => ready.push(id)));
+  release(1);
+  await waits[0];
+  assert.deepEqual(ready, [3]);
+  assert.equal(take(4, 2).granted, false);
+  assert.equal(take(3, 2).granted, true);
+  assert.equal(g.targets.get('A').inFlightAttacks.size, 2);
+  stopped.abort();
+  const rest = await Promise.allSettled(waits.slice(1));
+  assert.ok(rest.every(r => r.status === 'rejected'));
+  assert.equal(g.turns.size, 0);
+});
+
+test('V8：双未决只解本人冻结，另一目标继续发攻；明确占领后不能再次取得许可', () => {
+  const { c, g, take, release } = permitFixture(4);
+  assert.ok(take(1, 3).granted && take(2, 3).granted);
+  c.claimTarget('bf', 7, 'B', '4');
+  for (const id of ['1', '2']) {
+    c.markTargetVerificationPending('bf', 7, 'A', { roleCodeId: id, round: 1 });
+    release(id);
+  }
+  assert.ok(take(4, 4, 'B').granted);
+  assert.equal(take(3, 3).reason, 'target-verification-pending');
+  c.clearTargetVerificationPending('bf', 7, 'A', '1');
+  assert.equal(g.targets.get('A').pendingVerification.size, 1);
+  assert.equal(take(3, 3).granted, false);
+  c.clearTargetVerificationPending('bf', 7, 'A', '2');
+  assert.ok(take(3, 3).granted);
+  release(3);
+  c.markCaptureConfirmed('bf', 7, 'A', { roleCodeId: '3' });
+  assert.equal(take(3, 3).granted, false);
+});
+
+test('V8：同点 5 笔请求均发出后才开始结算；个人历史只入账一次', { timeout: 5000 }, async () => {
+  const arrived = Promise.withResolvers();
+  let outstanding = 0, peak = 0;
+  const sim = createSimulation({ buildings: { '1_2': tile(10) }, async onSend({ cmd, id, roles, buildings }) {
+    if (cmd !== 'war_startattackbuilding') return;
+    outstanding++; peak = Math.max(peak, outstanding);
+    if (outstanding === 5) arrived.resolve();
+    await arrived.promise;
+    roles[id].aB++;
+    buildings['1_2'].hP--;
+    outstanding--;
+    return {};
+  } });
+  const runners = Array.from({ length: 5 }, (_, i) => {
+    const id = String(i); seedAtTarget(sim, id);
+    return sim.makeRunner(id, atTarget, { maxRoundsPerTarget: 1 });
+  });
+  const c = await runSaltTestBatch(runners, sim.controller.signal, { diagnostic: sim.diagnostic });
+  assert.equal(peak, 5);
+  assert.equal(c.getGroup('bf-sim-1', 7).attackCount, 5);
+  assert.ok(runners.every(r => r.record.attackHistory.length === 1 && r.record.attackHistory[0].personalHit && !r.record.pendingAttack));
+  const log = (await sim.diagnostic.snapshot()).events;
+  const grants = log.filter(e => e.event === 'occupation.attack.permit.granted');
+  assert.equal(grants.length, 5);
+  assert.ok(grants.every(e => e.index < log.find(e => e.event === 'occupation.attack.settled').index));
+  assert.equal(log.filter(e => e.event === 'occupation.attack.concurrent').length, 4);
+  await sim.diagnostic.flush();
+});
+
+test('V8：实发中的一号超时冻结，同点另一号可结算，排队者释放连接；重启后本人才能核销', { timeout: 5000 }, async () => {
+  const both = Promise.withResolvers(), frozen = Promise.withResolvers();
+  let writes = 0, sockets = 0, closedDuringWait = false;
+  const sim = createSimulation({ buildings: { '1_2': tile(2) }, async onSend({ cmd, id, roles, buildings }) {
+    if (cmd !== 'war_startattackbuilding') return;
+    if (++writes === 2) both.resolve();
+    await both.promise;
+    if (id === 'A') throw Object.assign(Error('timeout'), { uncertain: true });
+    await frozen.promise;
+    buildings['1_2'].hP--; roles[id].aB++; return {};
+  } });
+  const diag = { record(event, details) {
+    sim.diagnostic.record(event, details);
+    if (event === 'occupation.attack.freeze') {
+      closedDuringWait = sockets <= 2;
+      frozen.resolve();
+    }
+  } };
+  const runners = ['A', 'B', 'C'].map(id => {
+    seedAtTarget(sim, id);
+    const r = sim.makeRunner(id, atTarget, { maxRoundsPerTarget: 1 }), open = r.connect;
+    r.connect = async (...args) => {
+      const session = await open(...args);
+      sockets++;
+      session.close = () => { sockets--; };
+      return session;
+    };
+    return r;
+  });
+  const c = await runSaltTestBatch(runners, sim.controller.signal, { diagnostic: diag });
+  assert.deepEqual(attacks(sim).map(x => x.id), ['A', 'B']);
+  assert.ok(runners[0].record.pendingAttack);
+  assert.equal(runners[1].record.attackHistory.length, 1);
+  assert.equal(sockets, 0);
+  assert.equal(closedDuringWait, true);
+  assert.deepEqual([...c.getGroup('bf-sim-1', 7).targets.get('1_2').pendingVerification.keys()], ['A']);
+  sim.roles.A.aB++; sim.buildings['1_2'].hP = 0; sim.buildings['1_2'].belongsLegionId = 7;
+  const next = sim.makeRunner('A', atTarget);
+  await runBatch(sim, next);
+  assert.equal(next.record.pendingAttack, null);
+  assert.equal(next.record.attackHistory.filter(e => e.personalHit).length, 1);
+  assert.equal(attacks(sim).length, 2);
+  await sim.diagnostic.flush();
+});
+
+test('V8：某号入口重试耗尽仍无法登记，整批不向部分账号提前发起首次行军', async () => {
+  const { sim, runners } = allocationSim(3, ['1_1', '1_2']);
+  runners[1].connect = async () => { throw Error('offline'); };
+  await runBatch(sim, ...runners);
+  assert.equal(sim.calls.some(c => c.cmd === 'war_startmarch'), false);
+  assert.equal(runners[0].record.state, 'idle_pending');
+  assert.equal(runners[2].record.initialTargetAssignment, undefined);
+  await sim.diagnostic.flush();
+});
+
+test('V8：共享观察带会话读请求顺序，后续推送不会改写已采纳的独立全量帧', async () => {
+  const full = entryBody();
+  const a = await mockSession(full), b = await mockSession(entryBody());
+  const obs = a.session.fullObservation;
+  assert.ok(b.session.fullObservation.order > obs.order);
+  full.battlefield.buildingData['1_2'].hP = 0;
+  assert.equal(obs.snapshot.buildingData['1_2'].hP, 5);
+  await a.session.refresh();
+  assert.ok(a.session.fullObservation.order > b.session.fullObservation.order);
+  assert.equal(obs.snapshot.roles.A.aB, undefined);
+  a.session.close(); b.session.close();
+});
+
+test('V8：同点两笔已登记的战斗可并发，再出现同团真人或外团时分别观察或拦截', () => {
+  const c = new SaltTestCoordinator(), snap = combatSnapshot();
+  snap.rolesSnapshotComplete = true;
+  const b = snap.buildingData['1_2']; b.hP = b.maxHP = 5;
+  snap.roles.Q = { ...snap.roles.P };
+  b.memberV2.Q = 10; b.battleQueue[16] = 1795867400;
+  for (const id of ['P', 'Q']) {
+    c.registerRole({ battlefieldId: 'bf', legionId: 7, roleCodeId: id });
+    c.claimTarget('bf', 7, '1_2', id);
+    assert.ok(c.tryAcquireAttackPermit('bf', 7, '1_2', id, 5).granted);
+  }
+  const inspect = () => c.inspectOccupancy('bf', 7, '1_2', snap);
+  assert.equal(inspect().reason, 'local-concurrent-combat');
+  c.releaseAttackPermit('bf', 7, '1_2', 'P');
+  assert.equal(inspect().waitForTeammate, true);
+  snap.roles.P.legionID = 91;
+  assert.ok(inspect().blocked && !inspect().waitForTeammate);
+});
+
+test('V8：目标未经占领结算直接易主且仍有 HP，重新选择且不向第三方旧点发攻', async () => {
+  const sim = createSimulation({ buildings: { '1_2': tile(20, 91), '1_1': tile(1) } });
+  seedAtTarget(sim, 'A');
+  const r = sim.makeRunner('A', atTarget);
+  await runBatch(sim, r);
+  assert.deepEqual(attacks(sim).map(c => c.params.buildingId), ['1_1']);
+  assert.equal(sim.buildings['1_2'].hP, 20);
+  await sim.diagnostic.flush();
+});
+
+test('V8：服务器明确拒绝一号的攻击，释放其许可、无未决冻结，另一个角色正常结算', async () => {
+  const sim = createSimulation({ buildings: { '1_2': tile(2) }, onSend({ id, cmd }) {
+    if (id === 'A' && cmd === 'war_startattackbuilding') {
+      throw Object.assign(Error('refused'), { serverRejected: true, code: 3000220 });
+    }
+  } });
+  const runners = ['A', 'B'].map(id => {
+    seedAtTarget(sim, id);
+    return sim.makeRunner(id, atTarget, { maxRoundsPerTarget: 1 });
+  });
+  const c = await runBatch(sim, ...runners);
+  assert.deepEqual(attacks(sim).map(call => call.id).sort(), ['A', 'B']);
+  assert.equal(runners[0].record.state, 'failed');
+  assert.equal(runners[0].record.pendingAttack, null);
+  assert.equal(runners[1].record.attackHistory.length, 1);
+  const target = c.getGroup('bf-sim-1', 7).targets.get('1_2');
+  assert.equal(target.inFlightAttacks.size, 0);
+  assert.equal(target.pendingVerification.size, 0);
+  assert.equal(sim.buildings['1_2'].hP, 1);
+  await sim.diagnostic.flush();
+});
+
+test('V8：分配后执行连接三次失败，下批恢复第一次抽签且仅发一次行军', async () => {
+  const { sim, runners: [r] } = allocationSim(1, ['1_1', '1_2']);
+  const connect = r.connect;
+  let opens = 0;
+  r.connect = (...args) => ++opens === 1 ? connect(...args) : Promise.reject(Error('offline'));
+  await runSaltTestBatch([r], sim.controller.signal, { random: seededRandom(2) });
+  assert.equal(r.record.initialTargetAssignment.dispatchedAt, null);
+  assert.ok(!sim.calls.some(c => c.cmd === 'war_startmarch'));
+  const saved = r.record.initialTargetAssignment;
+  const next = sim.makeRunner('1', { legionID: 7 }, { maxRoundsPerTarget: 1, enableAcceleration: false });
+  await runSaltTestBatch([next], sim.controller.signal, { random() { throw Error('意外重新抽签'); } });
+  assert.equal(next.record.initialTargetAssignment.allocationId, saved.allocationId);
+  assert.equal(next.record.initialTargetAssignment.buildingId, saved.buildingId);
+  assert.ok(next.record.initialTargetAssignment.dispatchedAt != null);
+  assert.equal(sim.calls.filter(c => c.cmd === 'war_startmarch').length, 1);
+  await sim.diagnostic.flush();
+});
+
+test('V8：静态地图 13 只补道路，动态删除的目标和中转均不可复活', async () => {
+  const { roadPointList } = await import('../src/utils/legionWar.js');
+  const role = { position: { x: 26, y: 22 }, legionID: 7 };
+  const buildings = Object.fromEntries(roadPointList.filter(t => t.type !== 9)
+    .map(t => [t.id, tile(5, t.id === '26_22' || t.id === '26_25' ? 7 : -1, t.type)]));
+  const metadata = { legionWarMap: 13, mapName: 'legionWarMap' };
+  const plan = () => saltTestNavigationPlan(role, buildings, [], metadata).candidates;
+  const target = plan().find(p => p.buildingId === '29_26');
+  assert.equal(target.buildingHops, 2);
+  assert.equal(target.routeSource, 'static-roads');
+  buildings[target.buildingId] = null;
+  assert.ok(!plan().some(p => p.buildingId === target.buildingId));
+  delete buildings[target.buildingId];
+  assert.ok(!plan().some(p => p.buildingId === target.buildingId));
+  buildings[target.buildingId] = tile();
+  buildings['26_25'] = null;
+  assert.ok(!plan().some(p => p.buildingId === target.buildingId));
+});
+
+test('V8：恢复出两个军团的同点旧认领时，最终发攻许可也执行跨军团拦截', () => {
+  const c = new SaltTestCoordinator();
+  for (const legion of [7, 8]) {
+    const id = String(legion);
+    const group = c.registerRole({ battlefieldId: 'bf', legionId: legion, roleCodeId: id });
+    const view = publicBattlefieldView({ id: 'bf', state: 'started', confId: 1,
+      buildingData: { '1_2': tile(3) }, marches: {}, legions: {}, roles: { [id]: { ...atTarget, legionID: legion } } });
+    c.updateShared(group, id, { battlefieldId: 'bf', sourceRoleCodeId: id, snapshot: view, order: legion, observedAt: 1 });
+    c.claimTarget('bf', legion, '1_2', id);
+  }
+  assert.equal(c.tryAcquireAttackPermit('bf', 7, '1_2', '7', 3).reason, 'cross-legion-target-conflict');
+  c.releaseTarget('bf', 7, '1_2', '7');
+  assert.equal(c.tryAcquireAttackPermit('bf', 8, '1_2', '8', 3).granted, true);
+});
+
+test('V8：未决首次行军不能用前往其他坐标的行军核销，不产生行军、攻击或加速重发', async () => {
+  const sim = createSimulation({ buildings: { '1_2': tile(3) } });
+  seedAtTarget(sim, 'A', { state: 'submitting', marchAccepted: false });
+  const r = sim.makeRunner('A', { ...atTarget, state: 'march', position: { x: 2, y: 2 } });
+  sim.marches[11] = { marchId: 11, roleCodeId: 'A', target: { x: 2, y: 1 }, endTime: sim.now + 100000 };
+  await runBatch(sim, r);
+  assert.equal(r.record.state, 'attack_unknown');
+  assert.equal(r.record.marchAccepted, false);
+  assert.deepEqual(sim.calls, []);
+  await sim.diagnostic.flush();
+});
+
+test('V8：队友先占领时，仍为本人未决攻击等待个人计数；跨批不能用公共归属清除冻结', async () => {
+  const gate = Promise.withResolvers();
+  let writes = 0;
+  const sim = createSimulation({ buildings: { '1_2': tile(2) }, async onSend({ cmd, id, roles, buildings }) {
+    if (cmd !== 'war_startattackbuilding') return;
+    if (++writes === 2) gate.resolve();
+    await gate.promise;
+    if (id === 'B') {
+      roles.B.aB++;
+      buildings['1_2'].belongsLegionId = 7;
+      buildings['1_2'].hP = 0;
+    }
+    return {};
+  } });
+  const runners = ['A', 'B'].map(id => {
+    seedAtTarget(sim, id);
+    return sim.makeRunner(id, atTarget, { maxRoundsPerTarget: 1 });
+  });
+  const c = await runBatch(sim, ...runners);
+  assert.equal(runners[0].record.state, 'attack_unknown');
+  assert.equal(runners[0].record.pendingAttack.requirePersonalEvidence, true);
+  assert.equal(runners[1].record.attackHistory[0].personalHit, true);
+  assert.equal(c.getGroup('bf-sim-1', 7).newCaptureCount, 1);
+  await runBatch(sim, sim.makeRunner('B', atTarget));
+  assert.ok(sim.records.get('bf-sim-1', 'A').pendingAttack);
+  sim.roles.A.aB++;
+  const resumed = sim.makeRunner('A', atTarget);
+  await runBatch(sim, resumed);
+  assert.equal(resumed.record.attackHistory.length, 1);
+  assert.equal(resumed.record.attackHistory[0].personalHit, true);
+  assert.equal(resumed.record.pendingAttack, null);
+  assert.equal(writes, 2);
   await sim.diagnostic.flush();
 });

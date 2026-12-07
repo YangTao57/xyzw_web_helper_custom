@@ -1,6 +1,6 @@
 # 功能定位与回归入口
 
-更新于 2026-12-03。背包开包基线为 GitHub main `b576d6fac7abb22e22d03f611d3ee48e2a4d816d`，路径相对于项目根目录。
+更新于 2026-12-07。背包开包基线为 GitHub main `b576d6fac7abb22e22d03f611d3ee48e2a4d816d`，路径相对于项目根目录。
 
 本页为人工定位表。`maintenance/modules.json` 仅校验其中已登记的路径/测试组，不能保证整份Markdown自动同步；机器索引补齐见TODO-007。全部离线测试由 `pnpm test:unit` 自动枚举。
 
@@ -30,7 +30,7 @@
 | 一键答题与领奖 | `src/stores/events/study.ts` 的 `runStudy`、`src/stores/events/role.ts`、`src/components/cards/StudyChallengeCard.vue`、`src/utils/batch/tasksHangUp.js`、`src/utils/studyQuestionsFromJSON.js`、`public/answer.json` | 按账号/连接预检、严格查题和异常诊断、独立领奖回读 | `node scripts/maintenance/test.mjs study` |
 | 页面日志/推送 | `src/utils/batch/logUtils.js`、`src/utils/pushPlusNotifier.js`、`src/views/BatchDailyTasks.vue` | 控制台详细、PushPlus摘要；版本标签和诊断导出见待办 | `test/batchConsole20261023.test.js`、`test/batchTable20261023.test.js` |
 | 盐场参与一次 | `src/utils/saltField/`、`src/utils/batch/tasksSaltOnce.js`、`src/components/Batch/SaltDiagnosticsPanel.vue` | 地图13静态道路推导实时据点；R2同批同距离候选均衡与大本营核对日志；逐个尝试、未决防重、v3未提交受限恢复；最近3批JSON。地图13已实服确认分流、自然到达和一次攻击结算，异常恢复见TODO-010 | `pnpm test:salt`（含saltJsonDiagnostics） |
-| 盐场测试 | `src/utils/saltTest/`、`src/utils/batch/tasksSaltTest.js`、`src/components/Batch/SaltTestDiagnosticsPanel.vue` | V7 同点攻击交棒、真人协同观察、切点空闲核验、按人结算、应答身份核验、可还原的差异诊断，沿用 `xyzw_salt_test_v1` | `pnpm test:salt`、`docs/salt-test.md` |
+| 盐场测试 | `src/utils/saltTest/`、`src/utils/batch/tasksSaltTest.js`、`src/components/Batch/SaltTestDiagnosticsPanel.vue` | V8 登记后同级均衡分配、同军团共享地图、多点 HP 并发许可、按人核销未决、真人驻守观察、可还原的差异诊断，沿用 `xyzw_salt_test_v1` | `pnpm test:salt`、`docs/salt-test.md` |
 | 盐场地图 | `src/views/LegionWar.vue`、`src/utils/legionWar.js` | 与参与一次任务分开，静态地图不能证明可达 | `pnpm test:salt` + 活动期验证 |
 | 积分开箱 | `src/utils/batch/boxPointsRuntime.js`、`src/utils/batch/tasksItem.js` | 库存核验、积分领奖、有限循环 | `pnpm test:boxes` |
 | 怪异塔综合 | `src/utils/batch/tasksWeirdTowerIntegrated.js`、`src/utils/batch/tasksTower.js` | 钥匙/合成/领奖/免费道具，保留原入口 | `pnpm test:unit` + 活动期证据 |

@@ -129,6 +129,8 @@ export function createTasksSaltTest(deps) {
         get lastSeq() { return active.lastSeq; },
         get role() { return active.role; },
         get snapshot() { return active.snapshot; },
+        get revision() { return active.revision; },
+        get fullObservation() { return active.fullObservation; },
         close: cleanup,
       };
     } catch (error) {
@@ -187,7 +189,7 @@ export function createTasksSaltTest(deps) {
           let coordinator = null;
           shouldStop.value = false;
           isRunning.value = true;
-          log('批次', `启动盐场测试（版本 ${SALT_TEST_DIAGNOSTIC_VERSION}）；独立存储 xyzw_salt_test_v1；连续攻击冷却 6s、一跳最多加速 1 次、两跳最多 2 次、多军团独立调度`);
+          log('批次', `启动盐场测试（版本 ${SALT_TEST_DIAGNOSTIC_VERSION}）；逐号登记后统一分配，同级均衡、按据点 HP 并发；个人冷却 6s，行军最多加速 1/2 次`);
 
           try {
             saltTestRows.value = ids.map(tokenId => ({ tokenId, state: 'pending', attempts: 0, attackRound: 0 }));
@@ -251,8 +253,9 @@ export function createTasksSaltTest(deps) {
               );
               const groups = Object.values(legionSummary).flatMap(Object.values);
               const added = groups.reduce((sum, g) => sum + g.batchOccupiedCount, 0);
+              const peak = Math.max(0, ...groups.flatMap(g => g.targets.map(t => t.peakInFlight)));
               const total = groups.reduce((sum, g) => sum + g.occupiedTargets.length, 0);
-              log('批次', `盐场测试结束：本批新增占领 ${added} 个；相关战场军团累计确认 ${total} 个`);
+              log('批次', `盐场测试结束：本批新增占领 ${added} 个；相关战场军团累计确认 ${total} 个；单点在途峰值 ${peak}`);
             } finally {
               activeController.abort();
               controller = null;
