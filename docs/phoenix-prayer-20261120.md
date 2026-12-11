@@ -1,3 +1,5 @@
+> **历史归档提示（2026-12-11）**：凤仪祈愿活动业务已退役，原模块执行骨架与手动/自建定时入口已原位迁移改造为「机巧化龙 / 巧龙寻宝」（`src/utils/batch/dragonTreasure.js`、`src/utils/batch/tasksDragonTreasure.js`）。本文仅作为历史活动记录归档保留，不再代表当前运行逻辑。
+
 # 凤仪祈愿基线移植与验证
 
 2026 年 11 月 20 日。仓库 `xyzw_web_helper_custom`，指定提交 `f6797fca59bdb3345e23355638cae38ef8eb8d29`。

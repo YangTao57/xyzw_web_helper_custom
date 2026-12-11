@@ -40,7 +40,7 @@ export const availableTasks = [
   { label: "一键爬怪异塔", value: "climbWeirdTower" },
   { label: "一键答题", value: "batchStudy" },
   { label: "篝火报名", value: "batchBonfireSignup" },
-  { label: "凤仪祈愿", value: "batchPhoenixPrayer" },
+  { label: "巧龙寻宝", value: "batchPhoenixPrayer" },
   { label: "一键江湖黑市", value: "batchJianghuMarket" },
   { label: "逐鹿盐山竞猜（自动识别）", value: "batchApexGuess" },
   { label: "批量开箱", value: "batchOpenBox" },

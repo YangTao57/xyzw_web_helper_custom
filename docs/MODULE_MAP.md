@@ -1,6 +1,6 @@
 # 功能定位与回归入口
 
-更新于 2026-12-07。背包开包基线为 GitHub main `b576d6fac7abb22e22d03f611d3ee48e2a4d816d`，路径相对于项目根目录。
+更新于 2026-12-11。巧龙寻宝迁移基线为 GitHub main `24c2ad4525888fbf92704d2c395272f23eafd7fa`，路径相对于项目根目录。
 
 本页为人工定位表。`maintenance/modules.json` 仅校验其中已登记的路径/测试组，不能保证整份Markdown自动同步；机器索引补齐见TODO-007。全部离线测试由 `pnpm test:unit` 自动枚举。
 
@@ -13,10 +13,10 @@
 | 批量日常资源 · 开启背包物品 | `src/components/Batch/BackpackOpenModal.vue`、`src/utils/batch/backpackOpen.js`、`src/utils/batch/tasksBackpackOpen.js`、`src/utils/xyzwWebSocket.js` | 本机清单、每号限量、串行开包和中断复查。角色查询参与共享 WebSocket 回包匹配，建连查询和业务查询按序号隔离 | `node scripts/maintenance/test.mjs backpack-open` |
 | 批量英雄与普通图鉴升星 | `src/utils/batch/tasksItem.js`、`tasksStarUpgrade.js`、`starUpgrade.js`（同目录）、`src/utils/xyzwWebSocket.js` | 两个独立按钮，共用写入间隔；按角色数据处理、回读并汇总 | `node scripts/maintenance/test.mjs star-upgrade` |
 | 批量页面与登记 | `src/views/BatchDailyTasks.vue`、`src/utils/batch/index.js`、`src/utils/batch/constants.js` | 手动入口、availableTasks、分组、基础/Scoped执行映射需同步；智能发车/一键收车已下线 | `pnpm test:unit`、`test/scheduledTaskAdapters.test.js` |
-| 自建定时任务适配 | `src/utils/batch/scheduledTaskAdapters.js`、`src/views/BatchDailyTasks.vue`、`src/utils/batch/retiredActivities.js` | 篝火、凤仪祈愿、江湖黑市、逐鹿盐山自动识别复用原业务执行器；PushPlus逐账号结果；旧车辆任务配置迁移剔除；不加入自动周计划 | `node scripts/maintenance/test.mjs schedule` |
+| 自建定时任务适配 | `src/utils/batch/scheduledTaskAdapters.js`、`src/views/BatchDailyTasks.vue`、`src/utils/batch/retiredActivities.js` | 篝火、巧龙寻宝（兼容旧键 `batchPhoenixPrayer`）、江湖黑市、逐鹿盐山自动识别复用原业务执行器；PushPlus逐账号结果；旧车辆任务配置迁移剔除；不加入自动周计划 | `node scripts/maintenance/test.mjs schedule` |
 | 下线活动兼容 | `src/utils/batch/retiredActivities.js`、`src/views/BatchDailyTasks.vue` | 加载/导入移除旧宝库项；其他任务保留，空计划禁用 | `test/retiredActivities.test.js` |
 | 每日黑市采购 | `src/utils/batch/dailyBlackMarket.js`、`src/utils/dailyTaskRunner.js`、`src/utils/batch/tasksStore.js`、`src/views/BatchDailyTasks.vue` | 4000关分流、本机整组限价（黄金鱼竿默认1999，整组2000跳过）、BON第0页省略字段、首刷与回包核对。服务器清单同步入口仍在 `tasksUpstreamExtras.js` | `node scripts/maintenance/test.mjs daily-market`；`test/dailyBlackMarket.test.js`覆盖限价边界 |
-| 凤仪祈愿 | `src/utils/batch/phoenixPrayer.js`、`phoenixSign.js`、`tasksPhoenixPrayer.js`、`scheduledTaskAdapters.js`、`src/views/BatchDailyTasks.vue` | 普通日10抽，确认本期末日后补签、清券；已完成盐场任务领奖；两类兑换待核对 | `node --test test/phoenixPrayer.test.js test/phoenixLive.test.js test/phoenixFinal.test.js`、[本期核验](phoenix-prayer-20261120.md) |
+| 巧龙寻宝（原凤仪迁移） | `src/utils/batch/dragonTreasure.js`、`tasksDragonTreasure.js`、`scheduledTaskAdapters.js`、`src/views/BatchDailyTasks.vue`、`src/utils/xyzwWebSocket.js` | 唯一活动执行器；免费签到 `2612115`、免费道具 `26121141`、祈愿上限11抽、累计 `135/136`、周期 `261211142`、每日任务与竞技场1次、免费通行证；保留旧定时键 `batchPhoenixPrayer` | `node scripts/maintenance/test.mjs dragon-treasure`；历史凤仪见[归档报告](phoenix-prayer-20261120.md) |
 | 江湖黑市 | `src/utils/batch/jianghuMarket.js`、`src/utils/batch/tasksJianghuMarket.js`、`src/utils/batch/scheduledTaskAdapters.js`、`src/components/Batch/JianghuMarketModal.vue` | 活动9、整清单预算、本期目标份数、未决保护；手动入口与自建定时共用，定时读取已保存清单 | `node --test test/jianghuMarket.test.js test/scheduledTaskAdapters.test.js` |
 | 普通灯神计划/执行 | `src/utils/batch/genieChallengePlan.js`、`src/utils/batch/genieChallengePolicy.js`、`src/utils/batch/tasksGenieChallenge.js`、`src/components/Batch/GenieChallengeModal.vue` | 四国2/2/2/4、共享10次、首战核验；不改扫荡/深海/调度 | `pnpm test:unit`，关注 `test/geniePlan.test.js`、`test/genieChallenge.test.js` |
 | 灯神科技 | `src/utils/batch/genieTechnology.js` | 职业映射、置换、多套重建101–108、持久化恢复；不同于回退原多职业等级 | `test/genieTechnology.test.js` |

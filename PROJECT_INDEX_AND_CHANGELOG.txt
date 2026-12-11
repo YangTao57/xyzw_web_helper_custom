@@ -1934,3 +1934,12 @@ Git允许f103f76ad34f306f24f791462e50764ea6eecef0及其后续提交；最终以�
 实服待验收：行军接受、自然到达、单账号攻击结算，先一个账号再15账号；保留JSON以定位下一处问题。
 
 本轮验证记录：R2的65项盐场专项、592项全量离线回归、维护检查和Vite生产构建通过；实际调用node scripts/maintenance/verify.mjs（pnpm verify对应入口），未重新安装依赖。实际日志30次选址回放在R1已确认旧版均SALT_NO_TARGET、新寻路均生成26_20/26_25/28_24；R2保留同一寻路算法并增加批内排序。R2的20个大本营起点及15角色5/5/5分配为模拟验证，零真实游戏请求。安装器20个场景通过，覆盖LF/CRLF、BOM、无末尾换行、冲突零写入、重复应用、latest恢复、原字节恢复和中断回滚。
+
+
+[2026-12-11] DRAGON_TREASURE_20261211 — 凤仪祈愿模块原位迁移改造为机巧化龙/巧龙寻宝
+基线：main 24c2ad4525888fbf92704d2c395272f23eafd7fa（盐场测试V8改进版补丁）。
+策略：原位迁移，不新增并行活动执行器。git mv phoenixPrayer.js -> dragonTreasure.js、tasksPhoenixPrayer.js -> tasksDragonTreasure.js，移除旧活动专属 phoenixSign.js 及旧凤仪专项测试/夹具；历史文档 docs/phoenix-prayer-20261120.md 标注归档保留。
+运行改动：dragonTreasure.js（活动 2612111/2612115/26121141/5299、仅当日签到、仅免费道具、单抽+十连至已核验11抽上限、累计135/136独立回读、周期142与已核实每日任务、竞技场未完成时动态battleVersion挑战1次、免费通行证回读一致性核验、9类独立未决键）、tasksDragonTreasure.js（复用账号顺序/只读连接/expectedRole/Web Locks/lease/1s间隔/停止与异常隔离）、constants.js、scheduledTaskAdapters.js、BatchDailyTasks.vue、xyzwWebSocket.js（新增注册 activity_commonbuygoods）、maintenance/modules.json。
+兼容策略：自建定时内部任务键保留 batchPhoenixPrayer，UI 按钮与下拉项统一显示「巧龙寻宝」，用户既有定时无需重建；不加入普通日常自动链或自动周计划。
+验证：新增 test/dragonTreasure.test.js（13 组用例覆盖 31 项场景）及脱敏夹具 test/fixtures/dragon-treasure-live-20261211.json；专项 dragon-treasure、全量离线回归、maintenance:check、Vite 生产构建及 pnpm verify 通过。
+未验证事项：501/502/503 三个 BIN 已核实存在，但当前沙箱外联策略禁止连接游戏服，未执行真实账号读写；累计135/136低于11抽门槛、0/50进度含义、免费商品限购周期、每日103-105与周期143-159精确阈值及跨日边界见 TODO-013。不提交、不推送、不部署。

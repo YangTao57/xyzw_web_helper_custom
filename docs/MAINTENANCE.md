@@ -1,6 +1,13 @@
 # 项目维护流程
 
-更新于 2026-11-22。本页记录项目维护与补丁流程。
+更新于 2026-12-11。本页记录项目维护与补丁流程。
+
+## 机巧化龙 / 巧龙寻宝原位迁移（2026-12-11）
+
+输入基线为 GitHub main `24c2ad4525888fbf92704d2c395272f23eafd7fa`。将原凤仪祈愿模块原位迁移改造为巧龙寻宝，不新增并行活动执行器：
+- 源码迁移：`src/utils/batch/phoenixPrayer.js` → `dragonTreasure.js`，`tasksPhoenixPrayer.js` → `tasksDragonTreasure.js`，移除旧活动专用 `phoenixSign.js`；同步更新 `constants.js`、`scheduledTaskAdapters.js`、`BatchDailyTasks.vue`、`xyzwWebSocket.js`（新增注册 `activity_commonbuygoods`）与 `maintenance/modules.json`。
+- 定时兼容：自建定时任务保留旧内部 key `batchPhoenixPrayer`，仅将用户可见 label 改为「巧龙寻宝」，确保已有定时任务无需重建且 UI 只显示一个选项。
+- 测试与验证：旧凤仪专项测试与夹具迁移为 `test/dragonTreasure.test.js` 和 `test/fixtures/dragon-treasure-live-20261211.json`；执行 `node scripts/maintenance/test.mjs dragon-treasure`、`pnpm maintenance:check`、`pnpm test:unit`、`pnpm lint:check`、`pnpm build` 与 `pnpm verify`。未执行 commit/push/deploy。
 
 ## 原始 BIN 分组迁移与盐场台账（2026-11-22）
 

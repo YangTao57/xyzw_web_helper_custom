@@ -1,0 +1,63 @@
+{
+  "provenance": "Sanitized minimal protocol projection derived from the confirmed 2026-12-11 Dragon Treasure (机巧化龙/巧龙寻宝) live protocol specification. All account identifiers, tokens, auth fields, profiles, avatars, and unrelated mainline battle payloads are removed.",
+  "dateKey": "20261211",
+  "serverDailyTime": 1796918400,
+  "signTimestamp": 1796973779,
+  "constants": {
+    "passActId": 2612111,
+    "signActId": 2612115,
+    "freeGoodsActId": 2612114,
+    "freeGoodsId": 26121141,
+    "ticketItemId": 5299,
+    "periodDrawMissionId": 261211142,
+    "arenaMissionId": 261211102,
+    "saltMissionId": 261211141,
+    "cumulativeIds": [135, 136],
+    "passRewardIds": [1331, 1332, 1333]
+  },
+  "observedFirstRun": {
+    "alias": "demo_acc_1",
+    "roleId": 900501,
+    "initialTickets": 0,
+    "signReward": [{ "type": 3, "itemId": 5299, "value": 10 }],
+    "freeGoodsReward": [{ "type": 3, "itemId": 5299, "value": 1 }],
+    "singleDrawReward": [{ "type": 3, "itemId": 1022, "value": 150 }],
+    "singleDrawPackIds": [1124],
+    "cumulativeDeltaResponses": {
+      "135": {
+        "code": 0,
+        "reward": [{ "type": 3, "itemId": 5299, "value": 1 }],
+        "lotteryInfo": {
+          "lotteryNum": 0,
+          "cumulativeClaimedMap": { "135": true }
+        }
+      },
+      "136": {
+        "code": 0,
+        "reward": [{ "type": 3, "itemId": 5299, "value": 1 }],
+        "lotteryInfo": {
+          "lotteryNum": 0,
+          "cumulativeClaimedMap": { "135": true, "136": true }
+        }
+      }
+    },
+    "finalLotteryInfo": {
+      "lotteryNum": 11,
+      "fragProgress": 11,
+      "boxPackIdList": [],
+      "cumulativeClaimedMap": {
+        "135": true,
+        "136": true
+      }
+    },
+    "passReward": [
+      { "type": 3, "itemId": 5299, "value": 7 },
+      { "type": 3, "itemId": 10002, "value": 400 }
+    ],
+    "finalRewardClaimed": {
+      "1331": 1,
+      "1332": 1,
+      "1333": 1
+    }
+  }
+}

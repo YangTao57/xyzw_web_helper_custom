@@ -1,5 +1,5 @@
 // BATCH_SCHEDULE_TASK_ALIGNMENT_20261115_R2
-import { batchPhoenixPrayer } from "./tasksPhoenixPrayer.js";
+import { batchDragonTreasure } from "./tasksDragonTreasure.js";
 import { createTasksBonfire } from "./tasksBonfire.js";
 import { createTasksJianghuMarket } from "./tasksJianghuMarket.js";
 import { createMarketLedger, normalizeMarketList } from "./jianghuMarket.js";
@@ -67,7 +67,7 @@ export function createScheduledTaskAdapters({
   }
 
   const createBonfire = factories.createTasksBonfire || createTasksBonfire;
-  const runPhoenix = factories.batchPhoenixPrayer || batchPhoenixPrayer;
+  const runDragonTreasure = factories.batchDragonTreasure || factories.batchPhoenixPrayer || batchDragonTreasure;
   const createMarket = factories.createTasksJianghuMarket || createTasksJianghuMarket;
   const createApex = factories.createTasksApex || createTasksApex;
   const createLedger = factories.createMarketLedger || createMarketLedger;
@@ -98,8 +98,8 @@ export function createScheduledTaskAdapters({
     ),
 
     batchPhoenixPrayer: () => {
-      if (!locks?.request) throw new Error("浏览器不支持跨标签互斥，凤仪祈愿未执行");
-      return runPhoenix(sharedDeps);
+      if (!locks?.request) throw new Error("浏览器不支持跨标签互斥，巧龙寻宝未执行");
+      return runDragonTreasure(sharedDeps);
     },
 
     batchJianghuMarket: () => {

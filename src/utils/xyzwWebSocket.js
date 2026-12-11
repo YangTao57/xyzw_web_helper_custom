@@ -249,15 +249,15 @@ export class CommandRegistry {
 const starWriteCommands = new Set(["hero_heroupgradestar", "book_upgrade", "book_batchupgrade"]);
 
 // 活动请求均已实测支持 resp 序号。领奖共用回包名，沿用序号匹配。
-const phoenixCommands = [
-  "activity_claimsignreward", "activity_warorderget", "activity_warordertaskclaim",
-  "activity_warorderrewardclaim", "activity_getlotteryinfo", "activity_lottery",
-  "activity_claimlotterycumulative", "activity_exchange",
+const dragonTreasureCommands = [
+  "activity_claimsignreward", "activity_commonbuygoods", "activity_warorderget",
+  "activity_warordertaskclaim", "activity_warorderrewardclaim", "activity_getlotteryinfo",
+  "activity_lottery", "activity_claimlotterycumulative", "activity_exchange",
 ];
 
 /** 预注册游戏命令 */
 export function registerDefaultCommands(reg) {
-  for (const cmd of phoenixCommands) reg.register(cmd);
+  for (const cmd of dragonTreasureCommands) reg.register(cmd);
   const registry = reg
     .registerHeartbeat()
     // 角色/系统
@@ -1055,7 +1055,7 @@ export class XyzwWebSocketClient {
       const timer = setTimeout(() => {
         const pending = this.promises[requestSeq];
         delete this.promises[requestSeq];
-        if (pending && (cmd === "role_getroleinfo" || cmd === "item_openpack" || starWriteCommands.has(cmd) || phoenixCommands.includes(cmd) || ["store_buy", "store_refresh", "store_purchase"].includes(cmd))) {
+        if (pending && (cmd === "role_getroleinfo" || cmd === "item_openpack" || starWriteCommands.has(cmd) || dragonTreasureCommands.includes(cmd) || ["store_buy", "store_refresh", "store_purchase"].includes(cmd))) {
           const index = this.sendQueue.findIndex(task => task.seq === requestSeq && task.cmd === cmd);
           if (index !== -1) this.sendQueue.splice(index, 1);
         }

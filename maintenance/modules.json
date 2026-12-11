@@ -56,7 +56,8 @@
     "src/utils/apexStageMap.js",
     "src/utils/apexRules.js",
     "src/utils/batch/scheduledTaskAdapters.js",
-    "src/utils/batch/tasksPhoenixPrayer.js",
+    "src/utils/batch/dragonTreasure.js",
+    "src/utils/batch/tasksDragonTreasure.js",
     "src/utils/batch/tasksJianghuMarket.js",
     "src/utils/saltTest/model.js",
     "src/utils/saltTest/session.js",
@@ -127,6 +128,9 @@
     "backpack-open": [
       "test/backpackOpen.test.js",
       "test/backpackRoleReply.test.js"
+    ],
+    "dragon-treasure": [
+      "test/dragonTreasure.test.js"
     ]
   }
 }

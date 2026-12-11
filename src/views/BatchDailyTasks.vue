@@ -307,8 +307,8 @@
                 <n-button size="small" :disabled="isRunning || autoExecutionActive || scheduledExecutionActive" @click="showJianghuMarket = true">一键江湖黑市</n-button>
                 <n-button size="small"
                   :disabled="isRunning || autoExecutionActive || scheduledExecutionActive || !selectedTokens.length"
-                  title="竞技场未完成时挑战1次。普通日最多10抽，本期第7天经服务器确认后使用剩余祈愿券"
-                  @click="handlePhoenixPrayer">凤仪祈愿</n-button>
+                  title="机巧化龙/巧龙寻宝：免费签到、免费道具26121141、祈愿与累计/任务/免费通行证领奖，竞技场未完成时仅挑战1次"
+                  @click="handleDragonTreasure">巧龙寻宝</n-button>
                 <n-button
                   size="small"
                   @click="claimHangUpRewards"
@@ -2978,7 +2978,7 @@ import { DEFAULT_GENIE_ATTEMPTS, normalizeGeniePlan } from "@/utils/batch/genieC
 import GenieChallengeModal from "@/components/Batch/GenieChallengeModal.vue";
 import JianghuMarketModal from "@/components/Batch/JianghuMarketModal.vue";
 import { removeRetiredTasks } from "../utils/batch/retiredActivities.js";
-import { batchPhoenixPrayer } from "@/utils/batch/tasksPhoenixPrayer.js";
+import { batchDragonTreasure } from "@/utils/batch/tasksDragonTreasure.js";
 import { createTasksJianghuMarket } from "@/utils/batch/tasksJianghuMarket.js";
 import { createMarketLedger, normalizeMarketList } from "@/utils/batch/jianghuMarket.js";
 import { createTechnologyLedger } from "@/utils/batch/genieTechnology.js";
@@ -6853,17 +6853,16 @@ const handleGenieStart = async () => {
 
 
 // Independent manual weekly shop; does not change daily/weekly automatic chains.
-const handlePhoenixPrayer = async () => {
+const handleDragonTreasure = async () => {
   try {
-    await batchPhoenixPrayer({
+    await batchDragonTreasure({
       ...createTaskDeps(),
       isBusy: () => isRunning.value || autoExecutionActive.value || scheduledExecutionActive.value,
       openReadOnly: openGenieReadOnly, closeReadOnly: closeGenieReadOnly,
-      acquireLease: () => acquireTaskPreemption({ name: "凤仪祈愿" }, false),
-      releaseLease: lease => releasePreemptionLease(lease, "phoenix-finished"),
-
+      acquireLease: () => acquireTaskPreemption({ name: "巧龙寻宝" }, false),
+      releaseLease: lease => releasePreemptionLease(lease, "dragon-treasure-finished"),
     });
-  } catch (error) { message.error(error?.message || "凤仪祈愿执行异常"); }
+  } catch (error) { message.error(error?.message || "巧龙寻宝执行异常"); }
 };
 
 const showJianghuMarket = ref(false), jianghuRows = ref([]);
