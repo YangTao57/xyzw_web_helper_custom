@@ -68,6 +68,7 @@ export const SALT_TEST_LABELS = {
   attacking: '连续攻击中',
   attack_unknown: '攻击结果待核验',
   teammate_pending: '等待队友结算超时',
+  teammate_frozen: '同点队友待核验，本人暂停',
   idle_pending: '等待本人空闲',
   occupation_pending: '占领待确认',
   occupied: '已占领',
@@ -82,8 +83,30 @@ export const SALT_TEST_LABELS = {
 
 // Keep the durable occupied state for target recovery. Only this run's personal
 // evidence can complete a participant; capture credits are group bookkeeping.
+export function saltTestPendingKind(row) {
+  if (row.pendingAttack) return '攻击';
+  if (row.capturePending) return '占领';
+  if (row.frozenTarget) return '据点冻结';
+  if (row.pendingAcceleration) return '加速';
+  if (row.legacyMarchUnverified || (row.marchIntentAt != null && !row.marchAccepted)) return '行军';
+  return null;
+}
+
+function finalPending(row) {
+  // Accepted actions routinely have a pending intent while the runner is still polling.
+  if (row.batchFinished || ['ended', 'failed', 'dead', 'stopped', 'blocked', 'no_target', 'round_limit',
+    'attack_unknown', 'occupation_pending', 'idle_pending', 'teammate_pending', 'teammate_frozen'].includes(row.state)
+    || (row.state === 'occupied' && row.batchFinished !== false)) return saltTestPendingKind(row);
+  return null;
+}
+
 export function saltTestRowLabel(row) {
-  if (row.state !== 'occupied') return SALT_TEST_LABELS[row.state] || row.state;
+  const pending = finalPending(row);
+  const title = SALT_TEST_LABELS[row.state] || row.state;
+  if (pending && !(row.state === 'attack_unknown' && pending === '攻击')) {
+    return title + '，本人' + pending + '仍待核验';
+  }
+  if (row.state !== 'occupied') return title;
   if (row.batchFinished === false) return '核对本团占领进度';
   if (row.batchHitCount > 0) return '本人已参战，本团已占领';
   if (row.batchRecoveredHits > 0) return '已核销旧攻击，本批无新增个人命中';
@@ -97,13 +120,16 @@ export function saltTestResult(row) {
   const hasHit = row.batchHitCount > 0;
   const hasProgress = row.batchHitCount == null ? progress > 0 : hasHit;
   const label = saltTestRowLabel(row);
-  const reason = row.state === 'occupied' ? label : row.error || row.finishReason || label;
+  const pending = finalPending(row);
+  const reason = pending ? [label, row.error || row.finishReason].filter(Boolean).join('，')
+    : row.state === 'occupied' ? label : row.error || row.finishReason || label;
   let status;
   switch (row.state) {
     case 'occupied': status = row.batchFinished === false ? 'running' : hasHit ? 'completed' : 'warning'; break;
     case 'stopped': status = 'stopped'; break;
     case 'no_target':
     case 'ended': status = hasHit ? 'completed' : 'skipped'; break;
+    case 'teammate_frozen':
     case 'teammate_pending':
     case 'idle_pending':
     case 'attack_unknown':
@@ -114,11 +140,13 @@ export function saltTestResult(row) {
     case 'failed': status = hasProgress ? 'partial' : 'failed'; break;
     default: status = 'running';
   }
-  const needsReview = ['attack_unknown', 'occupation_pending'].includes(row.state);
+  if (pending && status !== 'stopped') status = hasHit ? 'partial' : 'warning';
+  const needsReview = Boolean(pending) || ['attack_unknown', 'occupation_pending'].includes(row.state);
   return { tokenId: row.tokenId, status, verificationRequired: needsReview,
     verificationDetails: needsReview && reason ? [reason] : [],
     details: [
       row.batchHitCount != null && `本批发攻 ${row.batchRequestCount || 0} 次，个人命中 ${row.batchHitCount} 次，轮换 ${row.batchYieldCount || 0} 次`,
+      row.batchHitTargetCount != null && `本人命中 ${row.batchHitTargetCount} 个点，纯观察 ${row.batchObserveOnlyCount} 个点，已处理 ${row.batchHandledCount} 个点`,
       row.batchRecoveredHits > 0 && `另核销旧攻击 ${row.batchRecoveredHits} 次`,
       `本批新增占领 ${progress}，账号累计 ${total}`, reason,
       row.state === 'occupied' && (row.error || row.finishReason),
@@ -827,6 +855,9 @@ export function createSaltTestRecordStore(storage, options = {}) {
       const recordKey = JSON.stringify([String(record.battlefieldId), String(record.roleCodeId)]);
       const compact = {
         ...record,
+        // Keep persisted rows readable after a P2 rollback. The coordinator
+        // rebuilds the actual freeze exclusively from its owner's saved intent.
+        state: record.state === 'teammate_frozen' ? 'teammate_pending' : record.state,
         attackHistory: Array.isArray(record.attackHistory)
           ? record.attackHistory.slice(-MAX_HISTORY_IN_LOCAL_STORAGE)
           : [],

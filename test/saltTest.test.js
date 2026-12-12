@@ -18,6 +18,7 @@ import {
   compareTargetPriority,
   firstMarchStarted,
   saltTestResult,
+  saltTestRowLabel,
   saltTestNavigationPlan,
 } from '../src/utils/saltTest/model.js';
 import { SaltTestCoordinator } from '../src/utils/saltTest/coordinator.js';
@@ -606,8 +607,12 @@ test('V3：attack_unknown 触发军团目标级冻结，同军团其他账号不
   });
   // A1 超时冻结后，A2 不得继续攻击 1_2
   assert.equal(sim.calls.filter(c => c.cmd === 'war_startattackbuilding').length, 1);
-  assert.equal(a1.record.state, 'attack_unknown');
-  assert.equal(a2.record.state, 'attack_unknown');
+  const sender = [a1, a2].find(r => r.tokenId === attacks(sim)[0].id);
+  const peer = sender === a1 ? a2 : a1;
+  assert.equal(sender.record.state, 'attack_unknown');
+  assert.ok(sender.record.pendingAttack);
+  assert.equal(peer.record.state, 'teammate_frozen');
+  assert.equal(peer.record.pendingAttack, null);
 });
 
 test('V3：加速核验扣除自然时间流逝且不可读时保守回退；跨2跳行军连续加速2次间隔3秒', async () => {
@@ -741,13 +746,13 @@ test('V4：P0-3 延迟结算（轮询无任何变化）保留 pendingAttack 并�
     occupancyOptions: { allowSingleRoleSnapshot: true },
   });
   assert.equal(sim.calls.filter(c => c.cmd === 'war_startattackbuilding').length, 1);
-  assert.equal(a1.record.state, 'attack_unknown');
   const sender = [a1, a2].find(r => r.tokenId === attacks(sim)[0].id);
+  assert.equal(sender.record.state, 'attack_unknown');
   const waiter = sender === a1 ? a2 : a1;
   assert.ok(sender.record.pendingAttack, '实际发送者必须保留 pendingAttack');
   assert.equal(sender.record.frozenTarget?.buildingId, '1_2');
   assert.equal(waiter.record.pendingAttack, null);
-  assert.equal(a2.record.state, 'attack_unknown');
+  assert.equal(waiter.record.state, 'teammate_frozen');
 });
 
 test('V4：P1-4 reconcilePendingAttack 仅目标 HP 下降而本号 aB 未变时保持待核验，不误判已结算', async () => {
@@ -883,7 +888,8 @@ test('攻击已接受后读断线，释放门闩前冻结原角色，旁观者�
   const read = sa.refresh;
   sa.refresh = () => { if (accepted) throw Error('断线'); return read(); };
   assert.equal((await a.occupyTarget({ current: sa })).status, 'attack_unknown');
-  assert.equal((await b.occupyTarget({ current: sb })).status, 'attack_unknown');
+  assert.equal((await b.occupyTarget({ current: sb })).status, 'teammate_frozen');
+  assert.ok(!b.record.pendingAttack);
   const cold = new SaltTestCoordinator();
   cold.restoreBattlefield(sa.battlefieldId, sim.records);
   assert.equal(cold.getTargetVerificationFreeze(sa.battlefieldId, 7, '1_2').roleCodeId, 'A');
@@ -2410,8 +2416,8 @@ test('V8 P1：旧私图的己方归属不能核销本人攻击，删除标记下
   assert.equal(runner.record.capturePending ?? null, null);
   const diagnostic = await sim.diagnostic.snapshot();
   assert.equal(diagnostic.diagnosticVersion, 'SALT_TEST_V8_20261207');
-  assert.equal(diagnostic.patchVersion, 'SALT_TEST_V8_20261212_P2');
-  assert.equal(diagnostic.sourceBaseline, 'd67c72af030556c8185cfaa370483e7adfb585bc');
+  assert.equal(diagnostic.patchVersion, 'SALT_TEST_V8_20261212_P3');
+  assert.equal(diagnostic.sourceBaseline, 'cb82d80a9130ae32a9d95c272a386c0fa2b5f18c');
   await sim.diagnostic.flush();
 });
 
@@ -2419,7 +2425,7 @@ test('V8 P1：旧私图的己方归属不能核销本人攻击，删除标记下
 // timer, not by adding each concurrent reader's delay to every other reader.
 async function simulateSaltRotation({
   players = 15, capacity = 3, hp = 30, settleMs = 5000, staggerMs = 0, stopOnYield = false,
-  afterHandoff, maxTargets = 1, extraHp = [], branches = false,
+  afterHandoff, maxTargets = 1, extraHp = [], branches = false, slowFirst = false, connectMs = 600,
 } = {}) {
   const timers = [], rows = {}, releases = [], yields = [];
   const b = tile(hp), slots = createConnectionSlots();
@@ -2436,7 +2442,7 @@ async function simulateSaltRotation({
     assert.equal(roles[id].state, 'idle');
     assert.ok(b.hP > 0);
     roles[id].state = 'combat';
-    later(settleMs, () => {
+    later(slowFirst && id === '1' ? 18500 : settleMs, () => {
       assert.ok(b.hP > 0);
       roles[id].state = 'idle';
       roles[id].aB++;
@@ -2459,7 +2465,7 @@ async function simulateSaltRotation({
       if (++count === 2 && staggerMs) await pause(i * staggerMs);
       await queue.acquire(id, sim.controller.signal, args[3]);
       peak = Math.max(peak, slots.active);
-      await pause(600);
+      await pause(connectMs);
       if (count > 2) afterHandoff?.(sim, id);
       const session = await open(...args);
       const refresh = session.refresh;
@@ -2613,6 +2619,7 @@ test('V8 P2：跨批只核销旧未决和历史命中，归属确认不能冒充
   assert.equal(row.batchHitCount, 0);
   assert.equal(row.batchRequestCount, 0);
   assert.equal(row.batchRecoveredHits, 1);
+  assert.equal(row.batchObserveOnlyCount, 0);
   assert.equal(attacks(sim).length, 0);
   assert.equal(saltTestResult(row).status, 'warning');
   assert.match(saltTestResult(row).exceptions[0], /旧攻击/);
@@ -2637,10 +2644,12 @@ test('V8 P2：按目标上限结束，纯观察也计入处理数，后续选点
 test('V8 P2：模拟 15 号 3 槽五轮，前四轮同点、第五轮 5/5/5，按人核验 280 次命中', async () => {
   // Only HP totals and roster size mirror the field log. Positions, timing
   // and server responses are synthetic. Everyone starts at the first tile.
-  const { sim, rows, amounts, group, log } = await simulateSaltRotation({
+  const { sim, rows, amounts, group, log, releases } = await simulateSaltRotation({
     extraHp: [80, 30, 50, 30], branches: true, maxTargets: 5, staggerMs: 750,
   });
   assert.equal(attacks(sim).length, 280);
+  assert.ok(log.some(e => e.event === 'account.slot.reused'));
+  assert.ok(releases.length < 429); // P2 used 429 simulated sessions with this fixture.
   assert.equal(group.attackCount, 280);
   assert.equal(group.newCaptureCount, 7);
   assert.ok(amounts.every(n => n > 0), amounts.join(','));
@@ -2693,4 +2702,186 @@ test('V8 P2：轮换后军团身份改变时停止本号，轮换前的命中仍
   assert.equal(rows[1].batchHitCount, 1);
   assert.equal(saltTestResult(rows[1]).status, 'partial');
   assert.equal(sim.calls.filter(x => x.id === '1').length, 1);
+});
+
+for (const endRound of [1, 2]) {
+  test(`V8 P3：第 ${endRound} 笔收到回执后战场结束，未决和核验提示都保留`, async () => {
+    let active, rounds = 0;
+    const sim = createSimulation({ buildings: { '1_2': tile(5) }, onSend({ cmd }) {
+      if (cmd === 'war_startattackbuilding' && ++rounds === endRound) {
+        active.snapshot.state = 'ended';
+        return {};
+      }
+    } });
+    seedAtTarget(sim, 'A');
+    const a = sim.makeRunner('A', atTarget), open = a.connect;
+    a.connect = async (...args) => { active = await open(...args); return active; };
+    await runBatch(sim, a);
+    const row = a.reportRow(), result = saltTestResult(row);
+    assert.equal(row.state, 'ended');
+    assert.equal(attacks(sim).length, endRound);
+    assert.equal(row.batchHitCount, endRound - 1);
+    assert.equal(sim.records.get('bf-sim-1', 'A').pendingAttack.round, endRound);
+    assert.equal(result.verificationRequired, true);
+    assert.match(result.verificationDetails.join(' '), /攻击/);
+    assert.equal(result.status, endRound === 1 ? 'warning' : 'partial');
+    assert.match(saltTestRowLabel(row), /结束.*核验/);
+    await sim.diagnostic.flush();
+  });
+}
+
+test('V8 P3：占领待确认被结束或停止覆盖，仍须核验。无未决按原终态汇总', () => {
+  for (const state of ['ended', 'stopped', 'failed']) {
+    const row = { state, capturePending: { buildingId: '1_2' }, batchHitCount: 1, batchFinished: true };
+    const result = saltTestResult(row);
+    assert.equal(result.verificationRequired, true);
+    assert.match(result.verificationDetails.join(' '), /占领/);
+    assert.equal(result.status, state === 'stopped' ? 'stopped' : 'partial');
+  }
+  assert.equal(saltTestResult({ state: 'ended', batchHitCount: 1 }).status, 'completed');
+  assert.equal(saltTestResult({ state: 'ended', batchHitCount: 0 }).status, 'skipped');
+  assert.equal(saltTestResult({ state: 'attacking', pendingAttack: {}, batchFinished: false }).status, 'running');
+});
+
+test('V8 P3：同点一人延迟 18.5 秒，仅原发起人持有未决，队友停在冻结点', async () => {
+  const { rows, sim, group, log } = await simulateSaltRotation({ slowFirst: true });
+  const others = Object.values(rows).filter(r => r.tokenId !== '1');
+  assert.ok(rows[1].pendingAttack);
+  assert.equal(rows[1].state, 'attack_unknown');
+  assert.equal(group.pendingVerificationTargets.get('1_2').size, 1);
+  assert.ok(others.every(r => !r.pendingAttack && r.state === 'teammate_frozen'));
+  assert.ok(others.every(r => !saltTestResult(r).verificationRequired));
+  assert.equal(log.filter(e => e.event === 'occupation.attack.unknown').length, 1);
+  assert.equal(attacks(sim).filter(x => x.id === '1').length, 1);
+  const freeze = log.find(e => e.event === 'occupation.attack.freeze');
+  assert.ok(freeze && !log.some(e => e.index > freeze.index && e.event === 'occupation.attack.accepted'));
+});
+
+test('V8 P3：进场前明确的断网三次只隔离故障号，其余 14 号登记完备才行军', async () => {
+  const { sim, runners } = allocationSim(15, ['1_1', '1_2', '2_1']);
+  const lost = runners[5];
+  const rows = [];
+  lost.onUpdate = r => rows.push(r);
+  lost.connect = async () => { throw Object.assign(Error('transport failed before entry'), { entryUnavailable: true }); };
+  await runSaltTestBatch(runners, sim.controller.signal, { diagnostic: sim.diagnostic, random: seededRandom(23) });
+  const log = (await sim.diagnostic.snapshot()).events;
+  assert.equal(lost.entryFailures, 3);
+  assert.equal(rows.at(-1).state, 'failed');
+  assert.equal(sim.calls.filter(c => c.id === lost.tokenId).length, 0);
+  assert.equal(sim.calls.filter(c => c.cmd === 'war_startmarch').length, 14);
+  assert.equal(log.filter(e => e.event === 'allocation.discovery.isolated').length, 1);
+  assert.ok(log.filter(e => e.event === 'allocation.assignment').at(-1).index < log.find(e => e.event === 'march.intent.saved').index);
+  await sim.diagnostic.flush();
+});
+
+test('V8 P3：首次登记混合故障含身份不明时不得隔离放行', async () => {
+  const { sim, runners } = allocationSim(4, ['1_1', '1_2']);
+  let calls = 0;
+  runners[2].connect = async () => { throw Object.assign(Error('unknown response'), { entryUnavailable: ++calls !== 1 }); };
+  await runBatch(sim, ...runners);
+  assert.equal(sim.calls.filter(c => c.cmd === 'war_startmarch').length, 0);
+  assert.equal(runners[0].record.state, 'idle_pending');
+});
+
+test('V8 P3：五个 3 HP 据点，错峰 5 秒，已命中的号为同点零命中队友让出机会', async () => {
+  const { rows, sim, log, amounts } = await simulateSaltRotation({
+    hp: 3, extraHp: [3, 3, 3, 3, 3], maxTargets: 5, staggerMs: 5000,
+  });
+  assert.equal(attacks(sim).length, 15);
+  assert.deepEqual(amounts, Array(15).fill(1));
+  assert.ok(log.some(e => e.event === 'occupation.firstHit.yield'));
+  assert.equal(sim.buildings['1_7'].hP, 3);
+  for (const row of Object.values(rows)) {
+    assert.ok(row.batchHandledCount <= 5);
+    assert.equal(row.batchHitTargetCount, new Set(attacks(sim).filter(c => c.id === row.tokenId).map(c => c.params.buildingId)).size);
+    assert.equal(row.batchHitTargetCount + row.batchObserveOnlyCount, row.batchHandledCount);
+    if (!row.batchRequestCount) assert.equal(saltTestResult(row).status, 'warning');
+  }
+});
+
+for (const maxTargets of [1, 2]) {
+  test(`V8 P3：本人未决留在原点，无未决的队友按 ${maxTargets} 点上限决定能否改选`, async () => {
+    const sim = createSimulation({ buildings: { '1_2': tile(6), '1_1': tile(1) } });
+    seedAtTarget(sim, 'A', { state: 'attack_unknown', pendingAttack: {
+      targetId: '1_2', settlementVersion: 8, aBBefore: 0, dBefore: 0, hpBefore: 6, round: 1, requestAt: sim.now,
+    } });
+    seedAtTarget(sim, 'B');
+    const a = sim.makeRunner('A', atTarget, { maxTargets });
+    const b = sim.makeRunner('B', atTarget, { maxTargets });
+    const coordinator = await runBatch(sim, a, b);
+    const group = coordinator.getGroup('bf-sim-1', 7);
+    assert.deepEqual([...group.pendingVerificationTargets.get('1_2').keys()], ['A']);
+    assert.equal(sim.records.get('bf-sim-1', 'A').pendingAttack.targetId, '1_2');
+    assert.equal(sim.buildings['1_2'].hP, 6);
+    assert.ok(!b.record.pendingAttack);
+    assert.equal(b.record.state, maxTargets === 1 ? 'teammate_frozen' : 'occupied');
+    if (maxTargets === 1) assert.equal(sim.records.get('bf-sim-1', 'B').state, 'teammate_pending');
+    assert.equal(sim.calls.filter(c => c.cmd === 'war_startmarch').length, maxTargets - 1);
+    assert.deepEqual(attacks(sim).map(c => [c.id, c.params.buildingId]), maxTargets === 1 ? [] : [['B', '1_1']]);
+    if (maxTargets === 2) {
+      assert.equal(b.reportRow().batchHandledCount, 2);
+      assert.equal(b.reportRow().batchObserveOnlyCount, 0);
+      assert.equal(b.reportRow().batchHitTargetCount, 1);
+    }
+    await sim.diagnostic.flush();
+  });
+}
+
+test('V8 P3：冻结点有候选也不能带着本人的加速未决改走', async () => {
+  const sim = createSimulation({ buildings: { '1_2': tile(4), '1_1': tile(1) } });
+  seedAtTarget(sim, 'A', { state: 'attack_unknown', pendingAttack: {
+    targetId: '1_2', settlementVersion: 8, aBBefore: 0, dBefore: 0, hpBefore: 4, round: 1, requestAt: sim.now,
+  } });
+  seedAtTarget(sim, 'B', { pendingAcceleration: { requestAt: sim.now } });
+  const b = sim.makeRunner('B', atTarget, { maxTargets: 2 });
+  await runBatch(sim, b);
+  assert.ok(sim.records.get('bf-sim-1', 'B').pendingAcceleration);
+  assert.equal(saltTestResult(b.reportRow()).verificationRequired, true);
+  assert.equal(sim.calls.length, 0);
+  await sim.diagnostic.flush();
+});
+
+test('V8 P3：复用不会超过一轮，不延误零命中、恢复或久等的排队者', async () => {
+  const slots = createConnectionSlots(), signal = new AbortController().signal;
+  let clock = 0;
+  const q = createSaltTestSlotQueue(slots, () => 1, id => slots.release(id), () => clock);
+  await q.acquire('busy', signal);
+  const take = (id, p) => q.acquire(id, signal, p).then(() => q.release(id));
+  const waiting = [take('other', { hits: 2 })];
+  assert.ok(q.canReuse(2, false));
+  assert.ok(!q.canReuse(3, false));
+  const sim = createSimulation();
+  const actor = sim.makeRunner('A', atTarget, { slotQueue: q });
+  actor.record = { state: 'ready' };
+  actor.batch.batchHitCount = 2;
+  const ref = { current: { close() {} } };
+  assert.ok(!actor.yieldSlot(ref, '1_2', 'settled'));
+  assert.ok(actor.yieldSlot(ref, '1_2', 'settled'));
+  clock = 12000;
+  assert.ok(!q.canReuse(2, true));
+  q.release('busy');
+  await Promise.all(waiting);
+  for (const p of [{ hits: 0 }, { hits: 9, pending: true }]) {
+    await q.acquire('busy', signal);
+    const task = take('other', p);
+    assert.ok(!q.canReuse(2, true));
+    q.release('busy');
+    await task;
+  }
+  await sim.diagnostic.flush();
+});
+
+test('V8 P3：每人每点最多为零命中队友让位一次，错过同点不冒充个人命中', async () => {
+  const { sim, rows, amounts, yields, log } = await simulateSaltRotation({ staggerMs: 10000 });
+  const waits = yields.filter(y => y.reason === 'first-hit');
+  assert.ok(waits.length > 0 && waits.every(w => !w.pending && !w.leased));
+  assert.equal(new Set(waits.map(w => w.id)).size, waits.length);
+  assert.equal(attacks(sim).length, 30);
+  assert.equal(log.filter(e => e.event === 'occupation.firstHit.yield').length, waits.length);
+  assert.ok(amounts.some(n => !n));
+  for (const row of Object.values(rows)) {
+    assert.equal(row.batchHitTargetCount, Number(row.batchHitCount > 0));
+    assert.equal(row.batchObserveOnlyCount, Number(!row.batchRequestCount));
+    if (!row.batchHitCount) assert.equal(saltTestResult(row).status, 'warning');
+  }
 });

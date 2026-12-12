@@ -18,13 +18,14 @@
 
         <SaltDiagnosticsPanel />
         <n-card v-if="saltTestRows.length" title="盐场测试（自动占领）" size="small" style="margin-bottom: 12px">
-          <p>V8 P2 · 本批有个人命中的账号 {{ saltTestRows.filter(row => row.batchHitCount > 0).length }} / {{ saltTestRows.length }}。有账号排队时，个人结算后轮换连接。仅观察到本团占领会单独提示。</p>
+          <p>V8 P3 · 本批有个人命中的账号 {{ saltTestRows.filter(row => row.batchHitCount > 0).length }} / {{ saltTestRows.length }}。同点优先照顾零命中账号。本人未决和队友暂停分别提示。</p>
           <div v-for="row in saltTestRows" :key="row.tokenId" style="margin-bottom: 6px; overflow-wrap: anywhere">
             {{ tokens.find(t => t.id === row.tokenId)?.name || row.tokenId }}：
-            <n-text :type="row.resultStatus === 'warning' ? 'warning' : undefined">{{ saltTestRowLabel(row) }}</n-text>
+            <n-text :type="row.verificationRequired || ['warning', 'partial'].includes(row.resultStatus) ? 'warning' : undefined">{{ saltTestRowLabel(row) }}</n-text>
             <span v-if="row.legionId != null"> · 军团 {{ row.legionId }}</span>
             <span v-if="row.target"> · 目标 {{ row.target.buildingId }}</span>
             <span> · 本批发攻 {{ row.batchRequestCount || 0 }} 次，个人命中 {{ row.batchHitCount || 0 }} 次，轮换 {{ row.batchYieldCount || 0 }} 次</span>
+            <span v-if="row.batchHandledCount != null"> · 已处理 {{ row.batchHandledCount }} 点，命中 {{ row.batchHitTargetCount }} 点，纯观察 {{ row.batchObserveOnlyCount }} 点</span>
             <span v-if="row.batchRecoveredHits"> · 另核销旧攻击 {{ row.batchRecoveredHits }} 次</span>
             <span v-if="row.occupiedTargets?.length"> · 本批新增 {{ row.batchOccupiedCount || 0 }} 个，账号累计 {{ row.occupiedTargets.length }} 个</span>
             <span v-if="row.error || row.finishReason"> · {{ row.error || row.finishReason }}</span>

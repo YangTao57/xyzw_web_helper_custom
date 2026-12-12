@@ -2,6 +2,12 @@
 
 更新于 2026-12-12。本页记录项目维护与补丁流程。
 
+## 盐场测试 V8 P3（2026-12-12）
+
+在项目根目录使用 Python 3.9 以上版本运行 `python patch_salt_test_v8_p3_20261212.py`。支持 main 的 P2 提交 `cb82d80a9130ae32a9d95c272a386c0fa2b5f18c` 和 P1 提交 `d67c72af030556c8185cfaa370483e7adfb585bc`。P1 直接升级时一并应用 P2 改动。可选 `--check` 预检、`--diff` 查看差异。默认先完整检查再备份安装，混合版本或冲突停止。运行 `python patch_salt_test_v8_p3_20261212.py --restore latest` 恢复到安装前版本。备份在 `_patch_backups/SALT_TEST_V8_20261212_P3/`。
+
+离线检查用 `node scripts/maintenance/test.mjs salt` 与 `node scripts/maintenance/verify.mjs`。脚本不运行游戏、修改部署或清理浏览器数据。网页按原流程构建发布后核对 `patchVersion`。见 [盐场测试说明](salt-test.md) 和 [TODO-025](TODO.md#todo-025)。
+
 ## 盐场测试 V8 P2（2026-12-12）
 
 补丁 `patch_salt_test_v8_p2_20261212.py` 对应 main `d67c72af030556c8185cfaa370483e7adfb585bc`。在项目根目录使用 Python 3.9 或更高版本。用 `--check` 预检，`--diff` 预览修改，默认或 `--apply` 先备份后安装，`--restore latest` 恢复原始字节。备份在 `_patch_backups/SALT_TEST_V8_20261212_P2/`。有冲突时停止，不覆盖其他修改。脚本只写入本地项目，不清除浏览器记录。

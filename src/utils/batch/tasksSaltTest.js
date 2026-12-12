@@ -50,6 +50,11 @@ export function createSaltTestSlotQueue(slots, limit, releaseSlot, now = Date.no
   }
   return {
     get waiting() { return tickets.length; },
+    canReuse(hits, movingOn) {
+      const at = now();
+      return tickets.length > 0 && tickets.every(t => !t.pending && t.hits > 0
+        && at - t.since < 2 * ATTACK_INTERVAL_MS && (movingOn || t.hits >= hits));
+    },
     acquire(id, signal, { pending = false, arrival = false, hits = 0, targetHits = 0 } = {}) {
       if (signal.aborted) return Promise.reject(abortError());
       return new Promise((resolve, reject) => {
@@ -115,7 +120,8 @@ export function createTasksSaltTest(deps) {
       await slots.acquire(tokenId, signal, priority);
       slot = true;
       if (signal.aborted) throw abortError();
-      trace?.record('account.slot.acquired', { queueMs: Date.now() - queuedAt, active: connectionQueue.active,
+      const acquiredAt = Date.now();
+      trace?.record('account.slot.acquired', { queueMs: acquiredAt - queuedAt, active: connectionQueue.active,
         waiting: slots.waiting, ...priority });
       let account = tokens.value.find(t => t.id === tokenId);
       if (!account) throw new Error('账号已删除');
@@ -124,7 +130,7 @@ export function createTasksSaltTest(deps) {
         tokenStore.createWebSocketConnection(tokenId, account.token, account.wsUrl);
         const end = Date.now() + (Number(batchSettings.connectionTimeout) || 10000);
         while (tokenStore.getWebSocketStatus(tokenId) !== 'connected') {
-          if (Date.now() >= end) throw new Error('主连接超时');
+          if (Date.now() >= end) throw Object.assign(new Error('主连接超时'), { entryUnavailable: true });
           await wait(200, signal);
         }
       }
@@ -137,6 +143,7 @@ export function createTasksSaltTest(deps) {
       if (!account?.token) throw new Error('账号凭据不可用');
       if (ownedMain) { tokenStore.closeWebSocketConnection(tokenId); ownedMain = false; }
       session = await openSaltTestSession({ token: account.token, info, signal, expectedRoleId, diagnostic: trace });
+      trace?.record('account.connect.ready', { entryMs: Date.now() - acquiredAt, totalMs: Date.now() - queuedAt });
       const active = session;
       return {
         send: active.send,
@@ -191,7 +198,7 @@ export function createTasksSaltTest(deps) {
 
           diagnostic = startSaltTestDiagnostic(accounts, {
             maxActive: batchSettings.maxActive,
-            slotPolicy: 'settlement-rotation-v2',
+            slotPolicy: 'first-hit-v3',
             connectionTimeout: batchSettings.connectionTimeout,
             minMarchMs: MIN_MARCH_MS,
             acceleratedCheckMs: 60000,
@@ -208,7 +215,7 @@ export function createTasksSaltTest(deps) {
           let coordinator = null;
           shouldStop.value = false;
           isRunning.value = true;
-          log('批次', `启动盐场测试 ${SALT_TEST_DIAGNOSTIC_VERSION} P2，同级均衡分配，结算后轮换连接，按据点 HP 并发，个人冷却 6s`);
+          log('批次', `启动盐场测试 ${SALT_TEST_DIAGNOSTIC_VERSION} P3，优先同点首次命中，按据点 HP 并发，个人冷却 6s`);
 
           try {
             saltTestRows.value = ids.map(tokenId => ({ tokenId, state: 'pending', attempts: 0, attackRound: 0 }));
@@ -225,6 +232,7 @@ export function createTasksSaltTest(deps) {
                 + `${record.legionId != null ? `；军团 ${record.legionId}` : ''}`
                 + `${record.target ? `；目标 ${record.target.buildingId}` : ''}`
                 + `；本批发攻 ${record.batchRequestCount || 0} 次，个人命中 ${record.batchHitCount || 0} 次`
+                + (record.batchFinished ? `，命中 ${record.batchHitTargetCount} 个点，纯观察 ${record.batchObserveOnlyCount} 个点` : '')
                 + (record.batchRecoveredHits ? `，核销旧攻击 ${record.batchRecoveredHits} 次` : '')
                 + `${record.occupiedTargets?.length ? `；本批新增 ${record.batchOccupiedCount || 0}、账号累计 ${record.occupiedTargets.length} 个` : ''}`
                 + `${record.error || record.finishReason ? `；${record.error || record.finishReason}` : ''}`;
@@ -268,7 +276,9 @@ export function createTasksSaltTest(deps) {
                   row.error = row.error || batchError || (signal.aborted ? '盐场测试已停止' : '盐场测试未返回终态');
                 }
                 row.batchFinished = true;
-                row.resultStatus = saltTestResult(row).status;
+                const result = saltTestResult(row);
+                row.resultStatus = result.status;
+                row.verificationRequired = result.verificationRequired;
                 row.resultLabel = saltTestRowLabel(row);
                 statusRef.value[row.tokenId] = row.resultStatus;
               }
@@ -285,9 +295,12 @@ export function createTasksSaltTest(deps) {
               const participants = rows.filter(row => row.batchHitCount > 0).length;
               const hits = rows.reduce((sum, row) => sum + (row.batchHitCount || 0), 0);
               const observedOnly = rows.filter(row => row.state === 'occupied' && !row.batchHitCount).length;
+              const pending = rows.filter(row => row.verificationRequired).length;
+              const waiting = rows.filter(row => row.state === 'teammate_frozen').length;
               log('批次', `盐场测试结束，本批个人命中 ${participants}/${rows.length} 号，共 ${hits} 次，已占领但无本批命中 ${observedOnly} 号`
+                + `，本人待核验 ${pending} 号，因队友冻结暂停 ${waiting} 号`
                 + `，本批新增占领 ${added} 个，军团累计确认 ${total} 个，单点在途峰值 ${peak}`,
-                observedOnly ? 'warning' : 'info');
+                observedOnly || pending || waiting ? 'warning' : 'info');
             } finally {
               activeController.abort();
               controller = null;
