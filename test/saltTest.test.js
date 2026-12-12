@@ -1065,6 +1065,9 @@ test('公共归属已变为己方时可关闭未决目标，个人未命中与�
   const a = sim.makeRunner('A', { legionID: 7 });
   const coordinator = await runBatch(sim, a);
   assert.equal(a.record.attackHistory[0].personalHit, false);
+  assert.equal(a.reportRow().batchRequestCount, 1);
+  assert.equal(a.reportRow().batchHitCount, 0);
+  assert.equal(saltTestResult(a.reportRow()).status, 'warning');
   assert.equal(a.record.attackHistory[0].captured, true);
   assert.equal(coordinator.getGroup('bf-sim-1', 7).attackCount, 0);
   assert.equal(coordinator.getGroup('bf-sim-1', 7).newCaptureCount, 1);
@@ -1690,6 +1693,8 @@ for (const [sites, expected] of [[['1_1', '1_2', '2_1'], [5, 5, 5]],
       const log = (await sim.diagnostic.snapshot()).events;
       const allocated = log.filter(e => e.event === 'allocation.assignment');
       assert.equal(allocated.length, 15);
+      assert.deepEqual(sim.calls.filter(c => c.cmd === 'war_startmarch').map(c => c.id),
+        allocated.map(e => e.roleCodeId));
       assert.ok(allocated[0].index > log.filter(e => e.event === 'allocation.discovery.completed').at(-1).index);
       assert.ok(allocated.at(-1).index < log.find(e => e.event === 'march.intent.saved').index);
       assert.deepEqual(Object.values(allocated[0].counts).sort((a, b) => a - b), expected);
@@ -2405,7 +2410,287 @@ test('V8 P1：旧私图的己方归属不能核销本人攻击，删除标记下
   assert.equal(runner.record.capturePending ?? null, null);
   const diagnostic = await sim.diagnostic.snapshot();
   assert.equal(diagnostic.diagnosticVersion, 'SALT_TEST_V8_20261207');
-  assert.equal(diagnostic.patchVersion, 'SALT_TEST_V8_20261207_P1');
-  assert.equal(diagnostic.sourceBaseline, '38d5fd7842014089b137b5792a55ea4541cf4ce5');
+  assert.equal(diagnostic.patchVersion, 'SALT_TEST_V8_20261212_P2');
+  assert.equal(diagnostic.sourceBaseline, 'd67c72af030556c8185cfaa370483e7adfb585bc');
   await sim.diagnostic.flush();
+});
+
+// V8 P2. All roles start at a synthetic neutral tile. Time advances on the next
+// timer, not by adding each concurrent reader's delay to every other reader.
+async function simulateSaltRotation({
+  players = 15, capacity = 3, hp = 30, settleMs = 5000, staggerMs = 0, stopOnYield = false,
+  afterHandoff, maxTargets = 1, extraHp = [], branches = false,
+} = {}) {
+  const timers = [], rows = {}, releases = [], yields = [];
+  const b = tile(hp), slots = createConnectionSlots();
+  const queue = createSaltTestSlotQueue(slots, () => capacity, id => slots.release(id), () => sim.now);
+  const later = (ms, fn) => timers.push({ at: sim.now + ms, fn });
+  const pause = ms => new Promise(resolve => later(ms, resolve));
+  let peak = 0;
+  const buildings = { '1_2': b };
+  if (branches) Object.assign(buildings, { '0_6': tile(30), '2_6': tile(30) });
+  extraHp.forEach((n, i) => { buildings[`1_${i + 3}`] = tile(n); });
+  const sim = createSimulation({ buildings, onSend({ cmd, id, roles, params }) {
+    if (cmd !== 'war_startattackbuilding') return undefined;
+    const b = buildings[params.buildingId];
+    assert.equal(roles[id].state, 'idle');
+    assert.ok(b.hP > 0);
+    roles[id].state = 'combat';
+    later(settleMs, () => {
+      assert.ok(b.hP > 0);
+      roles[id].state = 'idle';
+      roles[id].aB++;
+      if (--b.hP === 0) {
+        b.belongsLegionId = 7;
+        b.seizeTime = Math.floor(sim.now / 1000);
+      }
+    });
+    return {};
+  } });
+  const runners = Array.from({ length: players }, (_, i) => {
+    const id = String(i + 1);
+    for (const site of Object.values(buildings)) site.memberV2[id] = 100000;
+    seedAtTarget(sim, id);
+    const r = sim.makeRunner(id, atTarget, { sleep: pause, maxTargets, slotQueue: queue,
+      onUpdate: row => { rows[id] = row; } });
+    const open = r.connect;
+    let count = 0;
+    r.connect = async (...args) => {
+      if (++count === 2 && staggerMs) await pause(i * staggerMs);
+      await queue.acquire(id, sim.controller.signal, args[3]);
+      peak = Math.max(peak, slots.active);
+      await pause(600);
+      if (count > 2) afterHandoff?.(sim, id);
+      const session = await open(...args);
+      const refresh = session.refresh;
+      session.refresh = async () => { await pause(56); return refresh(); };
+      session.close = () => {
+        assert.ok(slots.has(id));
+        releases.push(id);
+        queue.release(id);
+      };
+      return session;
+    };
+    const trace = r.diagnostic;
+    r.diagnostic = { record(name, detail) {
+      trace.record(name, detail);
+      if (name !== 'account.slot.yield') return;
+      const saved = sim.records.get('bf-sim-1', id);
+      const group = r.coordinator.getGroup('bf-sim-1', 7);
+      yields.push({ id, reason: detail.reason, pending: Boolean(saved.pendingAttack || saved.capturePending),
+        leased: [...group.inFlightAttacks.values()].some(set => set.has(id)), savedAt: saved.lastAttackSettledAt });
+      if (stopOnYield) sim.controller.abort();
+    } };
+    return r;
+  });
+  let done = false;
+  const work = runSaltTestBatch(runners, sim.controller.signal, { diagnostic: sim.diagnostic, random: seededRandom(42) })
+    .finally(() => { done = true; });
+  for (let i = 0; !done; i++) {
+    await new Promise(resolve => setImmediate(resolve));
+    if (done) break;
+    assert.ok(i < 30000 && timers.length, '连接交接不应停滞或无限循环');
+    timers.sort((a, b) => a.at - b.at);
+    const event = timers.shift();
+    sim.now = event.at;
+    event.fn();
+  }
+  const coordinator = await work;
+  const group = coordinator.getGroup('bf-sim-1', 7);
+  assert.equal(slots.active, 0);
+  assert.equal(group.turns.size, 0);
+  assert.equal(group.inFlightAttacks.size, 0);
+  assert.ok(peak <= capacity);
+  const log = (await sim.diagnostic.snapshot()).events;
+  await sim.diagnostic.flush();
+  const amounts = runners.map(r => sim.roles[r.tokenId].aB);
+  return { sim, rows, runners, amounts, yields, releases, log, group, peak, queue };
+}
+
+for (const settleMs of [5000, 6100]) {
+  test(`V8 P2：15 号 3 槽，${settleMs}ms 结算，单点 30 HP 全员轮换，保留默认 120 轮上限`, async () => {
+    const { sim, rows, amounts, yields, log, group, peak, queue } = await simulateSaltRotation({ settleMs });
+    assert.deepEqual(amounts, Array(15).fill(2));
+    assert.equal(peak, 3);
+    assert.equal(queue.waiting, 0);
+    assert.equal(group.attackCount, 30);
+    assert.equal(group.newCaptureCount, 1);
+    assert.equal(attacks(sim).length, 30);
+    assert.ok(yields.length >= 12 && yields.every(y => !y.pending && !y.leased && y.savedAt > 0));
+    assert.equal(log.filter(e => e.event === 'occupation.attack.settled' && e.personalHit).length, 30);
+    if (settleMs > 6000) assert.ok(!log.some(e => e.event === 'occupation.attack.cooldown'));
+    for (const row of Object.values(rows)) {
+      assert.equal(row.batchHitCount, 2);
+      assert.equal(row.batchRequestCount, 2);
+      assert.equal(row.batchHandledCount, 1);
+      assert.equal(saltTestResult(row).status, 'completed');
+      const times = attacks(sim).filter(x => x.id === row.tokenId).map(x => x.at);
+      assert.ok(times[1] - times[0] >= 6000);
+    }
+  });
+}
+
+test('V8 P2：80 HP 错峰到达时等待者也有个人结算，不因重新开连接而重复行军', async () => {
+  const { amounts, sim, log } = await simulateSaltRotation({ hp: 80, staggerMs: 750 });
+  assert.ok(amounts.every(n => n > 0), amounts.join(','));
+  assert.equal(attacks(sim).length, 80);
+  assert.equal(sim.calls.length, 80);
+  assert.equal(log.filter(e => e.event === 'occupation.attack.settled' && e.personalHit).length, 80);
+});
+
+test('V8 P2：只有 1 或 2 HP 时不抢占预留，旁观账号显示零攻击警告', async () => {
+  for (const hp of [1, 2]) {
+    const { sim, rows, amounts, group } = await simulateSaltRotation({ hp });
+    assert.equal(attacks(sim).length, hp);
+    assert.equal(amounts.filter(n => n > 0).length, hp);
+    assert.equal(group.newCaptureCount, 1);
+    const results = Object.values(rows).map(saltTestResult);
+    assert.equal(results.filter(r => r.status === 'completed').length, hp);
+    const missed = results.filter(r => r.status === 'warning');
+    assert.equal(missed.length, 15 - hp);
+    assert.ok(missed.every(r => r.exceptions.some(m => m.includes('零攻击')) && !r.verificationRequired));
+  }
+});
+
+test('V8 P2：等待连接优先核销未决、再让久等和到点零命中者执行，同级先进先出', async () => {
+  const slots = createConnectionSlots(), signal = new AbortController().signal;
+  let clock = 0;
+  const q = createSaltTestSlotQueue(slots, () => 1, id => slots.release(id), () => clock);
+  const order = [];
+  const take = (id, priority) => q.acquire(id, signal, priority).then(() => { order.push(id); q.release(id); });
+  await q.acquire('busy', signal);
+  const old = take('old', { hits: 40 });
+  clock = 12001;
+  const waits = [old, take('many', { hits: 7 }), take('same', { hits: 2, targetHits: 2 }),
+    take('few', { hits: 2, targetHits: 1 }), take('first', { arrival: true }), take('second', { arrival: true }),
+    take('recover', { pending: true, hits: 9 })];
+  assert.equal(q.waiting, waits.length);
+  q.release('busy');
+  await Promise.all(waits);
+  assert.deepEqual(order, ['recover', 'old', 'first', 'second', 'few', 'same', 'many']);
+  assert.equal(q.waiting, 0);
+  assert.equal(slots.active, 0);
+});
+
+test('V8 P2：停止发生在交接后，已结算进度保留，队列清空且无人补发', async () => {
+  const { sim, queue, rows, yields } = await simulateSaltRotation({ players: 5, capacity: 1, stopOnYield: true });
+  assert.equal(yields.length, 1);
+  assert.equal(queue.waiting, 0);
+  assert.equal(attacks(sim).length, 1);
+  assert.equal(rows[1].batchHitCount, 1);
+  assert.equal(rows[1].state, 'stopped');
+  assert.ok(!sim.records.get('bf-sim-1', '1').pendingAttack);
+});
+
+test('V8 P2：轮换重连时本人已死亡，独立核验后不再出手', async () => {
+  const { rows, sim } = await simulateSaltRotation({ players: 2, capacity: 1, hp: 5, afterHandoff(s, id) {
+    if (id === '1') Object.assign(s.roles[id], { d: 1, state: 'over' });
+  } });
+  assert.equal(rows[1].state, 'dead');
+  assert.equal(saltTestResult(rows[1]).status, 'partial');
+  assert.equal(attacks(sim).filter(x => x.id === '1').length, 1);
+  assert.equal(rows[2].batchHitCount, 4);
+});
+
+test('V8 P2：没有等待者时保留短冷却连接，个人命中独立于持久历史截断', async () => {
+  const { rows, releases, sim } = await simulateSaltRotation({ players: 1, capacity: 1, hp: 55 });
+  assert.equal(releases.length, 2); // discovery and execution
+  assert.equal(rows[1].batchYieldCount, 0);
+  assert.equal(rows[1].batchHitCount, 55);
+  const persisted = sim.records.get('bf-sim-1', '1');
+  assert.equal(persisted.attackHistory.length, 50);
+  assert.equal(persisted.batchHitCount, undefined);
+});
+
+test('V8 P2：跨批只核销旧未决和历史命中，归属确认不能冒充本批新攻击', async () => {
+  const sim = createSimulation({ buildings: { '1_2': tile(0, 7) } });
+  seedAtTarget(sim, 'A', { attackRound: 28, attackHistory: [{ personalHit: true }], state: 'attack_unknown',
+    pendingAttack: { round: 28, targetId: '1_2', settlementVersion: 8, hpBefore: 1, aBBefore: 27,
+      dBefore: 0, requestAt: sim.now - 7000 } });
+  const a = sim.makeRunner('A', { ...atTarget, aB: 28 });
+  await runBatch(sim, a);
+  const row = a.reportRow();
+  assert.equal(row.batchHitCount, 0);
+  assert.equal(row.batchRequestCount, 0);
+  assert.equal(row.batchRecoveredHits, 1);
+  assert.equal(attacks(sim).length, 0);
+  assert.equal(saltTestResult(row).status, 'warning');
+  assert.match(saltTestResult(row).exceptions[0], /旧攻击/);
+  assert.equal(saltTestResult({ ...row, batchFinished: false }).status, 'running');
+  assert.equal(saltTestResult({ ...row, batchRecoveredHits: 0, batchRequestCount: 1 }).status, 'warning');
+  assert.equal(saltTestResult({ ...row, state: 'attack_unknown' }).verificationRequired, true);
+});
+
+test('V8 P2：按目标上限结束，纯观察也计入处理数，后续选点前向等待者交接', async () => {
+  const { rows, yields, sim, group } = await simulateSaltRotation({ players: 6, capacity: 2,
+    hp: 3, maxTargets: 5, extraHp: [3, 3, 3, 3, 3] });
+  assert.ok(yields.some(y => y.reason === 'next-target'));
+  assert.equal(group.newCaptureCount, 5);
+  assert.equal(attacks(sim).length, 15);
+  assert.equal(sim.buildings['1_7'].hP, 3);
+  assert.ok(Object.values(rows).every(row => row.batchHandledCount === 5 && row.batchHitCount > 0));
+  for (const id of Object.keys(rows)) {
+    assert.equal(sim.calls.filter(c => c.id === id && c.cmd === 'war_startmarch').length, 4);
+  }
+});
+
+test('V8 P2：模拟 15 号 3 槽五轮，前四轮同点、第五轮 5/5/5，按人核验 280 次命中', async () => {
+  // Only HP totals and roster size mirror the field log. Positions, timing
+  // and server responses are synthetic. Everyone starts at the first tile.
+  const { sim, rows, amounts, group, log } = await simulateSaltRotation({
+    extraHp: [80, 30, 50, 30], branches: true, maxTargets: 5, staggerMs: 750,
+  });
+  assert.equal(attacks(sim).length, 280);
+  assert.equal(group.attackCount, 280);
+  assert.equal(group.newCaptureCount, 7);
+  assert.ok(amounts.every(n => n > 0), amounts.join(','));
+  assert.ok(Math.max(...amounts) - Math.min(...amounts) <= 1, amounts.join(','));
+  const counts = {};
+  for (const m of sim.calls.filter(c => c.cmd === 'war_startmarch')) {
+    const { x, y } = m.params.target;
+    const point = `${x}_${y}`;
+    counts[point] = (counts[point] || 0) + 1;
+  }
+  assert.deepEqual(counts, { '1_3': 15, '1_4': 15, '1_5': 15, '1_6': 5, '0_6': 5, '2_6': 5 });
+  for (const row of Object.values(rows)) {
+    assert.equal(row.batchHandledCount, 5);
+    assert.equal(row.batchHitCount, sim.roles[row.tokenId].aB);
+    assert.equal(row.batchRequestCount, row.batchHitCount);
+    assert.equal(saltTestResult(row).status, 'completed');
+    const own = attacks(sim).filter(c => c.id === row.tokenId);
+    for (let i = 1; i < own.length; i++) assert.ok(own[i].at - own[i - 1].at >= ATTACK_INTERVAL_MS);
+  }
+  assert.equal(log.filter(e => e.event === 'account.batch.finished').length, 15);
+});
+
+test('V8 P2：其他角色已入队时，未决、占领待确认和冻结都禁止主动交接', () => {
+  const sim = createSimulation();
+  const r = sim.makeRunner('A', atTarget, { slotQueue: { waiting: 1 } });
+  let closed = false;
+  for (const key of ['pendingAttack', 'pendingAcceleration', 'capturePending', 'frozenTarget']) {
+    r.record = { state: 'ready', [key]: { round: 1 } };
+    assert.equal(r.yieldSlot({ current: { close() { closed = true; } } }, '1_2', 'settled'), false);
+    assert.equal(closed, false);
+  }
+});
+
+test('V8 P2：轮换后位置变动时暂停，既不异地续攻也不补发行军', async () => {
+  const { rows, sim } = await simulateSaltRotation({ players: 2, capacity: 1, hp: 5, afterHandoff(s, id) {
+    if (id === '1') s.roles[id].position = { x: 4, y: 4 };
+  } });
+  assert.equal(rows[1].state, 'idle_pending');
+  assert.equal(saltTestResult(rows[1]).status, 'partial');
+  assert.equal(sim.calls.filter(x => x.id === '1').length, 1);
+  assert.equal(rows[2].batchHitCount, 4);
+});
+
+test('V8 P2：轮换后军团身份改变时停止本号，轮换前的命中仍单独记录', async () => {
+  const { rows, sim } = await simulateSaltRotation({ players: 2, capacity: 1, hp: 5, afterHandoff(s, id) {
+    if (id === '1') s.roles[id].legionID = 98;
+  } });
+  assert.equal(rows[1].state, 'failed');
+  assert.match(rows[1].error, /军团身份/);
+  assert.equal(rows[1].batchHitCount, 1);
+  assert.equal(saltTestResult(rows[1]).status, 'partial');
+  assert.equal(sim.calls.filter(x => x.id === '1').length, 1);
 });

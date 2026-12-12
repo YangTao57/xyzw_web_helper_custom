@@ -2,6 +2,12 @@
 
 更新于 2026-12-12。本页记录项目维护与补丁流程。
 
+## 盐场测试 V8 P2（2026-12-12）
+
+补丁 `patch_salt_test_v8_p2_20261212.py` 对应 main `d67c72af030556c8185cfaa370483e7adfb585bc`。在项目根目录使用 Python 3.9 或更高版本。用 `--check` 预检，`--diff` 预览修改，默认或 `--apply` 先备份后安装，`--restore latest` 恢复原始字节。备份在 `_patch_backups/SALT_TEST_V8_20261212_P2/`。有冲突时停止，不覆盖其他修改。脚本只写入本地项目，不清除浏览器记录。
+
+安装后可以运行 `node scripts/maintenance/test.mjs salt` 和 `node scripts/maintenance/verify.mjs`。网页需按原有流程重新构建发布才生效。检查诊断中的 `patchVersion`、个人命中与轮换次数，详见 [盐场说明](salt-test.md) 与 [TODO-025](TODO.md#todo-025)。
+
 ## 巧龙寻宝累计 20 抽补领（2026-12-12）
 
 增量输入为已安装 `DRAGON_TREASURE_DAILY10_20261212` 的目录。项目根目录执行 `python patch_dragon_treasure_rewards20_20261212.py --check`，再执行 `python patch_dragon_treasure_rewards20_20261212.py --apply`。恢复用 `python patch_dragon_treasure_rewards20_20261212.py --restore latest`，回到每日十抽版。不要删除浏览器中的未决记录。

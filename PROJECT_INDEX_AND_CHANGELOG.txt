@@ -1,4 +1,8 @@
-﻿[2026-12-07] SALT_TEST_V8_20261207_P1 已占领队友换点与共享据点删除标记
+﻿[2026-12-12] SALT_TEST_V8_20261212_P2 盐场测试连接轮换和个人命中
+输入 main d67c72af030556c8185cfaa370483e7adfb585bc。按首次分配顺序执行，排队时在本人结算及许可释放后、换点前交接连接，重连重新核验。页面和自建定时汇总区分本批请求、本人命中、旧攻击核销及仅观察本团占领。
+补丁 patch_salt_test_v8_p2_20261212.py。新增 14 项回归。node scripts/maintenance/test.mjs salt 与 node scripts/maintenance/verify.mjs 离线通过，含维护检查、全量测试和生产构建。P2 实服待验收 TODO-025。
+
+[2026-12-07] SALT_TEST_V8_20261207_P1 已占领队友换点与共享据点删除标记
 输入 main 38d5fd7842014089b137b5792a55ea4541cf4ce5。盐场测试协调器和执行器区分原发攻人、仍在结算的同伴与旁观队友。缺版本完整图保留已删除据点，数值版本严格递增时才允许重建。诊断新增 patchVersion、队友观察事件和被保留的删除标记。
 增量补丁 patch_salt_test_v8_p1_20261207.py，备份 _patch_backups/SALT_TEST_V8_20261207_P1/。9 项新增回归含三账号并发、重载、阵亡及乱序快照。完整验证命令 pnpm test:salt、pnpm verify、pnpm build，实服待办 TODO-025。
 

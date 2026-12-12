@@ -25,7 +25,7 @@ import {
 import { computeMarchCheckDeadlineMs, inspectOwnMarch, tryAccelerateMarch } from './accelerator.js';
 import { SaltTestCoordinator } from './coordinator.js';
 
-// SALT_TEST_V8_20261207_P1
+// SALT_TEST_V8_20261212_P2
 export { abortError, wait };
 
 const MAX_BLOCKED_RESELECTS = 3;
@@ -54,6 +54,7 @@ export class SaltTestRunner {
     arrivalPollTimeoutMs = 60000,
     captureConfirmTimeoutMs = 20000,
     releaseConnectionDuringCooldown = true,
+    slotQueue = null,
     occupancyOptions = {},
   }) {
     Object.assign(this, {
@@ -73,11 +74,16 @@ export class SaltTestRunner {
       arrivalPollTimeoutMs,
       captureConfirmTimeoutMs,
       releaseConnectionDuringCooldown,
+      slotQueue,
       occupancyOptions,
     });
     this.record = null;
     this.capturesThisRun = new Set();
     this.handledThisRun = new Set();
+    // Independent of persisted attackRound / the 50-entry history window.
+    this.batch = { batchHitCount: 0, batchRequestCount: 0, batchRecoveredHits: 0,
+      batchObservedCount: 0, batchYieldCount: 0, batchFinished: false };
+    this.hitsByTarget = new Map();
     this.entryFailures = 0;
     this.lastObservedState = null;
   }
@@ -86,11 +92,29 @@ export class SaltTestRunner {
     if (this.signal.aborted) throw abortError();
   }
 
-  save(changes) {
+  reportRow() {
+    return { ...this.record, ...this.batch, batchOccupiedCount: this.capturesThisRun.size,
+      batchHandledCount: this.handledThisRun.size };
+  }
+
+  slotPriority() {
+    const r = this.record;
+    return {
+      pending: Boolean(r?.pendingAttack || r?.capturePending || r?.pendingAcceleration
+        || (r?.marchIntentAt && !r.marchAccepted)),
+      // Only a scheduling hint. Arrival and ownership always need a fresh personal read.
+      arrival: Boolean(r?.target && r.marchAccepted && computeMarchCheckDeadlineMs(r) <= this.now()),
+      hits: this.batch.batchHitCount,
+      targetHits: this.hitsByTarget.get(r?.target?.buildingId) || 0,
+    };
+  }
+
+  save(changes, batchChanges = null) {
     const next = { ...this.record, ...changes, updatedAt: this.now() };
     this.records.save(next);
     Object.assign(this.record, next);
-    this.onUpdate({ ...this.record, batchOccupiedCount: this.capturesThisRun.size });
+    if (batchChanges) Object.assign(this.batch, batchChanges);
+    this.onUpdate(this.reportRow());
     this.diagnostic?.record('record.updated', { record: this.record });
   }
 
@@ -120,7 +144,7 @@ export class SaltTestRunner {
       this.check();
       entryAttempts++;
       try {
-        session = await this.connect(this.tokenId, this.signal, this.record?.roleCodeId);
+        session = await this.connect(this.tokenId, this.signal, this.record?.roleCodeId, this.slotPriority());
       } catch (error) {
         this.entryFailures++;
         this.diagnostic?.record('entry.failed', { attempt: entryAttempts, totalFailures: this.entryFailures, message: error.message });
@@ -743,7 +767,13 @@ export class SaltTestRunner {
     const settledAt = this.now();
     const { entry, changes } = settledAttack(this.record, afterRole, bAfter, proof, settledAt, polls, reconciled);
     const freeze = changes.frozenTarget;
-    this.save(changes);
+    // Recovered intents from a previous run have their own counter. Persist
+    // first so a failed write never advances this batch's hit count.
+    const counter = reconciled ? 'batchRecoveredHits' : 'batchHitCount';
+    this.save(changes, proof.hit ? { [counter]: this.batch[counter] + 1 } : null);
+    if (proof.hit && !reconciled) {
+      this.hitsByTarget.set(pending.targetId, (this.hitsByTarget.get(pending.targetId) || 0) + 1);
+    }
     this.coordinator.clearTargetVerificationPending(session.battlefieldId, this.record.legionId, pending.targetId, session.roleCodeId);
     if (freeze) {
       this.coordinator.markTargetVerificationPending(session.battlefieldId, this.record.legionId, pending.targetId,
@@ -886,6 +916,22 @@ export class SaltTestRunner {
     await this.sleep(waitMs, this.signal);
   }
 
+  // Hand off only after a durable terminal step. Never suspend an outstanding
+  // personal request. This decision does not depend on the remaining cooldown.
+  yieldSlot(sessionRef, targetId, reason) {
+    const r = this.record;
+    const waiting = this.slotQueue?.waiting || 0;
+    if (!waiting || !sessionRef.current || this.signal.aborted || r.pendingAttack || r.capturePending
+      || r.pendingAcceleration || r.frozenTarget || (r.marchIntentAt && !r.marchAccepted)
+      || !['ready', 'occupied'].includes(r.state)) return false;
+    sessionRef.current.close();
+    sessionRef.current = null;
+    this.batch.batchYieldCount++;
+    this.diagnostic?.record('account.slot.yield', { buildingId: targetId, reason, waiting,
+      hits: this.batch.batchHitCount, cooldownMs: computeAttackCooldownMs(r, this.now(), this.attackIntervalMs) });
+    return true;
+  }
+
   async waitForAttackCapacity(sessionRef, group, targetId) {
     const session = sessionRef.current;
     session.close();
@@ -1013,7 +1059,8 @@ export class SaltTestRunner {
         }
         this.coordinator.releaseTarget(session.battlefieldId, this.record.legionId, targetId, session.roleCodeId);
         this.handledThisRun.add(targetId);
-        this.save({ state: 'occupied', target: null, capturePending: null, marchIntentAt: null, marchStartedAt: null, marchAccepted: false });
+        this.save({ state: 'occupied', target: null, capturePending: null, marchIntentAt: null, marchStartedAt: null, marchAccepted: false },
+          { batchObservedCount: this.batch.batchObservedCount + 1 });
         this.diagnostic?.record('occupation.teammate.capture.observed', { battlefieldId: session.battlefieldId,
           legionId: this.record.legionId, roleCodeId: session.roleCodeId, buildingId: targetId,
           pendingOwners: group.pendingVerificationTargets.get(targetId)?.size ?? 0 });
@@ -1217,6 +1264,7 @@ export class SaltTestRunner {
         let acceptedResp;
         try {
           this.check();
+          this.batch.batchRequestCount++;
           acceptedResp = await activeSession.send('war_startattackbuilding', { buildingId: targetId });
           const acceptedAt = this.now();
           this.save({
@@ -1280,6 +1328,26 @@ export class SaltTestRunner {
           this.record.pendingAttack ? 'frozen' : this.record.state,
         );
       }
+
+      if (roundsOnThisTarget < this.maxRoundsPerTarget && this.yieldSlot(sessionRef, targetId, 'settled')) {
+        this.check();
+        const waitMs = computeAttackCooldownMs(this.record, this.now(), this.attackIntervalMs);
+        if (waitMs > 0) await this.sleep(waitMs, this.signal);
+        const resumed = await this.open();
+        sessionRef.current = resumed;
+        if (this.record.target?.buildingId !== targetId || !this.record.marchAccepted || this.record.pendingAttack
+          || this.record.capturePending || this.record.pendingAcceleration || this.record.frozenTarget) {
+          throw Object.assign(new Error('轮换后目标或未决状态已变化，停止续攻'), { uncertain: true });
+        }
+        // The point may already belong to our group. Recheck the returning
+        // actor even if the next iteration takes the group-stop fast path.
+        const check = await this.checkRoleDeath(resumed, await this.fresh(resumed), this.record.deathBaseline);
+        if (check.dead) return { status: 'dead' };
+        if (!arrived(check.role, this.record.target)) {
+          this.save({ state: 'idle_pending', error: '轮换后本人尚未确认在目标空闲，保留行军记录' });
+          return { status: 'idle_pending' };
+        }
+      }
     }
 
     this.save({ state: 'round_limit', finishReason: `本目标已达到本次 ${this.maxRoundsPerTarget} 轮上限` });
@@ -1328,6 +1396,7 @@ export class SaltTestRunner {
           }
           if (result.status === 'occupied') {
             completedTargets++;
+            if (completedTargets < this.maxTargets) this.yieldSlot(sessionRef, targetId, 'next-target');
             continue;
           }
           if (result.status === 'blocked' && result.reselectable && blockedReselects < MAX_BLOCKED_RESELECTS) {
@@ -1406,6 +1475,12 @@ export class SaltTestRunner {
         const group = this.coordinator.getGroup(this.record.battlefieldId, this.record.legionId);
         const id = group.roleTargets.get(this.record.roleCodeId);
         if (id) this.coordinator.releaseTarget(this.record.battlefieldId, this.record.legionId, id, this.record.roleCodeId);
+      }
+      if (this.record) {
+        this.batch.batchFinished = true;
+        this.onUpdate(this.reportRow());
+        this.diagnostic?.record('account.batch.finished', { ...this.batch, state: this.record.state,
+          batchHandledCount: this.handledThisRun.size, batchOccupiedCount: this.capturesThisRun.size });
       }
     }
   }
@@ -1500,7 +1575,8 @@ export async function runSaltTestBatch(runners, signal, options = {}) {
       runner.batchDiscovered = true;
       eligible.add(runner);
     }
-    const results = await Promise.allSettled(runners.filter(runner => eligible.has(runner)).map(runner => runner.run()));
+    // Keep recovery first, then the already shuffled and persisted allocation order.
+    const results = await Promise.allSettled([...eligible].map(runner => runner.run()));
     const failed = results.find(result => result.status === 'rejected');
     if (failed) throw failed.reason;
   }

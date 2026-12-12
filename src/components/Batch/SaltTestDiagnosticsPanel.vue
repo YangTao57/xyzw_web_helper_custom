@@ -16,7 +16,7 @@
       </n-button>
     </div>
     <p class="salt-test-diagnostics-note">
-      每批持续记录至结束，本机保留最近 5 批。活动结束后可直接导出 JSON，V8 记录首次目标分配、单点并发峰值、本人结算及未决冻结经过。
+      每批持续记录至结束，本机保留最近 5 批。活动结束后可直接导出 JSON，V8 P2 记录分配、连接排队与轮换、个人命中、同团占领和未决冻结。
     </p>
     <p v-if="selectedStatus" class="salt-test-diagnostics-note">
       所选批次：{{ selectedStatus.accountCount }} 个账号，已记录 {{ selectedStatus.eventCount }} 条（事件数据约 {{ ((selectedStatus.bytes || 0) / 1048576).toFixed(1) }} MiB），{{ selectedStatus.finishedAt ? '已结束' : '未结束/运行中' }}。

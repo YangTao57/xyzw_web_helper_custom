@@ -2,7 +2,7 @@ import {
   ATTACK_INTERVAL_MS,
   MIN_MARCH_MS,
   NAVIGATION_VERSION,
-  SALT_TEST_LABELS,
+  saltTestRowLabel,
   saltTestResult,
   createSaltTestRecordStore,
   pick,
@@ -17,13 +17,29 @@ import { SALT_TEST_DIAGNOSTIC_VERSION, startSaltTestDiagnostic } from '../saltTe
 // 同时通过跨标签锁与原盐场参与一次批次锁互斥，确保两模块不能同时操作同一战场中的同一角色。
 
 // Queue only this batch's callers; reserve from the same global slots used by other tasks.
-export function createSaltTestSlotQueue(slots, limit, releaseSlot) {
+export function createSaltTestSlotQueue(slots, limit, releaseSlot, now = Date.now) {
   const tickets = [];
   let timer;
+  // Recovery first. After two normal attack intervals, keep FIFO order even
+  // when fresh low-count callers keep joining the queue.
+  function takeNext() {
+    const at = now();
+    const rank = t => t.pending ? 0
+      : at - t.since >= 2 * ATTACK_INTERVAL_MS ? 1
+        : t.arrival && !t.hits ? 2 : 3;
+    let best = 0;
+    for (let i = 1; i < tickets.length; i++) {
+      const a = tickets[i], b = tickets[best];
+      const priority = rank(a) - rank(b);
+      if (priority < 0 || (priority === 0 && rank(a) >= 2
+        && (a.hits - b.hits || a.targetHits - b.targetHits) < 0)) best = i;
+    }
+    return tickets.splice(best, 1)[0];
+  }
   function drain() {
     clearTimeout(timer);
     while (tickets.length && slots.active < Math.max(1, Number(limit()) || 1)) {
-      const ticket = tickets.shift();
+      const ticket = takeNext();
       ticket.signal.removeEventListener('abort', ticket.cancel);
       if (ticket.signal.aborted) { ticket.reject(abortError()); continue; }
       if (slots.reserve && !slots.reserve(ticket.id)) { ticket.reject(new Error('账号连接名额已被占用')); continue; }
@@ -33,10 +49,11 @@ export function createSaltTestSlotQueue(slots, limit, releaseSlot) {
     if (tickets.length) timer = setTimeout(drain, 250); // another task may release without notifying us
   }
   return {
-    acquire(id, signal) {
+    get waiting() { return tickets.length; },
+    acquire(id, signal, { pending = false, arrival = false, hits = 0, targetHits = 0 } = {}) {
       if (signal.aborted) return Promise.reject(abortError());
       return new Promise((resolve, reject) => {
-        const ticket = { id, resolve, reject, signal, cancel() {
+        const ticket = { id, resolve, reject, signal, pending, arrival, hits, targetHits, since: now(), cancel() {
           const index = tickets.indexOf(ticket);
           if (index >= 0) tickets.splice(index, 1);
           reject(abortError());
@@ -81,12 +98,12 @@ export function createTasksSaltTest(deps) {
   const stopSaltTest = () => controller?.abort();
   const isSaltTestRunning = () => controller !== null;
 
-  async function connect(tokenId, signal, expectedRoleId) {
+  async function connect(tokenId, signal, expectedRoleId, priority = {}) {
     let ownedMain = false;
     let slot = false;
     let session = null;
     const trace = accountDiagnostics.get(tokenId)?.scope({ sessionId: ++sessionNumber });
-    trace?.record('account.connect.start', {});
+    trace?.record('account.connect.start', { ...priority, waiting: slots.waiting });
     const cleanup = () => {
       session?.close();
       session = null;
@@ -95,10 +112,11 @@ export function createTasksSaltTest(deps) {
     };
     try {
       const queuedAt = Date.now();
-      await slots.acquire(tokenId, signal);
+      await slots.acquire(tokenId, signal, priority);
       slot = true;
       if (signal.aborted) throw abortError();
-      trace?.record('account.slot.acquired', { queueMs: Date.now() - queuedAt, active: connectionQueue.active });
+      trace?.record('account.slot.acquired', { queueMs: Date.now() - queuedAt, active: connectionQueue.active,
+        waiting: slots.waiting, ...priority });
       let account = tokens.value.find(t => t.id === tokenId);
       if (!account) throw new Error('账号已删除');
       if (tokenStore.getWebSocketStatus(tokenId) !== 'connected') {
@@ -173,6 +191,7 @@ export function createTasksSaltTest(deps) {
 
           diagnostic = startSaltTestDiagnostic(accounts, {
             maxActive: batchSettings.maxActive,
+            slotPolicy: 'settlement-rotation-v2',
             connectionTimeout: batchSettings.connectionTimeout,
             minMarchMs: MIN_MARCH_MS,
             acceleratedCheckMs: 60000,
@@ -189,7 +208,7 @@ export function createTasksSaltTest(deps) {
           let coordinator = null;
           shouldStop.value = false;
           isRunning.value = true;
-          log('批次', `启动盐场测试（版本 ${SALT_TEST_DIAGNOSTIC_VERSION}）；逐号登记后统一分配，同级均衡、按据点 HP 并发；个人冷却 6s，行军最多加速 1/2 次`);
+          log('批次', `启动盐场测试 ${SALT_TEST_DIAGNOSTIC_VERSION} P2，同级均衡分配，结算后轮换连接，按据点 HP 并发，个人冷却 6s`);
 
           try {
             saltTestRows.value = ids.map(tokenId => ({ tokenId, state: 'pending', attempts: 0, attackRound: 0 }));
@@ -199,12 +218,14 @@ export function createTasksSaltTest(deps) {
             const update = record => {
               const index = saltTestRows.value.findIndex(row => row.tokenId === record.tokenId);
               if (index >= 0) saltTestRows.value[index] = { ...record };
-              statusRef.value[record.tokenId] = saltTestResult(record).status;
+              const { status } = saltTestResult(record);
+              statusRef.value[record.tokenId] = status;
 
-              const detail = `${SALT_TEST_LABELS[record.state] || record.state}`
+              const detail = saltTestRowLabel(record)
                 + `${record.legionId != null ? `；军团 ${record.legionId}` : ''}`
                 + `${record.target ? `；目标 ${record.target.buildingId}` : ''}`
-                + `${record.attackRound ? `；发攻请求 ${record.attackRound} 次` : ''}`
+                + `；本批发攻 ${record.batchRequestCount || 0} 次，个人命中 ${record.batchHitCount || 0} 次`
+                + (record.batchRecoveredHits ? `，核销旧攻击 ${record.batchRecoveredHits} 次` : '')
                 + `${record.occupiedTargets?.length ? `；本批新增 ${record.batchOccupiedCount || 0}、账号累计 ${record.occupiedTargets.length} 个` : ''}`
                 + `${record.error || record.finishReason ? `；${record.error || record.finishReason}` : ''}`;
 
@@ -212,7 +233,8 @@ export function createTasksSaltTest(deps) {
                 log(
                   record.tokenId,
                   detail,
-                  record.state === 'occupied' ? 'success' : record.error ? 'warning' : 'info',
+                  status === 'completed' ? 'success'
+                    : record.error || ['warning', 'partial', 'failed'].includes(status) ? 'warning' : 'info',
                 );
                 lastMessages.set(record.tokenId, detail);
               }
@@ -224,6 +246,7 @@ export function createTasksSaltTest(deps) {
               tokenId,
               records,
               connect,
+              slotQueue: slots,
               signal,
               coordinator,
               onUpdate: update,
@@ -244,7 +267,10 @@ export function createTasksSaltTest(deps) {
                   row.state = signal.aborted ? 'stopped' : 'failed';
                   row.error = row.error || batchError || (signal.aborted ? '盐场测试已停止' : '盐场测试未返回终态');
                 }
-                statusRef.value[row.tokenId] = saltTestResult(row).status;
+                row.batchFinished = true;
+                row.resultStatus = saltTestResult(row).status;
+                row.resultLabel = saltTestRowLabel(row);
+                statusRef.value[row.tokenId] = row.resultStatus;
               }
               const legionSummary = coordinator?.summarize?.() || {};
               await diagnostic.finish(
@@ -255,7 +281,13 @@ export function createTasksSaltTest(deps) {
               const added = groups.reduce((sum, g) => sum + g.batchOccupiedCount, 0);
               const peak = Math.max(0, ...groups.flatMap(g => g.targets.map(t => t.peakInFlight)));
               const total = groups.reduce((sum, g) => sum + g.occupiedTargets.length, 0);
-              log('批次', `盐场测试结束：本批新增占领 ${added} 个；相关战场军团累计确认 ${total} 个；单点在途峰值 ${peak}`);
+              const rows = saltTestRows.value;
+              const participants = rows.filter(row => row.batchHitCount > 0).length;
+              const hits = rows.reduce((sum, row) => sum + (row.batchHitCount || 0), 0);
+              const observedOnly = rows.filter(row => row.state === 'occupied' && !row.batchHitCount).length;
+              log('批次', `盐场测试结束，本批个人命中 ${participants}/${rows.length} 号，共 ${hits} 次，已占领但无本批命中 ${observedOnly} 号`
+                + `，本批新增占领 ${added} 个，军团累计确认 ${total} 个，单点在途峰值 ${peak}`,
+                observedOnly ? 'warning' : 'info');
             } finally {
               activeController.abort();
               controller = null;

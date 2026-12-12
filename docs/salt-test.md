@@ -2,6 +2,23 @@
 
 运行入口为「批量日常 → 副本 → 盐场测试」，自建定时任务调用同一个 `batchSaltTest`。开发基线为 main `8d77a16249e84ec9eeef4d79dab02c72b8d01f42`，诊断版本为 `SALT_TEST_V8_20261207`。原「盐场参与一次」与本入口共用跨标签互斥锁。自动周计划沿用已取消盐场的配置。
 
+## 12 月 12 日 P2 连接轮换与个人结果
+
+当前补丁为 `SALT_TEST_V8_20261212_P2`，增量输入为 main `d67c72af030556c8185cfaa370483e7adfb585bc`。安装与恢复见 [项目维护流程](MAINTENANCE.md)。诊断格式仍为 V8，核对导出中的 `patchVersion` 和 `sourceBaseline`。
+
+- 全部首次分配保存后，恢复任务先进入执行队列，新分配沿用洗牌后的分配顺序。连接槽受原 `maxActive` 限制。未决优先，其次按入队次序处理已等满 12 秒的请求，再优先处理已到复查时刻且本批零命中的角色。其余以本批命中少、当前点命中少、先入队为序。复查时刻只影响排队，实际到达由本人快照确认。
+- 个人结算落盘并释放攻击许可后，若还有人排队，先释放连接再等待剩余冷却。冷却已经结束时也轮换。继续选点前再检查一次排队情况。无人等待时沿用原短冷却处理。仍在核验攻击、加速、行军意图或占领，以及目标被冻结时，不触发主动轮换。
+- 重连后重新核对本人、军团、战场和存活状态，只有目标一致、到点空闲、归属和 HP 许可仍满足时才续攻。轮换不清空未决，不重置轮数。到点状态异常时暂停，保留原行军记录。
+- `occupied` 保存据点进度。只有本批新发攻的个人命中才能使占领终态显示完成。旧攻击核销、发攻未命中、纯观察占领分别提示。死亡、未决、受阻或停止保留各自终态。观察己方占领也消耗处理目标名额，默认每号最多 5 个。计数仅用于本次运行，刷新后按新批次重新统计。
+
+| 诊断项 | 如何核对 |
+| --- | --- |
+| `account.slot.acquired`、`account.slot.yield` | 对比 `queueMs`、`active`、`waiting`，查看交接原因 `settled` 或 `next-target` 和剩余 `cooldownMs`。交接只记录主动释放，不含每次正常关闭。 |
+| `account.batch.finished`、`results` | `batchRequestCount` 是发攻尝试，`batchHitCount` 是本批新命中，`batchRecoveredHits` 是旧攻击补核命中。回执单看 `occupation.attack.accepted`，本人结算看 `occupation.attack.settled`。登记阶段已停止的账号以最终结果为准。 |
+| 目标进度 | `batchObservedCount` 记录队友占领观察事件，可能包含本人此前打过的点。`batchHandledCount` 统计处理过的点，`batchOccupiedCount` 记录本批新增记账，`batchYieldCount` 记录主动交接次数。军团占领仍按目标去重。 |
+
+离线验证采用虚拟时钟和合成回包。单点 30 HP 分别模拟 5 秒与 6.1 秒结算，15 号共用 3 槽，各号均结算 2 次。五轮场景从首点开始，后续错峰，末轮分为三个目标。280 次命中分布为每号 18～19 次。真实重连延时、其他成员参战或剩余 HP 不足均可改变分布。活动验收见 [TODO-025](TODO.md#todo-025)。
+
 ## 正常流程与中断恢复
 
 | 阶段 | 发送条件与恢复方式 |
@@ -55,9 +72,11 @@
 | 同点并发 | 对齐同点不同角色的 `occupation.attack.permit.granted`、`occupation.attack.accepted`、`occupation.attack.settled`、`occupation.attack.permit.released`；前一轮尚未结算时应能发出后一人的请求。`peakInFlight` 受 HP、可用账号及连接槽共同约束。 |
 | 保护 | HP=1 时在途峰值最多 1；0 或未知时后续新攻击为 0。`freeze` 至最后一个 `freeze.cleared` 之间不得新增许可。核对各角色自己的 `round`、`requestAt`、`settledAt`、`aBBefore/aBAfter` 与断线前的已存意图。 |
 | 结束与连接 | 区分服务器明确拒绝、回执不明和角色死亡。检查每次停止后的连接释放及后续账号能否取得槽位。对照 `legionGroups` 的逐目标统计及占领去重。 |
-| P1 队友与删除记录 | 核对 `patchVersion=SALT_TEST_V8_20261207_P1`。按目标与角色关联 `occupation.teammate.settlement.wait`、`occupation.teammate.capture.observed` 及原发攻人的结算。共享图的 `highestServerVersion` 应保持单调，`retainedDeletions` 给出本帧试图恢复但仍维持删除的据点。 |
+| P1 队友与删除记录 | P2 保留 P1 检查。按目标与角色关联 `occupation.teammate.settlement.wait`、`occupation.teammate.capture.observed` 及原发攻人的结算。共享图的 `highestServerVersion` 应保持单调，`retainedDeletions` 给出本帧试图恢复但仍维持删除的据点。 |
 
-一键补丁为 `patch_salt_test_v8_20261207.py`。从上述 main 输入提交运行 `--check`、`--apply`。`--rollback` 使用本次安装前保存的原始字节。默认备份在 `_patch_backups/SALT_TEST_V8_20261207/`。备份含安装脚本副本、脚本 SHA-256、各文件原始字节及前后指纹。保留至验收结束。
+### 历史版本安装记录
+
+V8 初版补丁为 `patch_salt_test_v8_20261207.py`。从上述 main 输入提交运行 `--check`、`--apply`。`--rollback` 使用本次安装前保存的原始字节。默认备份在 `_patch_backups/SALT_TEST_V8_20261207/`。备份含安装脚本副本、脚本 SHA-256、各文件原始字节及前后指纹。保留至验收结束。
 
 已提交 V8 的 main `38d5fd7842014089b137b5792a55ea4541cf4ce5` 使用增量补丁 `patch_salt_test_v8_p1_20261207.py`。同样支持 `--check`、`--apply`、`--rollback`，备份位于 `_patch_backups/SALT_TEST_V8_20261207_P1/`。导出的 JSON 保留 V8 的 `diagnosticVersion`，另列 `patchVersion` 和本次输入提交。
 

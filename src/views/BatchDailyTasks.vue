@@ -18,13 +18,14 @@
 
         <SaltDiagnosticsPanel />
         <n-card v-if="saltTestRows.length" title="盐场测试（自动占领）" size="small" style="margin-bottom: 12px">
-          <p>独立盐场测试模块：支持加速行军、连续攻击（默认6秒间隔）、HP归零占领确认、他团驻守拦截、死亡停号与多军团独立调度。不影响“盐场参与一次”。</p>
+          <p>V8 P2 · 本批有个人命中的账号 {{ saltTestRows.filter(row => row.batchHitCount > 0).length }} / {{ saltTestRows.length }}。有账号排队时，个人结算后轮换连接。仅观察到本团占领会单独提示。</p>
           <div v-for="row in saltTestRows" :key="row.tokenId" style="margin-bottom: 6px; overflow-wrap: anywhere">
             {{ tokens.find(t => t.id === row.tokenId)?.name || row.tokenId }}：
-            {{ SALT_TEST_LABELS[row.state] || row.state }}
+            <n-text :type="row.resultStatus === 'warning' ? 'warning' : undefined">{{ saltTestRowLabel(row) }}</n-text>
             <span v-if="row.legionId != null"> · 军团 {{ row.legionId }}</span>
             <span v-if="row.target"> · 目标 {{ row.target.buildingId }}</span>
-            <span v-if="row.attackRound"> · 发攻请求 {{ row.attackRound }} 次</span>
+            <span> · 本批发攻 {{ row.batchRequestCount || 0 }} 次，个人命中 {{ row.batchHitCount || 0 }} 次，轮换 {{ row.batchYieldCount || 0 }} 次</span>
+            <span v-if="row.batchRecoveredHits"> · 另核销旧攻击 {{ row.batchRecoveredHits }} 次</span>
             <span v-if="row.occupiedTargets?.length"> · 本批新增 {{ row.batchOccupiedCount || 0 }} 个，账号累计 {{ row.occupiedTargets.length }} 个</span>
             <span v-if="row.error || row.finishReason"> · {{ row.error || row.finishReason }}</span>
           </div>
@@ -3003,7 +3004,7 @@ import { createPackJournal } from "@/utils/batch/backpackOpen.js";
 import { batchOpenBackpack } from "@/utils/batch/tasksBackpackOpen.js";
 import AutoWeeklyPanel from "@/components/Batch/AutoWeeklyPanel.vue";
 import SaltDiagnosticsPanel from "@/components/Batch/SaltDiagnosticsPanel.vue";
-import { SALT_TEST_LABELS } from "@/utils/saltTest/model.js";
+import { saltTestRowLabel } from "@/utils/saltTest/model.js";
 import SaltTestDiagnosticsPanel from "@/components/Batch/SaltTestDiagnosticsPanel.vue";
 import { getActivityCycle, getGameNow, isAutoTaskOpen } from "@/utils/autoSchedule/activityCycle.js";
 import { getVerificationMetadata } from "@/utils/batch/taskResult.js";

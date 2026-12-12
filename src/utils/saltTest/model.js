@@ -80,30 +80,49 @@ export const SALT_TEST_LABELS = {
   stopped: '已停止',
 };
 
+// Keep the durable occupied state for target recovery. Only this run's personal
+// evidence can complete a participant; capture credits are group bookkeeping.
+export function saltTestRowLabel(row) {
+  if (row.state !== 'occupied') return SALT_TEST_LABELS[row.state] || row.state;
+  if (row.batchFinished === false) return '核对本团占领进度';
+  if (row.batchHitCount > 0) return '本人已参战，本团已占领';
+  if (row.batchRecoveredHits > 0) return '已核销旧攻击，本批无新增个人命中';
+  if (row.batchRequestCount > 0) return '已发攻，本批无个人命中证据';
+  return row.batchHitCount === 0 ? '仅观察本团占领，本批零攻击' : '本团已占领，缺少本批个人结算证据';
+}
+
 export function saltTestResult(row) {
   const progress = row.batchOccupiedCount || 0;
   const total = row.occupiedTargets?.length || 0;
-  const reason = row.error || row.finishReason || SALT_TEST_LABELS[row.state];
+  const hasHit = row.batchHitCount > 0;
+  const hasProgress = row.batchHitCount == null ? progress > 0 : hasHit;
+  const label = saltTestRowLabel(row);
+  const reason = row.state === 'occupied' ? label : row.error || row.finishReason || label;
   let status;
   switch (row.state) {
-    case 'occupied': status = 'completed'; break;
+    case 'occupied': status = row.batchFinished === false ? 'running' : hasHit ? 'completed' : 'warning'; break;
     case 'stopped': status = 'stopped'; break;
     case 'no_target':
-    case 'ended': status = progress ? 'completed' : 'skipped'; break;
+    case 'ended': status = hasHit ? 'completed' : 'skipped'; break;
     case 'teammate_pending':
     case 'idle_pending':
     case 'attack_unknown':
     case 'occupation_pending':
-    case 'round_limit': status = progress ? 'partial' : 'warning'; break;
+    case 'round_limit': status = hasProgress ? 'partial' : 'warning'; break;
     case 'dead':
     case 'blocked':
-    case 'failed': status = progress ? 'partial' : 'failed'; break;
+    case 'failed': status = hasProgress ? 'partial' : 'failed'; break;
     default: status = 'running';
   }
   const needsReview = ['attack_unknown', 'occupation_pending'].includes(row.state);
   return { tokenId: row.tokenId, status, verificationRequired: needsReview,
     verificationDetails: needsReview && reason ? [reason] : [],
-    details: [`本批新增占领 ${progress}，账号累计 ${total}`, reason].filter(Boolean),
+    details: [
+      row.batchHitCount != null && `本批发攻 ${row.batchRequestCount || 0} 次，个人命中 ${row.batchHitCount} 次，轮换 ${row.batchYieldCount || 0} 次`,
+      row.batchRecoveredHits > 0 && `另核销旧攻击 ${row.batchRecoveredHits} 次`,
+      `本批新增占领 ${progress}，账号累计 ${total}`, reason,
+      row.state === 'occupied' && (row.error || row.finishReason),
+    ].filter(Boolean),
     exceptions: ['partial', 'failed', 'warning'].includes(status) && reason ? [reason] : [] };
 }
 
