@@ -1943,3 +1943,11 @@ Git允许f103f76ad34f306f24f791462e50764ea6eecef0及其后续提交；最终以�
 兼容策略：自建定时内部任务键保留 batchPhoenixPrayer，UI 按钮与下拉项统一显示「巧龙寻宝」，用户既有定时无需重建；不加入普通日常自动链或自动周计划。
 验证：新增 test/dragonTreasure.test.js（13 组用例覆盖 31 项场景）及脱敏夹具 test/fixtures/dragon-treasure-live-20261211.json；专项 dragon-treasure、全量离线回归、maintenance:check、Vite 生产构建及 pnpm verify 通过。
 未验证事项：501/502/503 三个 BIN 已核实存在，但当前沙箱外联策略禁止连接游戏服，未执行真实账号读写；累计135/136低于11抽门槛、0/50进度含义、免费商品限购周期、每日103-105与周期143-159精确阈值及跨日边界见 TODO-013。不提交、不推送、不部署。
+
+[2026-12-12] DRAGON_TREASURE_DAILY10_20261212  巧龙寻宝每日十抽
+输入 main 3573cd663156d63c7e4fe74f5c6280dba56e5a32。运行文件仅 src/utils/batch/dragonTreasure.js。用 103/104/105 核对今日抽数，142 核对累计。前六天补至 10，领免费返券后再查余额。加强跨日未决、独立核销与同日防重，批量入口只输出一条汇总。保留 batchPhoenixPrayer、原定时和周计划边界。
+测试见 test/dragonTreasure.test.js 与 test/fixtures/dragon-treasure-day2-20261212.json。三号只读，两号今日 0→10、累计 11→21、余 4 券，各复跑一次均零写。专项 25、定时 93、全量 783、维护检查和生产构建通过。第 3 天起的供券、低档精确门槛、50 进度变化、未知高档、第 7 天和兑换仍待核验，见 docs/TODO.md 中的 TODO-013。未推送或部署。
+
+[2026-12-12] DRAGON_TREASURE_REWARDS20_20261212  巧龙寻宝累计 20 抽补领
+输入 main 3573cd663156d63c7e4fe74f5c6280dba56e5a32 + DRAGON_TREASURE_DAILY10_20261212。运行文件仅 src/utils/batch/dragonTreasure.js。累计达到 20 时检查祈愿进度档 137/138、战令任务 261211143 和由此新增的免费通行证奖励。保留角色、周期未决和独立核销。当日已抽满只补领奖，未核实更高档不试领。
+实服在累计 20 时手领对照，另一已抽满角色累计 21 时自动补领，余券 4→8，重连复跑零业务写。样本见 test/fixtures/dragon-treasure-20-20261212.json。专项 35 组、定时 93 项、全量 793 项及生产构建通过。未推送或部署，后续见 TODO-013。

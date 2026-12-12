@@ -1,0 +1,174 @@
+{
+  "provenance": "2026-12-12 实服独立查询的脱敏投影。before / after 为同一测试角色在新执行器运行前后，afterEarlyClaims 为另一测试角色在旧版领取两项任务和通行证之后。两号初态与终态所列字段一致。省略身份、认证信息、签到时间戳和随机抽奖内容。",
+  "before": {
+    "tickets": 9,
+    "points": 3300,
+    "slots": [
+      "1"
+    ],
+    "free": 1,
+    "day": 1797004800,
+    "daily": [
+      0,
+      0,
+      0
+    ],
+    "period": 11,
+    "total": 11,
+    "frag": 11,
+    "claimed": [
+      "261211142"
+    ],
+    "pass": {
+      "1331": 1,
+      "1332": 1,
+      "1333": 1
+    }
+  },
+  "afterEarlyClaims": {
+    "tickets": 11,
+    "points": 4300,
+    "slots": [
+      "1",
+      "2"
+    ],
+    "free": 1,
+    "day": 1797004800,
+    "daily": [
+      0,
+      0,
+      0
+    ],
+    "period": 11,
+    "total": 11,
+    "frag": 11,
+    "claimed": [
+      "261211101",
+      "261211102",
+      "261211142"
+    ],
+    "pass": {
+      "1331": 1,
+      "1332": 1,
+      "1333": 1,
+      "1334": 1
+    }
+  },
+  "after": {
+    "tickets": 4,
+    "points": 5800,
+    "slots": [
+      "1",
+      "2"
+    ],
+    "free": 1,
+    "day": 1797004800,
+    "daily": [
+      10,
+      10,
+      10
+    ],
+    "period": 21,
+    "total": 21,
+    "frag": 21,
+    "claimed": [
+      "261211101",
+      "261211102",
+      "261211103",
+      "261211104",
+      "261211105",
+      "261211142"
+    ],
+    "pass": {
+      "1331": 1,
+      "1332": 1,
+      "1333": 1,
+      "1334": 1,
+      "1335": 1
+    }
+  },
+  "passReward": [
+    [
+      {
+        "type": 3,
+        "itemId": 5299,
+        "value": 2
+      }
+    ],
+    [
+      {
+        "type": 3,
+        "itemId": 5299,
+        "value": 3
+      },
+      {
+        "type": 3,
+        "itemId": 37011,
+        "value": 1
+      }
+    ]
+  ],
+  "writes": [
+    {
+      "cmd": "activity_claimsignreward",
+      "body": {
+        "activityId": 2612115,
+        "patchDay": 0
+      }
+    },
+    {
+      "cmd": "activity_warordertaskclaim",
+      "body": {
+        "actId": 2612111,
+        "missionId": 261211101
+      }
+    },
+    {
+      "cmd": "activity_warordertaskclaim",
+      "body": {
+        "actId": 2612111,
+        "missionId": 261211102
+      }
+    },
+    {
+      "cmd": "activity_warorderrewardclaim",
+      "body": {
+        "actId": 2612111
+      }
+    },
+    {
+      "cmd": "activity_lottery",
+      "body": {
+        "times": 10
+      }
+    },
+    {
+      "cmd": "activity_warordertaskclaim",
+      "body": {
+        "actId": 2612111,
+        "missionId": 261211103
+      }
+    },
+    {
+      "cmd": "activity_warordertaskclaim",
+      "body": {
+        "actId": 2612111,
+        "missionId": 261211104
+      }
+    },
+    {
+      "cmd": "activity_warordertaskclaim",
+      "body": {
+        "actId": 2612111,
+        "missionId": 261211105
+      }
+    },
+    {
+      "cmd": "activity_warorderrewardclaim",
+      "body": {
+        "actId": 2612111
+      }
+    }
+  ],
+  "repeatBusinessWrites": 0
+}

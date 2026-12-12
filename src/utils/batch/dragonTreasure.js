@@ -15,20 +15,27 @@ export const DRAGON_TREASURE_CONFIG = Object.freeze({
   arenaTarget: 1,
   saltMissionId: 261211141,
   loginMissionId: 261211101,
-  // 261211101 为登录（1次），261211103/104/105 在11抽实测中已验证可领取，低于11抽的精确门槛待核验
+  // 10 是统一验证过的领取点，不推断每项最低领取条件。
+  dailyDrawTarget: 10,
+  dailyDrawMissions: Object.freeze([261211103, 261211104, 261211105]),
+  firstDay: "261211",
+  lastDailyDay: "261216",
+  lastDay: "261217",
   verifiedDailyMissions: Object.freeze([
     [261211101, 1],
-    [261211103, 11],
-    [261211104, 11],
-    [261211105, 11],
+    [261211103, 10],
+    [261211104, 10],
+    [261211105, 10],
   ]),
-  unknownPeriodMissionMin: 261211143,
+  unknownPeriodMissionMin: 261211144,
   unknownPeriodMissionMax: 261211159,
-  // 135/136 在累计11抽时已实测领取成功；低于11抽的精确解锁门槛待核验
+  // 同一角色累计 20 时在游戏内手动领取前后独立比对。20 是已确认可领点，不外推最低条件。
+  period20MissionId: 261211143,
+  cumulative20Ids: Object.freeze([137, 138]),
+  // 旧档的可领点不变。
   cumulativeIds: Object.freeze([135, 136]),
-  verifiedCumulativeThreshold: 11,
-  verifiedDrawCap: 11,
-  maxDrawRequests: 20,
+  verifiedCumulativeThreshold: 10,
+  maxDrawRequests: 10,
   storagePrefix: "xyzw_dragon_treasure_2612111",
 });
 
@@ -38,7 +45,12 @@ const FREE_GOODS_ACT = DRAGON_TREASURE_CONFIG.freeGoodsActId;
 const FREE_GOODS_ID = DRAGON_TREASURE_CONFIG.freeGoodsId;
 const TICKET = DRAGON_TREASURE_CONFIG.ticketItemId;
 const PERIOD_DRAW_MISSION = DRAGON_TREASURE_CONFIG.periodDrawMissionId;
+const PERIOD_20 = DRAGON_TREASURE_CONFIG.period20MissionId;
+const TIERS_20 = DRAGON_TREASURE_CONFIG.cumulative20Ids;
+const ALL_TIERS = Object.freeze([...DRAGON_TREASURE_CONFIG.cumulativeIds, ...TIERS_20]);
 const ARENA_MISSION = DRAGON_TREASURE_CONFIG.arenaMissionId;
+const DAILY_TARGET = DRAGON_TREASURE_CONFIG.dailyDrawTarget;
+const DAILY_DRAW_IDS = DRAGON_TREASURE_CONFIG.dailyDrawMissions;
 
 const nat = (v) => Number.isSafeInteger(v) && v >= 0;
 const isPlainObject = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
@@ -80,34 +92,38 @@ function isExplicitServerReject(error, cmd) {
   return Boolean(error && Number.isInteger(error.code) && error.code > 0 && error.requestCmd === cmd);
 }
 
-/**
- * 根据服务器当前累计祈愿数与 5299 道具库存规划下一笔抽奖次数（仅返回 0 / 1 / 10）。
- * - 严格限制在已核验样本目标（11 抽）以内；超过 11 抽时保守停止，不盲目清空背包。
- * - 0 抽且库存 >= 11 时，先单抽 1 次再十连 1 次（与实测流程一致：1 + 10 = 11）。
- * - 0 抽且恰好 10 张时，直接十连 1 次达到周期任务 261211142（10 抽）。
- * - 1 抽且库存 >= 10 时，十连 1 次达到 11 抽。
- * - 其余未达 10 抽或未达 11 抽（且 135/136 未领完）时使用单抽，避免越过已核验上限。
- */
-export function planNextDraw(lotteryTotal, tickets, claimed = {}) {
-  requireState(nat(lotteryTotal) && nat(tickets), "累计祈愿次数或活动道具数量无效");
-  requireState(isPlainObject(claimed), "累计奖励状态无效");
-  if (tickets === 0)
-    return 0;
+// 只使用当天已抽数（包含手动抽取）。累计数、累计领奖状态都不能替代它。
+export function planNextDraw(todayDraws, tickets) {
+  requireState(nat(todayDraws) && nat(tickets), "今日祈愿次数或活动道具数量无效");
+  const allowed = Math.min(tickets, Math.max(0, DAILY_TARGET - todayDraws));
+  return allowed >= 10 ? 10 : allowed > 0 ? 1 : 0;
+}
 
-  const bothMilestonesClaimed = claimed[135] === true && claimed[136] === true;
-  const target = bothMilestonesClaimed
-    ? DRAGON_TREASURE_CONFIG.periodDrawTarget
-    : DRAGON_TREASURE_CONFIG.verifiedDrawCap;
+function readDrawProgress(war, lottery) {
+  const counts = DAILY_DRAW_IDS.map((id) => war.complete[id]);
+  const today = counts[0];
+  requireState(counts.every((n) => nat(n) && n === today), "今日祈愿进度缺失或不一致（103/104/105），停止消费");
+  requireState(
+    war.complete[PERIOD_DRAW_MISSION] === lottery.total && today <= lottery.total,
+    "战令周期任务 142、今日进度与累计 lotteryNum 不一致，停止消费",
+  );
+  requireState(
+    today > 0 || !DAILY_DRAW_IDS.some((id) => assertTaskClaimedBool(war, id)),
+    "今日祈愿为零但已有抽奖任务领取记录，停止消费",
+  );
+  requireState(lottery.total > 0 || (lottery.fragProgress === 0 && !Object.values(lottery.claimed).includes(true)
+    && !assertTaskClaimedBool(war, PERIOD_DRAW_MISSION)), "累计祈愿次数为零但有关联进度，停止消费");
+  return today;
+}
 
-  if (lotteryTotal >= target)
-    return 0;
-  if (lotteryTotal === 0 && tickets >= 11 && target >= 11)
-    return 1;
-  if (lotteryTotal === 0 && tickets === 10)
-    return 10;
-  if (lotteryTotal === 1 && tickets >= 10 && target >= 11)
-    return 10;
-  return 1;
+function confirmDraw(pending, size, today, lottery, tickets, sameDay) {
+  const legacy = pending.beforeDaily === undefined;
+  return pending.size === size && nat(pending.beforeTotal) && nat(pending.beforeTickets)
+    && pending.beforeTickets >= size && lottery.total === pending.beforeTotal + size
+    && tickets === pending.beforeTickets - size && nat(pending.beforeFrag)
+    && lottery.fragProgress === pending.beforeFrag + size
+    && (legacy || (nat(pending.beforeDaily) && pending.beforeDaily + size <= DAILY_TARGET
+      && (sameDay ? today === pending.beforeDaily + size : today === 0)));
 }
 
 function readTickets(role) {
@@ -130,6 +146,10 @@ function parseWarOrder(data, expectedDay) {
     "巧龙寻宝战令任务或奖励字段类型错误",
   );
   requireState(nat(war.dailyTime) && war.dailyTime > 0, "战令 dailyTime 无效");
+  requireState(Object.values(rewardClaimed).every(nat), "通行证已领档位类型异常");
+  for (const id of [...DAILY_DRAW_IDS, PERIOD_DRAW_MISSION, PERIOD_20, ARENA_MISSION, DRAGON_TREASURE_CONFIG.loginMissionId]) {
+    requireState(taskClaimed[id] === undefined || typeof taskClaimed[id] === "boolean", `任务 ${id} 的 taskClaimed 类型异常`);
+  }
   const serverDay = gameDateKey(war.dailyTime * 1000);
   requireState(serverDay === expectedDay, `战令所属服务器日（${serverDay}）与当前日（${expectedDay}）不一致`);
   return {
@@ -145,7 +165,7 @@ function parseLotteryInfo(data) {
   requireState(isPlainObject(info), "祈愿状态查询缺少 lotteryInfo");
   const total = info.lotteryNum === undefined ? 0 : info.lotteryNum;
   requireState(nat(total), "祈愿累计次数 lotteryNum 无效");
-  const fragProgress = info.fragProgress === undefined ? total : info.fragProgress;
+  const fragProgress = info.fragProgress === undefined && total === 0 ? 0 : info.fragProgress;
   requireState(nat(fragProgress), "祈愿进度 fragProgress 无效");
   const rawClaimedMap = info.cumulativeClaimedMap === undefined ? {} : info.cumulativeClaimedMap;
   requireState(isPlainObject(rawClaimedMap), "累计奖励状态 cumulativeClaimedMap 类型错误");
@@ -182,15 +202,8 @@ function extractFreeGoodsRecord(catalog) {
   const common = catalog?.commonActivityInfo;
   if (!isPlainObject(common))
     return null;
-  if (isPlainObject(common[FREE_GOODS_ACT]?.record)) {
-    return common[FREE_GOODS_ACT].record;
-  }
-  for (const info of Object.values(common)) {
-    if (isPlainObject(info?.record) && Object.hasOwn(info.record, FREE_GOODS_ID)) {
-      return info.record;
-    }
-  }
-  return null;
+  const record = common[FREE_GOODS_ACT]?.record;
+  return isPlainObject(record) ? record : null;
 }
 
 function isFreeGoodsClaimed(record) {
@@ -238,6 +251,10 @@ export async function runDragonTreasure({
   validateStorage(storage);
   const start = now();
   const day = gameDateKey(start);
+  if (day < DRAGON_TREASURE_CONFIG.firstDay || day > DRAGON_TREASURE_CONFIG.lastDay) {
+    onStatus("skipped");
+    return "不在本期活动日期范围，已跳过";
+  }
   const warnings = [];
   const addWarning = (msg) => {
     if (msg && !warnings.includes(msg))
@@ -276,13 +293,14 @@ export async function runDragonTreasure({
   const periodKey = `${baseKey}:period`;
   const signPendingKey = `${dayKey}:sign`;
   const freeGoodsPendingKey = `${dayKey}:freeGoods`;
-  const drawPendingKey = (size) => `${dayKey}:draw:${size}`;
+  const drawPendingKey = (size, date = day) => `${baseKey}:day:${date}:draw:${size}`;
   const arenaPendingKey = `${dayKey}:arena`;
   const dailyTaskPendingKey = (missionId) => `${dayKey}:task:${missionId}`;
   const periodTaskPendingKey = (missionId) => `${periodKey}:task:${missionId}`;
   const cumulativePendingKey = (id) => `${periodKey}:cumulative:${id}`;
   const passPendingKey = `${periodKey}:passReward`;
   const passRevisionKey = `${periodKey}:passRevision`;
+  const progressKey = `${periodKey}:drawProgress`;
 
   // 2. 只读预检：活动目录、战令与祈愿状态
   const readCatalog = async () => {
@@ -291,21 +309,77 @@ export async function runDragonTreasure({
     return catalog;
   };
   let catalog = await readCatalog();
-  if (!Object.hasOwn(catalog.warOrderActivityInfo, PASS)) {
+  if (!isPlainObject(catalog.warOrderActivityInfo[PASS])) {
     onStatus("skipped");
     log("活动未开放，已跳过");
     return "巧龙寻宝当前未开放，跳过";
   }
 
-  const getWar = async () => parseWarOrder(await call("activity_warorderget", { actId: PASS }), day);
-  const getLottery = async () => parseLotteryInfo(await call("activity_getlotteryinfo", {}));
+  let period20Seen = catalog.warOrderActivityInfo[PASS].taskClaimed?.[PERIOD_20] === true;
+  const getWar = async () => {
+    const next = parseWarOrder(await call("activity_warorderget", { actId: PASS }), day);
+    const claimed = assertTaskClaimedBool(next, PERIOD_20);
+    requireState(!period20Seen || claimed, "20 抽周期任务领取记录回退，已停止后续操作");
+    period20Seen = claimed;
+    return next;
+  };
+  let lastLottery;
+  async function getLottery() {
+    const next = parseLotteryInfo(await call("activity_getlotteryinfo", {}));
+    if (lastLottery) {
+      requireState(
+        next.total >= lastLottery.total
+        && ALL_TIERS.every((id) => !lastLottery.claimed[id] || next.claimed[id]),
+        "累计祈愿或已领档位回读不一致，已停止进一步操作",
+      );
+    }
+    lastLottery = next;
+    return next;
+  }
 
   let war = await getWar();
   let lottery = await getLottery();
+  let today;
+  const initialTotal = lottery.total;
+  const dailyMode = day <= DRAGON_TREASURE_CONFIG.lastDailyDay;
+
+  // 记住独立查询已确认的进度。相同服务器日不接受回退，跨日仍检查累计。
+  function checkProgress() {
+    const current = readDrawProgress(war, lottery);
+    requireState(day !== DRAGON_TREASURE_CONFIG.firstDay || current === lottery.total, "活动首日祈愿次数与累计不符，停止消费");
+    const last = readPending(storage, progressKey);
+    if (last) {
+      requireState(
+        nat(last.total) && nat(last.today) && last.today <= last.total
+        && typeof last.day === "string" && /^\d{6}$/.test(last.day)
+        && last.day >= DRAGON_TREASURE_CONFIG.firstDay && last.day <= day
+        && (last.day === day
+          ? current >= last.today && lottery.total - last.total === current - last.today
+          : lottery.total >= last.total + current),
+        "本次祈愿进度与已确认的日进度或累计不一致，停止消费",
+      );
+    }
+    today = current;
+  }
+
+  function rememberProgress() {
+    savePending(storage, progressKey, { day, total: lottery.total, today });
+  }
+
+  const refreshDrawState = async () => {
+    tickets = await readRoleTickets();
+    lottery = await getLottery();
+    war = await getWar();
+    check();
+    checkProgress();
+  };
+
+  checkProgress();
+  const initialToday = today;
   let signRecord = validateSignRecord(catalog.commonActivityInfo?.[SIGN]?.record);
   let freeGoodsRecord = extractFreeGoodsRecord(catalog);
 
-  log(`开始：活动状态已确认（5299 库存 ${tickets}，累计祈愿 ${lottery.total}）`);
+  log(`开始：活动状态已确认（5299 库存 ${tickets}，今日祈愿 ${today}/${DAILY_TARGET}，累计祈愿 ${lottery.total}）`);
 
   // 3. 核销已有未决记录（未确认则 fail closed，不新增写请求）
   const pendingSign = readPending(storage, signPendingKey);
@@ -316,26 +390,34 @@ export async function runDragonTreasure({
 
   const pendingFreeGoods = readPending(storage, freeGoodsPendingKey);
   if (pendingFreeGoods) {
-    requireState(isFreeGoodsClaimed(freeGoodsRecord) === true, "上次免费道具领取结果待核验，已停止重复请求");
+    requireState(isFreeGoodsClaimed(freeGoodsRecord) === true && nat(pendingFreeGoods.beforeTickets)
+      && tickets === pendingFreeGoods.beforeTickets + 1, "上次免费道具领取结果待核验，已停止重复请求");
     storage.removeItem(freeGoodsPendingKey);
   }
 
-  for (const size of [1, 10]) {
-    const pKey = drawPendingKey(size);
-    const pendingDraw = readPending(storage, pKey);
-    if (pendingDraw) {
-      requireState(
-        nat(pendingDraw.beforeTotal)
-        && pendingDraw.size === size
-        && lottery.total >= pendingDraw.beforeTotal + size
-        && (!nat(pendingDraw.beforeFrag) || lottery.fragProgress >= pendingDraw.beforeFrag + size),
-        `上次祈愿（times=${size}）结果待核验，已停止消费`,
-      );
-      storage.removeItem(pKey);
+  // 本期只有 7 个日键。旧版本的单抽、十连未决也须先核销，不允许换日绕过。
+  const unresolved = [];
+  for (let date = Number(DRAGON_TREASURE_CONFIG.firstDay); date <= Number(day); date++) {
+    for (const size of [1, 10]) {
+      const key = drawPendingKey(size, String(date));
+      const pending = readPending(storage, key);
+      if (pending)
+        unresolved.push({ key, pending, size, sameDay: String(date) === day });
     }
   }
+  requireState(unresolved.length <= 1, "存在多笔未决祈愿，已停止消费");
+  for (const { key, pending, size, sameDay } of unresolved) {
+    requireState(
+      confirmDraw(pending, size, today, lottery, tickets, sameDay),
+      `上次祈愿（times=${size}）结果待核验，已停止消费`,
+    );
+    rememberProgress();
+    storage.removeItem(key);
+  }
+  if (!unresolved.length)
+    rememberProgress();
 
-  for (const id of DRAGON_TREASURE_CONFIG.cumulativeIds) {
+  for (const id of ALL_TIERS) {
     const cKey = cumulativePendingKey(id);
     if (readPending(storage, cKey)) {
       requireState(lottery.claimed[id] === true, `上次累计奖励 ${id} 结果待核验，已停止重复请求`);
@@ -345,11 +427,12 @@ export async function runDragonTreasure({
 
   const allKnownMissionIds = [
     PERIOD_DRAW_MISSION,
+    PERIOD_20,
     ARENA_MISSION,
     ...DRAGON_TREASURE_CONFIG.verifiedDailyMissions.map(([id]) => id),
   ];
   for (const missionId of allKnownMissionIds) {
-    const tKey = missionId === PERIOD_DRAW_MISSION
+    const tKey = missionId === PERIOD_DRAW_MISSION || missionId === PERIOD_20
       ? periodTaskPendingKey(missionId)
       : dailyTaskPendingKey(missionId);
     if (readPending(storage, tKey)) {
@@ -371,6 +454,7 @@ export async function runDragonTreasure({
     );
     if (typeof pendingPass.revision === "string") {
       storage.setItem(passRevisionKey, pendingPass.revision);
+      requireState(storage.getItem(passRevisionKey) === pendingPass.revision, "通行证领取进度保存失败");
     }
     storage.removeItem(passPendingKey);
   }
@@ -384,35 +468,23 @@ export async function runDragonTreasure({
   } else if (!isSignedToday(signRecord, day)) {
     check();
     savePending(storage, signPendingKey, { activityId: SIGN, patchDay: 0, day, at: now() });
-    let signedOk = false;
     try {
-      const signResp = await call("activity_claimsignreward", { activityId: SIGN, patchDay: 0 });
-      const updatedRecord = validateSignRecord(signResp?.activity?.commonActivityInfo?.[SIGN]?.record);
-      if (updatedRecord && isSignedToday(updatedRecord, day)) {
-        signRecord = updatedRecord;
-        signedOk = true;
-      } else {
-        throw new Error("签到回包缺少当日记录");
-      }
+      await call("activity_claimsignreward", { activityId: SIGN, patchDay: 0 });
     } catch (error) {
       if (isExplicitServerReject(error, "activity_claimsignreward")) {
         storage.removeItem(signPendingKey);
         throw error;
       }
-      await readRoleTickets();
-      catalog = await readCatalog();
-      signRecord = validateSignRecord(catalog.commonActivityInfo?.[SIGN]?.record);
-      if (signRecord && isSignedToday(signRecord, day)) {
-        signedOk = true;
-      } else {
-        throw new Error(`签到结果待核验，已保留未决记录：${error.message}`);
-      }
+      // 写回包不明，同样只按当日的独立查询确认，绝不补发。
     }
-    if (signedOk) {
-      storage.removeItem(signPendingKey);
-      signStatus = "已领取";
-      log("签到：已领取");
-    }
+    tickets = await readRoleTickets();
+    catalog = await readCatalog();
+    signRecord = validateSignRecord(catalog.commonActivityInfo?.[SIGN]?.record);
+    freeGoodsRecord = extractFreeGoodsRecord(catalog);
+    requireState(isSignedToday(signRecord, day), "签到结果待核验，已保留未决记录");
+    storage.removeItem(signPendingKey);
+    signStatus = "已领取";
+    log("签到：已领取");
   } else {
     log("签到：今日已领取");
   }
@@ -427,162 +499,127 @@ export async function runDragonTreasure({
   } else if (freeClaimedBefore === false) {
     check();
     const beforeTickets = await readRoleTickets();
+    check();
     savePending(storage, freeGoodsPendingKey, { goodsId: FREE_GOODS_ID, beforeTickets, at: now() });
-    let claimedFree = false;
+    let buyResp;
     try {
-      const buyResp = await call("activity_commonbuygoods", { goodsId: FREE_GOODS_ID });
-      const hasTicketReward = Array.isArray(buyResp?.reward)
-        && buyResp.reward.some((item) => item?.itemId === TICKET && nat(item?.value) && item.value > 0);
-      requireState(hasTicketReward, "免费道具回包缺少 5299 奖励");
-      claimedFree = true;
+      buyResp = await call("activity_commonbuygoods", { goodsId: FREE_GOODS_ID });
     } catch (error) {
       if (isExplicitServerReject(error, "activity_commonbuygoods")) {
         storage.removeItem(freeGoodsPendingKey);
         throw error;
       }
-      await readRoleTickets();
-      catalog = await readCatalog();
-      freeGoodsRecord = extractFreeGoodsRecord(catalog);
-      if (isFreeGoodsClaimed(freeGoodsRecord) === true) {
-        claimedFree = true;
-      } else {
-        throw new Error(`免费道具领取结果待核验，已保留未决记录：${error.message}`);
-      }
+      // 限购记录、背包均确认才算成功。
     }
-    if (claimedFree) {
-      storage.removeItem(freeGoodsPendingKey);
-      freeGoodsStatus = "本次已领取";
-      log("免费道具：已领取（26121141）");
-    }
+    catalog = await readCatalog();
+    freeGoodsRecord = extractFreeGoodsRecord(catalog);
+    tickets = await readRoleTickets();
+    const received = buyResp?.reward;
+    const matches = received === undefined || (Array.isArray(received) && received.length === 1
+      && received[0]?.type === 3 && received[0]?.itemId === TICKET && received[0]?.value === 1);
+    requireState(
+      matches && isFreeGoodsClaimed(freeGoodsRecord) === true && tickets === beforeTickets + 1,
+      "免费道具领取结果待核验，已保留未决记录",
+    );
+    storage.removeItem(freeGoodsPendingKey);
+    freeGoodsStatus = "本次已领取";
+    log("免费道具：已领取（26121141）");
   } else {
     log("免费道具：已领取（跳过）");
   }
 
-  // 6. 重新读取 5299 库存与祈愿状态，执行规划抽奖
-  tickets = await readRoleTickets();
-  lottery = await getLottery();
-  const initialTotal = lottery.total;
+  // 6. 每笔只使用当前已到账的券，日计数、全期累计、库存必须同步变化。
   let singleDraws = 0;
   let tenDraws = 0;
   let drawRequests = 0;
-
-  while (true) {
-    const size = planNextDraw(lottery.total, tickets, lottery.claimed);
-    if (!size)
-      break;
-    check();
-    requireState(drawRequests < DRAGON_TREASURE_CONFIG.maxDrawRequests, "本轮已达到安全抽奖请求上限，已停止");
-    drawRequests++;
-
-    const pKey = drawPendingKey(size);
-    const beforeTotal = lottery.total;
-    const beforeFrag = lottery.fragProgress;
-    const beforeTickets = tickets;
-    savePending(storage, pKey, { size, beforeTotal, beforeFrag, beforeTickets, at: now() });
-
-    let reply;
-    try {
-      reply = await call("activity_lottery", { times: size });
-    } catch (error) {
-      if (isExplicitServerReject(error, "activity_lottery")) {
-        storage.removeItem(pKey);
-        throw error;
-      }
-      // 超时/断线：双重回读库存与 activity_getlotteryinfo，未确认前绝不重发
-      const afterTickets = await readRoleTickets();
-      const afterLottery = await getLottery();
-      if (afterLottery.total >= beforeTotal + size && afterLottery.fragProgress >= beforeFrag + size) {
-        tickets = afterTickets;
-        lottery = afterLottery;
-        storage.removeItem(pKey);
-        if (size === 1)
-          singleDraws++;
-        else tenDraws++;
-        log(`祈愿：${size === 1 ? "单抽" : "十连"}回读已确认，累计 ${lottery.total}`);
-        continue;
-      }
-      throw new Error(`祈愿（times=${size}）结果待核验，已保留未决记录并停止消费：${error.message}`);
-    }
-
-    if (reply?.lotteryInfo?.lotteryNum !== undefined) {
-      requireState(
-        reply.lotteryInfo.lotteryNum === beforeTotal + size,
-        `祈愿回包累计次数异常（预期 ${beforeTotal + size}，实际 ${reply.lotteryInfo.lotteryNum}）`,
-      );
-    }
-
-    // 抽奖后独立回读背包与祈愿状态
-    tickets = await readRoleTickets();
-    lottery = await getLottery();
-    requireState(
-      lottery.total >= beforeTotal + size && lottery.fragProgress >= beforeFrag + size,
-      `祈愿后回读进度未落账（预期 >= ${beforeTotal + size}，实际 ${lottery.total}）`,
-    );
-    storage.removeItem(pKey);
-    if (size === 1)
-      singleDraws++;
-    else tenDraws++;
-    log(`祈愿：${size === 1 ? "单抽 x1" : "十连 x1"}，累计 ${lottery.total}`);
-  }
-
-  if (tickets > 0 && lottery.total >= DRAGON_TREASURE_CONFIG.verifiedDrawCap) {
-    addWarning(`已达已核验祈愿目标（${lottery.total}抽），剩余 5299 道具 ${tickets} 个未继续消费（50进度及高档阈值待核验）`);
-  } else if (tickets > 0 && lottery.total >= DRAGON_TREASURE_CONFIG.periodDrawTarget && lottery.claimed[135] && lottery.claimed[136]) {
-    addWarning(`已完成周期祈愿目标（${lottery.total}抽），剩余 5299 道具 ${tickets} 个未继续消费`);
-  }
-
-  // 7. 重新读取 activity_getlotteryinfo，领取已达成且未领取的累计奖励 135 / 136
-  lottery = await getLottery();
-  let cumulativeClaimedCount = 0;
-  let cumulativeSkippedCount = 0;
-  for (const id of DRAGON_TREASURE_CONFIG.cumulativeIds) {
-    if (lottery.claimed[id] === true)
-      continue;
-    if (lottery.total < DRAGON_TREASURE_CONFIG.verifiedCumulativeThreshold) {
-      cumulativeSkippedCount++;
-      addWarning(`累计奖励 ${id} 在低于 ${DRAGON_TREASURE_CONFIG.verifiedCumulativeThreshold} 抽时的精确解锁阈值待核验，已跳过`);
-      continue;
-    }
-    check();
-    const cKey = cumulativePendingKey(id);
-    savePending(storage, cKey, { id, totalBefore: lottery.total, at: now() });
-    try {
-      const cumResp = await call("activity_claimlotterycumulative", { id });
-      requireState(
-        cumResp?.lotteryInfo?.cumulativeClaimedMap?.[id] === true,
-        `累计奖励 ${id} 回包缺少已领取标记`,
-      );
-    } catch (error) {
-      if (isExplicitServerReject(error, "activity_claimlotterycumulative")) {
-        storage.removeItem(cKey);
-        throw error;
-      }
-      // 必须以独立 activity_getlotteryinfo 回读为准，不能把回包中 lotteryNum: 0 当作总数重置
-      lottery = await getLottery();
-      if (lottery.claimed[id] === true) {
-        storage.removeItem(cKey);
-        cumulativeClaimedCount++;
-        continue;
-      }
-      throw new Error(`累计奖励 ${id} 领取结果待核验，已保留未决记录：${error.message}`);
-    }
-    // 独立回读 activity_getlotteryinfo，保留真实累计次数（忽略增量回包里的 lotteryNum: 0）
-    lottery = await getLottery();
-    requireState(lottery.claimed[id] === true, `累计奖励 ${id} 独立回读未确认`);
-    storage.removeItem(cKey);
-    cumulativeClaimedCount++;
-  }
-  log(`累计奖励：本次领取 ${cumulativeClaimedCount} 档，已跳过 ${cumulativeSkippedCount} 档（当前累计 ${lottery.total} 抽）`);
-
-  // 8. 读取战令状态并领取周期任务 261211142 + 已核实每日任务
-  war = await getWar();
   let tasksClaimedCount = 0;
   let arenaExecuted = 0;
+  let cumulativeClaimedCount = 0;
+  let passClaimedCount = 0;
+  const passRewards = [];
 
+  async function drawAvailable() {
+    if (!dailyMode)
+      return;
+    while (true) {
+      const size = planNextDraw(today, tickets);
+      if (!size)
+        return;
+      check();
+      requireState(drawRequests < DRAGON_TREASURE_CONFIG.maxDrawRequests, "本轮已达到安全抽奖请求上限，已停止");
+      drawRequests++;
+      const key = drawPendingKey(size);
+      const pending = {
+        size,
+        beforeDaily: today,
+        beforeTotal: lottery.total,
+        beforeFrag: lottery.fragProgress,
+        beforeTickets: tickets,
+        at: now(),
+      };
+      savePending(storage, key, pending);
+      let reply;
+      try {
+        reply = await call("activity_lottery", { times: size });
+      } catch (error) {
+        if (isExplicitServerReject(error, "activity_lottery")) {
+          storage.removeItem(key);
+          throw error;
+        }
+        // 超时或断线不得重发，和普通回执走相同的独立确认。
+      }
+      await refreshDrawState();
+      const receipt = reply?.lotteryInfo?.lotteryNum;
+      requireState(
+        (receipt === undefined || receipt === lottery.total)
+        && confirmDraw(pending, size, today, lottery, tickets, true),
+        `祈愿（times=${size}）结果待核验，日进度/累计/库存与预期不符，已保留未决记录并停止消费`,
+      );
+      rememberProgress();
+      storage.removeItem(key);
+      if (size === 1)
+        singleDraws++;
+      else tenDraws++;
+      log(`祈愿：${size === 1 ? "单抽" : "十连"}，今日 ${today}/${DAILY_TARGET}，累计 ${lottery.total}，余券 ${tickets}`);
+    }
+  }
+
+  async function claimCumulative() {
+    if (lottery.total < DRAGON_TREASURE_CONFIG.verifiedCumulativeThreshold)
+      return;
+    for (const id of ALL_TIERS) {
+      if ((TIERS_20.includes(id) && lottery.total < 20) || lottery.claimed[id] === true)
+        continue;
+      check();
+      const key = cumulativePendingKey(id);
+      const totalBefore = lottery.total;
+      savePending(storage, key, { id, totalBefore, at: now() });
+      try {
+        await call("activity_claimlotterycumulative", { id });
+      } catch (error) {
+        if (isExplicitServerReject(error, "activity_claimlotterycumulative")) {
+          storage.removeItem(key);
+          throw error;
+        }
+      }
+      // 增量回包可能带 lotteryNum: 0，按本次独立查询确认。
+      lottery = await getLottery();
+      requireState(
+        lottery.total === totalBefore && lottery.claimed[id] === true,
+        `累计奖励 ${id} 独立回读未确认，已保留未决记录`,
+      );
+      storage.removeItem(key);
+      cumulativeClaimedCount++;
+      log(`累计进度奖励：已领取档位 ${id}（累计 ${lottery.total} 抽）`);
+    }
+  }
+
+  const attemptedMissions = new Set();
   async function claimMission(missionId, isPeriod) {
     const claimed = assertTaskClaimedBool(war, missionId);
-    if (claimed)
+    if (claimed || attemptedMissions.has(missionId))
       return false;
+    attemptedMissions.add(missionId);
     check();
     const tKey = isPeriod ? periodTaskPendingKey(missionId) : dailyTaskPendingKey(missionId);
     savePending(storage, tKey, { actId: PASS, missionId, at: now() });
@@ -591,7 +628,7 @@ export async function runDragonTreasure({
       const ok = resp?.activity?.warOrderActivityInfo?.[PASS]?.taskClaimed?.[missionId] === true;
       requireState(ok, `任务 ${missionId} 回包缺少 taskClaimed 确认`);
     } catch (error) {
-      if (error?.code === 700010 && (!error.requestCmd || error.requestCmd === "activity_warordertaskclaim")) {
+      if (error?.code === 700010 && error.requestCmd === "activity_warordertaskclaim") {
         storage.removeItem(tKey);
         addWarning(`任务 ${missionId} 服务器返回未达标（700010），已跳过`);
         return false;
@@ -615,178 +652,198 @@ export async function runDragonTreasure({
     return true;
   }
 
-  // 8.1 周期任务 261211142（巧龙寻宝抽奖 10 次），按实测顺序先于每日任务领取
-  const periodProgress = war.complete[PERIOD_DRAW_MISSION];
-  if (periodProgress !== undefined) {
-    requireState(nat(periodProgress), `周期任务 ${PERIOD_DRAW_MISSION} 进度无效`);
-    if (periodProgress >= DRAGON_TREASURE_CONFIG.periodDrawTarget && !assertTaskClaimedBool(war, PERIOD_DRAW_MISSION)) {
+  async function claimReadyMissions() {
+    const periodProgress = war.complete[PERIOD_DRAW_MISSION];
+    requireState(nat(periodProgress), "周期祈愿进度无效");
+    if (periodProgress >= DRAGON_TREASURE_CONFIG.periodDrawTarget)
       await claimMission(PERIOD_DRAW_MISSION, true);
-    }
-  }
-
-  // 8.2 未知周期任务 261211143-261211159 保守跳过，绝不仅因 complete > 0 领取
-  const unknownReady = [];
-  for (let id = DRAGON_TREASURE_CONFIG.unknownPeriodMissionMin; id <= DRAGON_TREASURE_CONFIG.unknownPeriodMissionMax; id++) {
-    const prog = war.complete[id];
-    if (nat(prog) && prog > 0 && war.taskClaimed[id] !== true) {
-      unknownReady.push(id);
-    }
-  }
-  if (unknownReady.length > 0) {
-    addWarning(`周期任务 ${unknownReady[0]}–${unknownReady[unknownReady.length - 1]} 阈值待核验，已保守跳过`);
-  }
-
-  // 8.3 已核实每日任务（261211101、103、104、105）；不处理盐场 261211141
-  for (const [missionId, target] of DRAGON_TREASURE_CONFIG.verifiedDailyMissions) {
-    const prog = war.complete[missionId];
-    if (prog === undefined)
-      continue;
-    requireState(nat(prog), `每日任务 ${missionId} 进度无效`);
-    if (assertTaskClaimedBool(war, missionId))
-      continue;
-    if (prog >= target) {
-      await claimMission(missionId, false);
-    } else if (prog > 0 && missionId >= 261211103 && missionId <= 261211105) {
-      addWarning(`每日任务 ${missionId} 当前进度 ${prog}，低于实测样本值 ${target} 的精确阈值待核验，已跳过`);
-    }
-  }
-
-  // 9. 竞技场任务 261211102：已领取或已完成时零挑战；未完成时仅挑战一次
-  const arenaClaimed = assertTaskClaimedBool(war, ARENA_MISSION);
-  if (!arenaClaimed) {
-    const arenaProg = war.complete[ARENA_MISSION] === undefined ? 0 : war.complete[ARENA_MISSION];
-    requireState(nat(arenaProg), "竞技场任务 261211102 进度无效");
-    if (arenaProg < DRAGON_TREASURE_CONFIG.arenaTarget) {
-      const hour = getGameNow(now()).hour;
-      requireState(hour >= 6 && hour < 22, "竞技场任务未完成，当前不在北京时间 06:00–22:00 开放时段");
-      const battleResp = await call("fight_startlevel");
-      const battleVersion = battleResp?.battleData?.version;
-      requireState(
-        Number.isSafeInteger(battleVersion) && battleVersion > 0,
-        "当前账号 battleVersion 未确认，未发起竞技场挑战",
-      );
-      await call("arena_startarea");
-      const targets = await call("arena_getareatarget", { refresh: false });
-      const targetId = pickArenaTargetId(targets);
-      requireState(
-        Number.isSafeInteger(targetId) && targetId > 0 && targetId !== roleId,
-        "竞技场对手未确认，未发起挑战",
-      );
-
-      // 挑战前再次确认进度，避免多端并发重复挑战
-      war = await getWar();
-      const latestArenaProg = war.complete[ARENA_MISSION] === undefined ? 0 : war.complete[ARENA_MISSION];
-      if (!assertTaskClaimedBool(war, ARENA_MISSION) && latestArenaProg < DRAGON_TREASURE_CONFIG.arenaTarget) {
-        check();
-        savePending(storage, arenaPendingKey, { targetId, at: now() });
-        try {
-          await call("fight_startareaarena", { targetId, battleVersion });
-          arenaExecuted = 1;
-        } catch (error) {
-          if (isExplicitServerReject(error, "fight_startareaarena")) {
-            storage.removeItem(arenaPendingKey);
-            throw error;
-          }
-          war = await getWar();
-          if (nat(war.complete[ARENA_MISSION]) && war.complete[ARENA_MISSION] >= DRAGON_TREASURE_CONFIG.arenaTarget) {
-            storage.removeItem(arenaPendingKey);
-            arenaExecuted = 1;
-          } else {
-            throw new Error(`竞技场挑战结果待核验，已保留未决记录且不重复挑战：${error.message}`);
-          }
-        }
-        war = await getWar();
-        requireState(
-          nat(war.complete[ARENA_MISSION]) && war.complete[ARENA_MISSION] >= DRAGON_TREASURE_CONFIG.arenaTarget,
-          "竞技场挑战后回读进度仍未达标，保留未决并停止领取",
-        );
-        storage.removeItem(arenaPendingKey);
+    if (lottery.total >= 20 && !assertTaskClaimedBool(war, PERIOD_20)) {
+      if (war.complete[PERIOD_DRAW_MISSION] === lottery.total && war.complete[PERIOD_20] === lottery.total) {
+        if (await claimMission(PERIOD_20, true))
+          log(`周期任务：累计 20 抽已领取（${PERIOD_20}）`);
+      } else {
+        addWarning(`周期任务 ${PERIOD_20} 与累计抽数不一致，跳过 20 抽奖励`);
       }
     }
-
-    if (!assertTaskClaimedBool(war, ARENA_MISSION) && war.complete[ARENA_MISSION] >= DRAGON_TREASURE_CONFIG.arenaTarget) {
-      await claimMission(ARENA_MISSION, false);
+    // 盐场与未证实的更高档仍不发送。
+    for (const [missionId, target] of DRAGON_TREASURE_CONFIG.verifiedDailyMissions) {
+      const prog = war.complete[missionId];
+      if (prog === undefined)
+        continue;
+      requireState(nat(prog), `每日任务 ${missionId} 进度无效`);
+      if (prog >= target)
+        await claimMission(missionId, false);
     }
   }
-  log(`任务：本次领取 ${tasksClaimedCount} 项；竞技场挑战 ${arenaExecuted} 次`);
 
-  // 10. 通行证免费奖励领取（严禁付费解锁，领取前后比对 rewardClaimed）
-  war = await getWar();
-  const claimedTaskIds = Object.keys(war.taskClaimed).filter((k) => war.taskClaimed[k] === true).sort();
-  const revision = JSON.stringify(claimedTaskIds);
-  let passClaimedCount = 0;
-  let passRewardText = "无新增领取";
+  async function handleArena() {
+    // 竞技场任务 261211102：已领取或已完成时零挑战；未完成时仅挑战一次
+    const arenaClaimed = assertTaskClaimedBool(war, ARENA_MISSION);
+    if (!arenaClaimed) {
+      const arenaProg = war.complete[ARENA_MISSION];
+      if (!nat(arenaProg)) {
+        addWarning("竞技场任务 261211102 进度未确认，已跳过挑战");
+        return;
+      }
+      if (arenaProg < DRAGON_TREASURE_CONFIG.arenaTarget) {
+        const hour = getGameNow(now()).hour;
+        if (hour < 6 || hour >= 22) {
+          addWarning("竞技场任务未完成，当前不在北京时间 06:00–22:00 开放时段");
+          return;
+        }
+        const battleResp = await call("fight_startlevel");
+        const battleVersion = battleResp?.battleData?.version;
+        requireState(
+          Number.isSafeInteger(battleVersion) && battleVersion > 0,
+          "当前账号 battleVersion 未确认，未发起竞技场挑战",
+        );
+        await call("arena_startarea");
+        const targets = await call("arena_getareatarget", { refresh: false });
+        const targetId = pickArenaTargetId(targets);
+        requireState(
+          Number.isSafeInteger(targetId) && targetId > 0 && targetId !== roleId,
+          "竞技场对手未确认，未发起挑战",
+        );
 
-  if (claimedTaskIds.length > 0 && storage.getItem(passRevisionKey) !== revision) {
+        // 挑战前再次确认进度，避免多端并发重复挑战
+        war = await getWar();
+        const latestArenaProg = war.complete[ARENA_MISSION];
+        requireState(nat(latestArenaProg), "竞技场任务进度复查异常，未发起挑战");
+        if (!assertTaskClaimedBool(war, ARENA_MISSION) && latestArenaProg < DRAGON_TREASURE_CONFIG.arenaTarget) {
+          check();
+          savePending(storage, arenaPendingKey, { targetId, at: now() });
+          try {
+            await call("fight_startareaarena", { targetId, battleVersion });
+            arenaExecuted = 1;
+          } catch (error) {
+            if (isExplicitServerReject(error, "fight_startareaarena")) {
+              storage.removeItem(arenaPendingKey);
+              throw error;
+            }
+            war = await getWar();
+            if (nat(war.complete[ARENA_MISSION]) && war.complete[ARENA_MISSION] >= DRAGON_TREASURE_CONFIG.arenaTarget) {
+              storage.removeItem(arenaPendingKey);
+              arenaExecuted = 1;
+            } else {
+              throw new Error(`竞技场挑战结果待核验，已保留未决记录且不重复挑战：${error.message}`);
+            }
+          }
+          war = await getWar();
+          requireState(
+            nat(war.complete[ARENA_MISSION]) && war.complete[ARENA_MISSION] >= DRAGON_TREASURE_CONFIG.arenaTarget,
+            "竞技场挑战后回读进度仍未达标，保留未决并停止领取",
+          );
+          storage.removeItem(arenaPendingKey);
+        }
+      }
+
+      if (!assertTaskClaimedBool(war, ARENA_MISSION) && nat(war.complete[ARENA_MISSION]) && war.complete[ARENA_MISSION] >= DRAGON_TREASURE_CONFIG.arenaTarget) {
+        await claimMission(ARENA_MISSION, false);
+      }
+    }
+  }
+
+  async function claimPass() {
+    war = await getWar();
+    if ([war.purchased, war.purchased2, war.purchased3, war.unlockClaimed].some((v) => v !== false && v !== undefined)) {
+      addWarning("战令含付费或解锁状态，跳过通行证领奖");
+      return;
+    }
+    const ids = Object.keys(war.taskClaimed).filter((k) => war.taskClaimed[k] === true).sort();
+    const revision = JSON.stringify([day, ids]);
+    const previous = storage.getItem(passRevisionKey);
+    // 同样的五项每日任务跨日可再次产出奖励。旧版无日期，只在未新领任务时沿用。
+    if (!ids.length || previous === revision || (!tasksClaimedCount && previous === JSON.stringify(ids)))
+      return;
     check();
     const beforeRewardClaimed = { ...war.rewardClaimed };
     savePending(storage, passPendingKey, { actId: PASS, revision, beforeRewardClaimed, at: now() });
-    let passResp = null;
-    let noRewardError = false;
-
+    let response;
+    let noReward = false;
     try {
-      passResp = await call("activity_warorderrewardclaim", { actId: PASS });
+      response = await call("activity_warorderrewardclaim", { actId: PASS });
     } catch (error) {
-      if (error?.code === 3500020 && (!error.requestCmd || error.requestCmd === "activity_warorderrewardclaim")) {
-        // 只有在独立回读确认确实无新增奖励时才按正常跳过处理
-        const afterWar = await getWar();
-        war = afterWar;
-        if (!passProgress(beforeRewardClaimed, afterWar.rewardClaimed)) {
+      if (isExplicitServerReject(error, "activity_warorderrewardclaim")) {
+        if (error.code !== 3500020) {
           storage.removeItem(passPendingKey);
-          storage.setItem(passRevisionKey, revision);
-          noRewardError = true;
-        } else {
-          storage.removeItem(passPendingKey);
-          storage.setItem(passRevisionKey, revision);
-          passClaimedCount = 1;
-          noRewardError = true;
+          throw error;
         }
-      } else if (isExplicitServerReject(error, "activity_warorderrewardclaim")) {
-        storage.removeItem(passPendingKey);
-        throw error;
-      } else {
-        const afterWar = await getWar();
-        war = afterWar;
-        if (passProgress(beforeRewardClaimed, afterWar.rewardClaimed)) {
-          storage.removeItem(passPendingKey);
-          storage.setItem(passRevisionKey, revision);
-          passClaimedCount = 1;
-          passRewardText = "回读确认已领取";
-          noRewardError = true;
-        } else {
-          throw new Error(`通行证奖励领取结果待核验，已保留未决记录：${error.message}`);
-        }
+        noReward = true;
       }
     }
-
-    if (!noRewardError) {
-      const afterWar = await getWar();
-      war = afterWar;
-      const hasReward = Array.isArray(passResp?.reward) && passResp.reward.length > 0;
-      const progressed = passProgress(beforeRewardClaimed, afterWar.rewardClaimed);
-      if (hasReward && progressed) {
-        storage.removeItem(passPendingKey);
-        storage.setItem(passRevisionKey, revision);
-        passClaimedCount = 1;
-        passRewardText = summarizeReward(passResp.reward);
-      } else if (!hasReward && !progressed) {
-        storage.removeItem(passPendingKey);
-        storage.setItem(passRevisionKey, revision);
-        passRewardText = "无新增可领奖励";
-      } else {
-        // 回包与独立回读不一致：保留警告，不标记为成功
-        storage.removeItem(passPendingKey);
-        addWarning("通行证奖励回包与 rewardClaimed 回读不一致，状态待核验");
-        passRewardText = "回包与回读不一致，待核验";
-      }
+    war = await getWar();
+    const increased = passProgress(beforeRewardClaimed, war.rewardClaimed);
+    const unchanged = Object.keys(beforeRewardClaimed).length === Object.keys(war.rewardClaimed).length
+      && Object.entries(beforeRewardClaimed).every(([id, value]) => war.rewardClaimed[id] === value);
+    const hasReward = Array.isArray(response?.reward) && response.reward.length > 0;
+    if (increased && !noReward && (hasReward || !response)) {
+      passClaimedCount++;
+      passRewards.push(hasReward ? summarizeReward(response.reward) : "独立回读确认");
+    } else if (!(unchanged && (noReward || (Array.isArray(response?.reward) && !hasReward)))) {
+      throw new Error("通行证奖励回包与独立回读不一致或结果待核验，已保留未决记录");
     }
+    storage.setItem(passRevisionKey, revision);
+    requireState(storage.getItem(passRevisionKey) === revision, "通行证领取进度保存失败");
+    storage.removeItem(passPendingKey);
   }
-  log(`通行证：本次领取 ${passClaimedCount} 次（${passRewardText}）`);
 
-  // 11. 最终只读回读
-  tickets = await readRoleTickets();
-  lottery = await getLottery();
-  war = await getWar();
+  // 7. 券不足时，先领取已达标的奖励。第 2 天签到不一定给券。
+  await refreshDrawState();
+  rememberProgress();
+  let checkedArena = false;
+  if (dailyMode && today + tickets < DAILY_TARGET) {
+    await claimCumulative();
+    await claimReadyMissions();
+    if (nat(war.complete[ARENA_MISSION]) && war.complete[ARENA_MISSION] >= DRAGON_TREASURE_CONFIG.arenaTarget) {
+      await handleArena();
+      checkedArena = true;
+    }
+    await claimPass();
+    await refreshDrawState();
+    rememberProgress();
+  }
+
+  // 8. 新到账的返券只补当日差额。没有新的可用额度或无进展立即结束。
+  do {
+    const before = today;
+    const availableBefore = tickets;
+    await drawAvailable();
+    await claimCumulative();
+    await claimReadyMissions();
+    if (!checkedArena) {
+      await handleArena();
+      checkedArena = true;
+    }
+    await claimPass();
+    await refreshDrawState();
+    rememberProgress();
+    if (!dailyMode || !planNextDraw(today, tickets))
+      break;
+    requireState(today > before || tickets > availableBefore, "本轮祈愿未推进，停止消费");
+  } while (drawRequests < DRAGON_TREASURE_CONFIG.maxDrawRequests);
+
+  // 9. 使用最终独立回读的余额，不能把领通行证前的余券再写进警告。
+  const unknownReady = [];
+  for (let id = DRAGON_TREASURE_CONFIG.unknownPeriodMissionMin; id <= DRAGON_TREASURE_CONFIG.unknownPeriodMissionMax; id++) {
+    const prog = war.complete[id];
+    if (nat(prog) && prog > 0 && war.taskClaimed[id] !== true)
+      unknownReady.push(id);
+  }
+  if (unknownReady.length) {
+    const first = unknownReady[0];
+    const last = unknownReady[unknownReady.length - 1];
+    const ids = unknownReady.length === 1 ? first : last - first + 1 === unknownReady.length ? `${first}–${last}` : unknownReady.join("、");
+    addWarning(`周期任务 ${ids} 阈值待核验，已保守跳过`);
+  }
+  if (!dailyMode)
+    addWarning("第 7 天清券和兑换尚未开放，未自动抽奖或兑换");
+  else if (today < DAILY_TARGET)
+    addWarning(`今日还差 ${DAILY_TARGET - today} 抽，可用券不足，不购买或补扣其他资源`);
+
+  const passRewardText = passRewards.join("、") || "无新增领取";
+  log(`累计奖励：本次领取 ${cumulativeClaimedCount} 档（当前累计 ${lottery.total} 抽）`);
+  log(`任务：本次领取 ${tasksClaimedCount} 项；竞技场挑战 ${arenaExecuted} 次`);
+  log(`通行证：本次领取 ${passClaimedCount} 次（${passRewardText}）`);
 
   if (warnings.length > 0) {
     onStatus("warning", warnings);
@@ -795,14 +852,14 @@ export async function runDragonTreasure({
   const summary = [
     `签到：${signStatus}`,
     `免费道具：${freeGoodsStatus}`,
-    `祈愿：${initialTotal} → ${lottery.total} 抽（单抽 ${singleDraws}、十连 ${tenDraws}，余 5299×${tickets}）`,
+    `今日祈愿：${initialToday} → ${today}/${DAILY_TARGET}`,
+    `累计祈愿：${initialTotal} → ${lottery.total} 抽（单抽 ${singleDraws}、十连 ${tenDraws}，余 5299×${tickets}）`,
     `累计奖励：+${cumulativeClaimedCount}`,
     `任务：+${tasksClaimedCount}（竞技场 ${arenaExecuted} 次）`,
     `通行证：+${passClaimedCount}（${passRewardText}）`,
     ...warnings,
   ].join("；");
 
-  log(`${warnings.length ? "有警告" : "完成"}：${summary}`, warnings.length ? "warning" : "info");
   return summary;
 }
 

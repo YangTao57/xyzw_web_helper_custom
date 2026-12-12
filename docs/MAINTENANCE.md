@@ -1,6 +1,16 @@
 # 项目维护流程
 
-更新于 2026-12-11。本页记录项目维护与补丁流程。
+更新于 2026-12-12。本页记录项目维护与补丁流程。
+
+## 巧龙寻宝累计 20 抽补领（2026-12-12）
+
+增量输入为已安装 `DRAGON_TREASURE_DAILY10_20261212` 的目录。项目根目录执行 `python patch_dragon_treasure_rewards20_20261212.py --check`，再执行 `python patch_dragon_treasure_rewards20_20261212.py --apply`。恢复用 `python patch_dragon_treasure_rewards20_20261212.py --restore latest`，回到每日十抽版。不要删除浏览器中的未决记录。
+
+验证用 `node scripts/maintenance/test.mjs dragon-treasure` 和 `pnpm verify`。同日已抽满角色的补领不得再发 `activity_lottery`。核对 `137/138` 的独立已领位和 `261211143` 的战令任务记录，再核对免费通行证与最终背包。同日状态不变复跑须无业务写入。未抽满角色仍执行原有按日补足策略。实服样本和后续缺口见 [当前状态](CURRENT_STATE.md) 和 [TODO-013](TODO.md#todo-013)。
+
+## 巧龙寻宝每日十抽（2026-12-12）
+
+以 GitHub main `3573cd663156d63c7e4fe74f5c6280dba56e5a32` 为输入。项目根目录执行 `python patch_dragon_treasure_daily10_20261212.py --check` 预检，使用 `--apply` 备份并安装，`--restore latest` 恢复。补丁仅涉及活动执行器、专项测试、脱敏样本和维护记录，不清除浏览器中的未决记录。应用后可运行 `node scripts/maintenance/test.mjs dragon-treasure` 与 `pnpm verify`。按钮和定时任务沿用原入口。核验日志须同时看今天已抽、累计、最终库存及同日复跑的实际请求数。实服证据和限制见 [当前状态](CURRENT_STATE.md) 与 [TODO-013](TODO.md#todo-013)。
 
 ## 机巧化龙 / 巧龙寻宝原位迁移（2026-12-11）
 
