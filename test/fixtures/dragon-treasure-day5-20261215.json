@@ -1,0 +1,51 @@
+{
+  "provenance": "2026-12-15 用户提供的真实手动操作导出记录。仅保留巧龙寻宝业务字段和成功写入摘要；账号标识、认证字段、随机抽奖明细及无关折扣查询均不进入夹具。记录统计为18个请求、18个响应、0个错误。",
+  "observed": {
+    "serverDay": "261215",
+    "before": {
+      "lotteryNum": 50,
+      "fragProgress": 10,
+      "dailyDrawProgress": [0, 0, 0],
+      "period142": 50,
+      "period147To159": 50,
+      "cumulativeClaimed": [135, 136, 137, 138, 139, 140, 141, 142, 143, 144],
+      "taskClaimed": [261211141, 261211142, 261211143, 261211144, 261211145, 261211146],
+      "passRewardClaimed": [1331, 1332, 1333, 1334, 1335, 1336, 1337, 1338, 1339, 1340, 1341, 1342, 1343, 1344, 1345]
+    },
+    "after": {
+      "lotteryNum": 60,
+      "fragProgress": 20,
+      "dailyDrawProgress": [10, 10, 10],
+      "period142": 60,
+      "period147To159": 60,
+      "cumulativeClaimed": [135, 136, 137, 138, 139, 140, 141, 142, 143, 144, 145],
+      "taskClaimed": [261211101, 261211102, 261211103, 261211104, 261211105, 261211141, 261211142, 261211143, 261211144, 261211145, 261211146, 261211147],
+      "passRewardClaimed": [1331, 1332, 1333, 1334, 1335, 1336, 1337, 1338, 1339, 1340, 1341, 1342, 1343, 1344, 1345, 1346, 1347, 1348]
+    }
+  },
+  "successfulWrites": [
+    "activity_claimsignreward",
+    { "cmd": "activity_warordertaskclaim", "missionId": 261211101 },
+    { "cmd": "activity_warordertaskclaim", "missionId": 261211102 },
+    { "cmd": "activity_lottery", "times": 10 },
+    { "cmd": "activity_claimlotterycumulative", "id": 145 },
+    { "cmd": "activity_warordertaskclaim", "missionId": 261211103 },
+    { "cmd": "activity_warordertaskclaim", "missionId": 261211104 },
+    { "cmd": "activity_warordertaskclaim", "missionId": 261211105 },
+    { "cmd": "activity_warordertaskclaim", "missionId": 261211147 },
+    "activity_warorderrewardclaim"
+  ],
+  "rewardEvidence": {
+    "sign": [{ "itemId": 5299, "value": 10 }],
+    "cumulative145": [{ "itemId": 5299, "value": 2 }, { "itemId": 5301, "value": 5 }],
+    "dailyMission": [{ "itemId": 5298, "value": 500 }],
+    "periodMission147": [{ "itemId": 5298, "value": 800 }],
+    "pass": [{ "itemId": 5299, "value": 6 }, { "itemId": 10002, "value": 400 }]
+  },
+  "notes": [
+    "lotteryNum与fragProgress不是同一计数：50/10经十连后为60/20。",
+    "累计奖励145的成功请求发生在累计60；其增量回包lotteryNum和fragProgress均为0，不能用增量回包覆盖独立累计状态。",
+    "周期任务261211147在complete进度60时成功领取；148–159没有在这份手动记录中尝试，V2通过700010逐项判定，不把147的阈值外推给其他任务。",
+    "该记录没有包含role_getroleinfo库存查询，因此夹具不声称抽奖前后5299的绝对库存。"
+  ]
+}
