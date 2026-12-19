@@ -1,6 +1,12 @@
 # 项目维护流程
 
-更新于 2026-12-12。本页记录项目维护与补丁流程。
+更新于 2026-12-19。本页记录项目维护与补丁流程。
+
+## 日常与导入修复（2026-12-19）
+
+从 GitHub main `3a8dfe40f49f46c8b4e5cdbe212b7a551f031778` 生成。项目根目录使用 Python 3.9 以上版本运行 `python patch_daily_fixes_20261219.py --check` 预检，`--diff` 预览，不带参数时先备份再安装。恢复用 `python patch_daily_fixes_20261219.py --restore latest`，备份位于 `_patch_backups/DAILY_FIXES_20261219/`。补丁只操作项目文件，不会自动重建、部署、刷新网页或回退浏览器中的账号及计划。使用开发服务器时写文件可能触发热更新，活动运行期间请避免更换版本。
+
+验证使用 `node scripts/maintenance/test.mjs daily-fixes`、`node scripts/maintenance/test.mjs salt`、`node scripts/maintenance/test.mjs schedule`、`node scripts/maintenance/test.mjs token-config` 和 `node scripts/maintenance/verify.mjs`。实机检查见 [TODO-026](TODO.md#todo-026)。
 
 ## 盐场测试 V8 P3（2026-12-12）
 

@@ -72,7 +72,7 @@
           <single-bin-token-form
             @cancel="() => (showImportForm = false)"
             @ok="() => (showImportForm = false)"
-            v-if="importMethod === 'singlebin'"
+            v-if="showImportForm && importMethod === 'singlebin'"
           />
         </div>
       </a-modal>

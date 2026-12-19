@@ -216,3 +216,90 @@ test('三周免费福利按北京时间轮换生成对应任务',async()=>{
   assert.ok(!h.calls.some(c=>c.cmd==='activity_buystoregoods'));
  }
 });
+
+// 人工角色快照。复用实际日常入口及出站命令记录，模拟战后计数变化。
+const arenaKey = 'area:arena:last';
+const arenaDay = Date.parse('2026-10-27T00:00:00+08:00') / 1000;
+async function arenaRun({ used, stamp = arenaDay + 10, claimed = false, enabled = true,
+  initial, enter, after, noTarget = false, now = TUESDAY } = {}) {
+  const h = harness({ now });
+  h.settings.arenaEnable = enabled;
+  const { role } = await h.store.sendGetRoleInfo('A');
+  role.dailyTask.dailyTime = arenaDay;
+  role.dailyTask.complete[13] = claimed ? -1 : 0;
+  role.statistics = {};
+  if (used !== undefined) {
+    role.statistics[arenaKey] = used;
+    role.statisticsTime[arenaKey] = stamp;
+  }
+  initial?.(role);
+  const send = h.store.sendMessageWithPromise;
+  let fights = 0;
+  h.store.sendMessageWithPromise = async (...args) => {
+    const result = await send(...args);
+    switch (args[1]) {
+      case 'arena_startarea': enter?.(role); break;
+      case 'arena_getareatarget': return noTarget ? {} : { list: [{ roleId: 27 }] };
+      case 'fight_startareaarena':
+        fights++;
+        if (after) after(role);
+        else {
+          const count = role.statisticsTime[arenaKey] >= arenaDay ? role.statistics[arenaKey] : 0;
+          role.statistics[arenaKey] = count + 1;
+          role.statisticsTime[arenaKey] = arenaDay + 60;
+        }
+        break;
+    }
+    return result;
+  };
+  const result = await h.run();
+  return { fights, calls: h.calls, task: result.taskResults.find(t => t.name === '竞技场战斗') };
+}
+
+test('日常竞技场按当天剩余免费次数补齐，任务13领奖不影响余量，关闭开关时不入场', async () => {
+  for (const [used, claimed, expected] of [[undefined,false,3],[0,false,3],[1,true,2],[2,false,1],[3,false,0],[7,true,0]]) {
+    const { fights, calls, task } = await arenaRun({used,claimed});
+    assert.equal(fights, expected);
+    assert.equal(task.status, expected ? 'completed' : 'skipped');
+    assert.equal(calls.filter(c => c.cmd === 'arena_startarea').length, expected ? 1 : 0);
+    const start = calls.findIndex(c => c.cmd === 'arena_startarea');
+    if (expected) {
+      const cmds = calls.slice(start + 1, start + 2 + expected * 3).map(c => c.cmd);
+      assert.deepEqual(cmds, ['role_getroleinfo', ...Array(expected).fill(
+        ['arena_getareatarget', 'fight_startareaarena', 'role_getroleinfo']).flat()]);
+    }
+  }
+  assert.equal((await arenaRun({used:9,stamp:arenaDay - 1})).fights, 3);
+  assert.equal((await arenaRun({used:1,enabled:false})).task, undefined);
+});
+test('日常竞技场遇到缺字段、异常计数或入场后账号变化时不打，入场后重新缩小上限', async () => {
+  for (const options of [{used:-1},{used:1.5},{used:1,stamp:null},
+    {initial:r=>delete r.statistics}, {initial:r=>delete r.dailyTask.dailyTime},
+    {initial:r=>r.statisticsTime[arenaKey]=arenaDay}, {enter:r=>r.roleId++},
+    {enter:r=>r.dailyTask.dailyTime++}, {used:2,enter:r=>r.statistics[arenaKey]=0},
+    {noTarget:true}]) {
+    const r = await arenaRun(options);
+    assert.equal(r.fights,0);
+    assert.equal(r.task.status,'warning');
+  }
+  for (const used of [2,3]) {
+    const r = await arenaRun({used:0,enter:role=>role.statistics[arenaKey]=used});
+    assert.equal(r.fights,3-used);
+  }
+});
+test('日常竞技场战后回读未变化、异常跳变、跨日或串号均只发一次', async () => {
+  for (const after of [()=>{}, r=>r.statistics[arenaKey]=2, r=>r.dailyTask.dailyTime++,
+    r=>r.roleId++, r=>delete r.statisticsTime]) {
+    const r = await arenaRun({used:0,after});
+    assert.equal(r.fights,1);
+    assert.equal(r.task.status,'warning');
+    assert.equal(r.task.verificationRequired,true);
+  }
+});
+
+test('日常竞技场按北京时间判定原有开放时段，设备时区不改变结果', async () => {
+  for (const [time, count] of [['05:59:59',0], ['06:00:00',1], ['22:59:59',1], ['23:00:00',0]]) {
+    const result = await arenaRun({used:2, now:Date.parse(`2026-10-27T${time}+08:00`)});
+    assert.equal(result.fights,count);
+  }
+});

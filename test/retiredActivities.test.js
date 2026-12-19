@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync,existsSync} from 'node:fs';
-import {removeRetiredTasks} from '../src/utils/batch/retiredActivities.js';
+import { removeRetiredTasks, normalizeTowerTasks, normalizeSavedTowerTasks, updateTowerSelection } from '../src/utils/batch/retiredActivities.js';
 const read=p=>readFileSync(new URL('../'+p,import.meta.url),'utf8');
 test('历史混合定时保留其他步骤，纯宝库/车辆任务禁用；迁移幂等、不改历史输入',()=>{
  const old={id:1,enabled:true,selectedTasks:['batchbaoku13','startBatch','batchbaoku45','batchmengjing','batchSmartSendCar','batchClaimCars'],selectedTokens:['A']};
@@ -25,4 +25,41 @@ test('加载旧定时配置时落盘清理，导入也调用迁移；不存在�
  assert.doesNotMatch(read('src/utils/batch/index.js'),/tasksCar|carUtils/);
  assert.equal(existsSync(new URL('../src/utils/batch/tasksCar.js',import.meta.url)),false);
  assert.equal(existsSync(new URL('../src/utils/batch/carUtils.js',import.meta.url)),false);
+});
+
+const combo = 'batchWeirdTowerIntegrated';
+const steps = ['batchClaimFreeEnergy', 'batchUseItems', 'batchMergeItems'];
+test('旧任务与导入的怪异塔重复项优先综合，保留爬塔、其他项顺序和重复次数', () => {
+  const old = { enabled:true, selectedTasks:['startBatch', ...steps, 'climbWeirdTower', combo, combo, 'startBatch'] };
+  const result = removeRetiredTasks(old);
+  assert.deepEqual(result.selectedTasks, ['startBatch','climbWeirdTower',combo,'startBatch']);
+  assert.equal(removeRetiredTasks(result),result);
+  assert.equal(old.selectedTasks.length,8);
+  assert.deepEqual(normalizeTowerTasks([...steps,steps[0]]),steps);
+});
+test('手动选择怪异塔时后选的生效，全选只含综合与爬塔', () => {
+  const vue = read('src/views/BatchDailyTasks.vue');
+  const taskForm = {selectedTasks:[]};
+  const build = new Function('taskForm','normalizeTowerTasks','updateTowerSelection','availableTasks',
+    vue.slice(vue.indexOf('const updateSelectedTasks ='),vue.indexOf('// Deselect all tasks'))+
+    ';return { updateSelectedTasks, selectAllTasks };');
+  const {updateSelectedTasks:select,selectAllTasks:all} = build(taskForm,normalizeTowerTasks,updateTowerSelection,
+    [...steps,'climbWeirdTower',combo,'batchSaltTest'].map(value=>({value})));
+  all();
+  assert.deepEqual(taskForm.selectedTasks,['climbWeirdTower',combo,'batchSaltTest']);
+  for(const step of steps) {
+    select([...taskForm.selectedTasks,step]);
+    assert.deepEqual(taskForm.selectedTasks,['climbWeirdTower','batchSaltTest',step]);
+    select([...taskForm.selectedTasks,combo]);
+    assert.deepEqual(taskForm.selectedTasks,['climbWeirdTower','batchSaltTest',combo]);
+  }
+});
+test('现有和导入的混排盐场计划不因怪异塔自动精简而改变时序', () => {
+  for(const salt of ['batchSaltOnce','batchSaltTest']) {
+    const task = {enabled:true, selectedTasks:[steps[0],salt,combo,...steps],selectedTokens:['A','B']};
+    assert.equal(removeRetiredTasks(task),task);
+    const edited = [...task.selectedTasks,'startBatch'];
+    assert.equal(updateTowerSelection(edited,task.selectedTasks),edited);
+    assert.deepEqual(normalizeSavedTowerTasks(task.selectedTasks),task.selectedTasks);
+  }
 });

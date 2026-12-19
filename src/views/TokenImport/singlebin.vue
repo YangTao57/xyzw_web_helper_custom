@@ -1,235 +1,177 @@
 <template>
-  <!-- 手动输入表单 -->
-  <n-form :model="importForm" :label-placement="'top'" :size="'large'" :show-label="true">
-    <n-form-item :label="'游戏角色名称'" :show-label="true">
-      <n-input v-model:value="importForm.name" placeholder="例如：主号战士" clearable />
-    </n-form-item>
-
-    <n-form-item :label="'bin文件'" :show-label="true">
-      <a-upload multiple accept="*.bin,*.dmp" @before-upload="uploadBin" draggable dropzone placeholder="粘贴Token字符串..."
-        clearable>
-        <!-- <div class="dropzone-content">
-          请点击上传或将bind文件拖拽到此处
-        </div> -->
+  <n-form :model="importForm" label-placement="top" size="large">
+    <n-form-item label="单角色 BIN 文件">
+      <a-upload
+        multiple accept=".bin,.dmp" draggable :disabled="isImporting"
+        :show-file-list="false" @before-upload="uploadBin"
+      >
+        <template #upload-button>
+          <div class="dropzone-content">点击或拖入 .bin、.dmp 文件，可多选</div>
+        </template>
       </a-upload>
     </n-form-item>
-    <a-list>
-      <a-list-item v-for="(role, index) in roleList" :key="index">
-        <div>
-          <strong>角色名称:</strong> {{ role.name || "未命名角色" }}<br />
-          <strong>Token:</strong>
-          <span style="word-break: break-all">{{ role.token }}</span><br />
-          <strong>服务器:</strong> {{ role.server || "未指定" }}
-        </div>
-      </a-list-item>
-    </a-list>
-
-    <!-- 角色详情 -->
+    <p class="hint">选择文件仅在本地预览。确认后逐个认证并保存，重复文件只处理一次。</p>
     <n-collapse>
-      <n-collapse-item title="角色详情 (可选)" name="optional">
+      <n-collapse-item title="自定义本批次资料（留空保留已有设置）" name="optional">
+        <n-form-item label="游戏角色名称">
+          <n-input v-model:value="importForm.name" :disabled="isImporting" placeholder="默认使用原名称或文件名" clearable />
+        </n-form-item>
         <div class="optional-fields">
           <n-form-item label="服务器">
-            <n-input v-model:value="importForm.server" placeholder="服务器名称" />
+            <n-input v-model:value="importForm.server" :disabled="isImporting" placeholder="默认从文件名识别" />
           </n-form-item>
-
           <n-form-item label="自定义连接地址">
-            <n-input v-model:value="importForm.wsUrl" placeholder="留空使用默认连接" />
+            <n-input v-model:value="importForm.wsUrl" :disabled="isImporting" placeholder="新账号默认使用系统地址" />
           </n-form-item>
         </div>
       </n-collapse-item>
     </n-collapse>
 
-    <div class="form-actions">
-      <n-button type="primary" size="large" block :loading="isImporting" @click="handleImport">
-        <template #icon>
-          <n-icon>
-            <CloudUpload />
-          </n-icon>
-        </template>
-        添加Token
-      </n-button>
+    <p role="status">
+      <template v-if="pendingReads">正在读取，剩余 {{ pendingReads }} 个文件</template>
+      <template v-else-if="isImporting">{{ stopping ? "当前文件完成后停止" : "正在认证并保存" }} · {{ processed }}/{{ total }}</template>
+      <template v-else>待确认 {{ roleList.length }} 个文件</template>
+    </p>
+    <a-list v-if="roleList.length" class="preview-list">
+      <a-list-item v-for="row in roleList" :key="row.id">
+        <div class="preview">
+          <div>
+            <strong>{{ profile(row).name }}</strong> · {{ profile(row).server || "未指定服务器" }}
+            · {{ existing(row) ? "更新原账号" : "新增账号" }}
+            <div class="hint">{{ row.fileName }}</div>
+            <div v-if="row.error" class="error">{{ row.error }}</div>
+          </div>
+          <n-button size="small" :disabled="isImporting" @click="remove(row)">移除</n-button>
+        </div>
+      </a-list-item>
+    </a-list>
 
-      <n-button v-if="tokenStore.hasTokens" size="large" block @click="cancel">
-        取消
+    <div class="form-actions">
+      <n-button
+        type="primary" size="large" block :loading="isImporting"
+        :disabled="!roleList.length || pendingReads > 0 || isImporting" @click="handleImport"
+      >
+        确认导入 {{ roleList.length }} 个文件
       </n-button>
+      <n-button v-if="isImporting" :disabled="stopping" block @click="stopping = true">停止后续导入</n-button>
+      <n-button v-else block @click="cancel">取消</n-button>
     </div>
   </n-form>
 </template>
 
 <script lang="ts" setup>
-import { ref, reactive } from "vue";
+import { onBeforeUnmount, reactive, ref } from "vue";
+import { NForm, NFormItem, NInput, NButton, NCollapse, NCollapseItem, useMessage } from "naive-ui";
 import { useTokenStore } from "@/stores/tokenStore";
-import { CloudUpload } from "@vicons/ionicons5";
-
-import {
-  NForm,
-  NFormItem,
-  NInput,
-  NButton,
-  NIcon,
-  NCollapse,
-  NCollapseItem,
-  useMessage,
-} from "naive-ui";
-
-import PQueue from "p-queue";
 import useIndexedDB from "@/hooks/useIndexedDB";
 import { getTokenId, transformToken } from "@/utils/token";
+import { binProfile, readBinPreview, saveConfirmedBin } from "@/utils/binTokenImport.js";
 
-const $emit = defineEmits(["cancel", "ok"]);
-
-const { storeArrayBuffer } = useIndexedDB();
-
-const cancel = () => {
-  roleList.value = [];
-  $emit("cancel");
-};
-
+const emit = defineEmits(["cancel", "ok"]);
 const tokenStore = useTokenStore();
+const { storeArrayBuffer } = useIndexedDB();
 const message = useMessage();
+const importForm = reactive({ name: "", server: "", wsUrl: "" });
+type Preview = Awaited<ReturnType<typeof readBinPreview>>;
+const roleList = ref<Preview[]>([]);
+const pendingReads = ref(0);
 const isImporting = ref(false);
-const importForm = reactive({
-  name: "",
-  server: "",
-  wsUrl: "",
-  importMethod: "",
-});
-const roleList = ref<
-  Array<{
-    id: string;
-    name: string;
-    token: string;
-    server: string;
-    wsUrl: string;
-    importMethod: string;
-  }>
->([]);
-
-const tQueue = new PQueue({ concurrency: 1, interval: 1000 });
-
-const initName = (fileName: string) => {
-  if (!fileName) return;
-  fileName = fileName.trim();
-  let binRes = fileName.match(/^bin-(.*?)服-([0-2])-([0-9]{6,12})-(.*)\.bin$/);
-  console.log(binRes);
-  if (binRes) {
-    importForm.name = `${binRes[1]}_${binRes[2]}_${binRes[4]}`;
-    return {
-      server: binRes[1],
-      roleIndex: binRes[2],
-      roleId: binRes[3],
-      roleName: binRes[4],
-    };
-  }
-  return {
-    server: "",
-    roleIndex: "",
-    roleId: "",
-    roleName: importForm.name || "",
-  };
+const stopping = ref(false);
+const processed = ref(0);
+const total = ref(0);
+let disposed = false;
+let queue = Promise.resolve();
+const existing = (row: Preview) => tokenStore.gameTokens.find(t => t.id === row.id);
+const profile = (row: Preview) => binProfile(row, importForm, existing(row));
+const remove = (row: Preview) => {
+  roleList.value = roleList.value.filter(item => item.id !== row.id);
+};
+const dispose = () => {
+  disposed = true;
+  roleList.value = [];
+};
+onBeforeUnmount(dispose);
+const cancel = () => {
+  if (isImporting.value) return;
+  dispose();
+  emit("cancel");
 };
 
-const uploadBin = (binFile: File) => {
-  tQueue.add(async () => {
-    console.log("上传文件数据:", binFile);
-    const roleMeta = initName(binFile.name) as any;
-    const reader = new FileReader();
-    reader.onload = async (e) => {
-      const userToken = e.target?.result as ArrayBuffer;
-      // console.log('转换Token:', userToken);
-      const tokenId = getTokenId(userToken);
-      const roleToken = await transformToken(userToken);
-      const roleName = roleMeta.roleName || binFile.name.split(".")?.[0] || "";
-      // 刷新indexDB数据库token数据
-      const saved = await storeArrayBuffer(tokenId, userToken);
-      if (!saved) {
-        message.error("保存BIN数据到IndexedDB失败");
+const uploadBin = (file: File) => {
+  if (disposed || isImporting.value) return false;
+  pendingReads.value++;
+  queue = queue.then(async () => {
+    try {
+      if (disposed) return;
+      const row = await readBinPreview(file, getTokenId);
+      if (disposed) return;
+      if (roleList.value.some(item => item.id === row.id)) {
+        message.warning(`${file.name} 与待导入文件重复，已跳过`);
         return;
       }
-      
-      // 上传列表中发现已存在的重复名称，提示消息
-      if (roleList.value.some((role) => role.id === tokenId)) {
-        message.error("上传列表中已存在同名角色! ");
-        return;
-      }
-      // 检查待上传的角色是否已在tokenStore中存在
-      const existingToken = tokenStore.gameTokens.find(
-        (t) => t.id === tokenId,
-      );
-      if (existingToken) {
-        message.warning(`角色"${roleName}"已存在，将更新该角色的Token`);
-      }
-      message.success("Token读取成功，请检查角色名称等信息后提交");
-      roleList.value.push({
-        id: tokenId,
-        token: roleToken,
-        name: roleName,
-        server: roleMeta.server + "" + roleMeta.roleIndex || "",
-        wsUrl: importForm.wsUrl || "",
-        importMethod: "bin",
-      });
-    };
-    reader.onerror = () => {
-      message.error("读取文件失败，请重试");
-    };
-    reader.readAsArrayBuffer(binFile);
+      roleList.value.push(row);
+    } catch {
+      if (!disposed) message.error(`${file.name} 读取失败，请选择有效的 .bin 或 .dmp 文件`);
+    } finally {
+      pendingReads.value--;
+    }
   });
-  return false; // 阻止自动上传
+  return false;
 };
 
 const handleImport = async () => {
-  if (roleList.value.length === 0) {
-    message.error("请先上传bin文件！");
-    return;
-  }
-  roleList.value.forEach((role) => {
-    // tokenStore.gameTokens中发现已存在的重复名称，则移出token后重新添加
-    const gameToken = tokenStore.gameTokens.find((t) => t.id === role.id);
-    if (gameToken) {
-      console.log("移除同名token:", gameToken);
-      // tokenStore.removeToken(gameToken.id);
-      tokenStore.updateToken(gameToken.id, {
-        ...role,
-      });
-    } else {
-      tokenStore.addToken({
-        ...role,
-      });
+  if (disposed || isImporting.value || pendingReads.value || !roleList.value.length) return;
+  isImporting.value = true;
+  stopping.value = false;
+  processed.value = 0;
+  total.value = roleList.value.length;
+  const form = { ...importForm };
+  let added = 0, updated = 0, failed = 0;
+  try {
+    for (const row of [...roleList.value]) {
+      if (disposed || stopping.value) break;
+      row.error = "";
+      try {
+        const result = await saveConfirmedBin(row, form, {
+          tokenStore, transformToken, storeArrayBuffer, active: () => !disposed,
+        });
+        if (disposed || result === "cancelled") return;
+        if (result === "added") added++;
+        else updated++;
+        remove(row);
+      } catch {
+        if (disposed) return;
+        row.error = "认证或保存失败，请检查文件、网络和存储空间后重试";
+        failed++;
+      }
+      processed.value++;
     }
-  });
-  console.log("当前Token列表:", tokenStore.gameTokens);
-  message.success("Token添加成功");
-  roleList.value = [];
-  $emit("ok");
+    if (disposed) return;
+    const summary = `新增 ${added}，更新 ${updated}，失败 ${failed}，未处理 ${total.value - processed.value}`;
+    if (roleList.value.length) message.warning(summary);
+    else {
+      message.success(summary);
+      emit("ok");
+    }
+  } finally {
+    isImporting.value = false;
+  }
 };
 </script>
 
 <style scoped lang="scss">
-.optional-fields {
+.optional-fields, .preview {
   display: flex;
-  gap: 16px;
-  flex-wrap: wrap;
-
-  n-form-item {
-    flex: 1;
-    min-width: 200px;
-  }
-}
-
-.form-actions {
-  margin-top: 24px;
-  display: flex;
-  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
   gap: 12px;
+  flex-wrap: wrap;
 }
-
-.dropzone-content {
-  width: 100%;
-  border: 1px dashed #fcc;
-  border-radius: 8px;
-  text-align: center;
-  color: #888;
-  padding: 40px 20px;
-  font-size: 12px;
-}
+.optional-fields :deep(.n-form-item) { flex: 1; min-width: 180px; }
+.form-actions { margin-top: 16px; display: grid; gap: 10px; }
+.preview-list { max-height: 260px; overflow-y: auto; }
+.preview { width: 100%; overflow-wrap: anywhere; }
+.hint { font-size: 13px; opacity: .8; }
+.error { color: rgb(var(--danger-6, 192, 57, 43)); }
+.dropzone-content { border: 1px dashed currentColor; border-radius: 8px; text-align: center; padding: 26px 16px; }
 </style>

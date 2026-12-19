@@ -674,10 +674,9 @@
                   @click="openWarGuessModal"
                   :disabled="
                     (isRunning || autoExecutionActive || scheduledExecutionActive) ||
-                    selectedTokens.length === 0 ||
-                    !isWarGuessActivityOpen
+                    selectedTokens.length === 0
                   "
-                  :title="isWarGuessActivityOpen ? '' : warGuessActivityTip"
+                  title="打开后核对官方月赛赛程，北京时间 19:55 截止"
                 >
                   月赛助威
                 </n-button>
@@ -2064,7 +2063,7 @@
               <n-input v-model:value="taskForm.legionApplyTargetId" placeholder="请先在手动入口验证此俱乐部，再配置定时申请" />
               <div style="font-size: 12px; margin-top: 6px">每条任务分别保存目标；已提交或结果未确认的本地记录会阻止自动重复申请。</div>
             </div>
-            <n-checkbox-group v-model:value="taskForm.selectedTasks">
+            <n-checkbox-group :value="taskForm.selectedTasks" @update:value="updateSelectedTasks">
               <n-tabs
                 type="line"
                 animated
@@ -2621,6 +2620,7 @@
     >
       <div class="settings-content">
         <div class="settings-grid" style="display: block">
+          <p role="status">{{ warGuessState.tip }}</p>
           <div
             style="
               margin-bottom: 16px;
@@ -2641,11 +2641,11 @@
             <n-button
               type="primary"
               @click="handleWarGuessCheer"
-              :disabled="!selectedWarGuessLegionId || (isRunning || autoExecutionActive || scheduledExecutionActive)"
+              :disabled="!warGuessState.open || warGuessLoading || !selectedWarGuessLegionId || warGuessBusy"
             >
               助威
             </n-button>
-            <n-button @click="fetchWarGuessRank" :loading="warGuessLoading">
+            <n-button @click="fetchWarGuessRank" :loading="warGuessLoading" :disabled="warGuessBusy">
               刷新数据
             </n-button>
           </div>
@@ -2979,7 +2979,8 @@
 import { DEFAULT_GENIE_ATTEMPTS, normalizeGeniePlan } from "@/utils/batch/genieChallengePlan.js";
 import GenieChallengeModal from "@/components/Batch/GenieChallengeModal.vue";
 import JianghuMarketModal from "@/components/Batch/JianghuMarketModal.vue";
-import { removeRetiredTasks } from "../utils/batch/retiredActivities.js";
+import { canCheer, loadWarGuessDates, warGuessWindow } from "../utils/batch/warGuessSchedule.js";
+import { removeRetiredTasks, normalizeTowerTasks, normalizeSavedTowerTasks, updateTowerSelection } from "../utils/batch/retiredActivities.js";
 import { batchDragonTreasure } from "@/utils/batch/tasksDragonTreasure.js";
 import { createTasksJianghuMarket } from "@/utils/batch/tasksJianghuMarket.js";
 import { createMarketLedger, normalizeMarketList } from "@/utils/batch/jianghuMarket.js";
@@ -3210,64 +3211,6 @@ const isWeirdTowerActivityOpen = computed(() => {
   return getCurrentActivityWeek.value === "黑市周" && (weekday !== 5 || hour >= 12);
 });
 
-// 获取本月第四个周日的日期
-const getFourthSundayOfMonth = () => {
-  const now = new Date();
-  const year = now.getFullYear();
-  const month = now.getMonth();
-
-  // 当月第一天
-  const firstDay = new Date(year, month, 1);
-  const dayOfWeek = firstDay.getDay(); // 0-6
-
-  // 计算第一个周日的日期 (1号是周日则为1，否则为 1 + 7 - dayOfWeek)
-  let firstSundayDate = 1 + ((7 - dayOfWeek) % 7);
-
-  // 仅针对2026年3月进行特殊处理
-  if (year === 2026 && month === 2 && dayOfWeek === 0) {
-    firstSundayDate = 8;
-  }
-
-  // 第四个周日 = 第一个周日 + 21天
-  return new Date(year, month, firstSundayDate + 21);
-};
-
-const isWarGuessActivityOpen = computed(() => {
-  const now = new Date();
-
-  // 手动修正：2026年3月1日开放
-  if (
-    now.getFullYear() === 2026 &&
-    now.getMonth() === 2 &&
-    now.getDate() === 1
-  ) {
-    const hour = now.getHours();
-    const minute = now.getMinutes();
-    if (hour < 19 || (hour === 19 && minute <= 55)) return true;
-  }
-
-  const fourthSunday = getFourthSundayOfMonth();
-
-  // 检查是否是今天
-  if (now.getDate() !== fourthSunday.getDate()) return false;
-
-  // 检查时间 00:00 - 19:55
-  const hour = now.getHours();
-  const minute = now.getMinutes();
-  if (hour > 19 || (hour === 19 && minute > 55)) return false;
-
-  return true;
-});
-
-const warGuessActivityTip = computed(() => {
-  if (isWarGuessActivityOpen.value) return "";
-
-  const fourthSunday = getFourthSundayOfMonth();
-  const month = fourthSunday.getMonth() + 1;
-  const date = fourthSunday.getDate();
-  return `月赛助威仅在每月第四个周日 (${month}月${date}日) 00:00-19:55 开放`;
-});
-
 const selectedTokens = ref([]);
 const tokenStatus = ref({}); // { tokenId: 'waiting' | 'running' | 'completed' | 'failed' }
 const saltOnceRows = ref([]);
@@ -3370,87 +3313,90 @@ const warGuessRowProps = (row) => {
   };
 };
 
-const openWarGuessModal = () => {
-  showWarGuessModal.value = true;
-  // Reset selection
+const warGuessBusy = computed(() => isRunning.value || autoExecutionActive.value || scheduledExecutionActive.value);
+const warGuessState = ref({ open: false, tip: "" });
+let warGuessRequest;
+let warGuessExpiry;
+const resetWarGuess = () => {
+  warGuessRequest?.abort();
+  warGuessRequest = undefined;
+  clearTimeout(warGuessExpiry);
+  warGuessLoading.value = false;
   selectedWarGuessLegionId.value = null;
   warGuessList.value = [];
+  warGuessState.value = { open: false, tip: "" };
+};
+watch(showWarGuessModal, visible => { if (!visible) resetWarGuess(); }, { flush: "sync" });
+onBeforeUnmount(resetWarGuess);
 
-  // Auto fetch if tokens selected
-  if (selectedTokens.value.length > 0) {
-    fetchWarGuessRank();
-  }
+const openWarGuessModal = () => {
+  if (warGuessBusy.value) return;
+  showWarGuessModal.value = true;
+  fetchWarGuessRank();
 };
 
 const fetchWarGuessRank = async () => {
-  if (selectedTokens.value.length === 0) {
-    message.warning("请先选择一个账号用于获取月赛助威数据");
+  if (!showWarGuessModal.value || warGuessLoading.value || warGuessBusy.value) return;
+  resetWarGuess();
+  const tokenId = selectedTokens.value[0];
+  const token = tokens.value.find(t => t.id === tokenId);
+  if (!token) {
+    warGuessState.value = { open: false, tip: "请先选择一个有效账号" };
     return;
   }
 
-  const tokenId = selectedTokens.value[0];
-  const token = tokens.value.find((t) => t.id === tokenId);
-
+  const request = new AbortController();
+  warGuessRequest = request;
   warGuessLoading.value = true;
+  warGuessState.value = { open: false, tip: "正在核对月赛赛程…" };
+  const timeout = setTimeout(() => request.abort(), 30000);
+  const current = () => request === warGuessRequest && showWarGuessModal.value;
+  const ready = () => current() && !warGuessBusy.value && selectedTokens.value.includes(tokenId) &&
+    canCheer(warGuessState.value.closesAt);
   try {
-    addLog({
-      time: new Date().toLocaleTimeString(),
-      message: `正在使用 ${token.name} 获取月赛助威数据...`,
-      type: "info",
-    });
+    const dates = await loadWarGuessDates(request.signal);
+    if (!current()) return;
+    if (request.signal.aborted) throw new Error("赛程请求超时");
+    clearTimeout(timeout);
+    warGuessState.value = warGuessWindow(dates);
+    if (!warGuessState.value.open) return;
+    warGuessExpiry = setTimeout(() => {
+      if (current()) warGuessState.value = warGuessWindow(dates);
+    }, Math.max(0, warGuessState.value.closesAt - Date.now()));
+    if (!ready()) return;
 
-    // Ensure connection
-    const status = tokenStore.getWebSocketStatus(tokenId);
-    if (status !== "connected") {
+    addLog({ time: new Date().toLocaleTimeString(), message: `正在使用 ${token.name} 获取月赛助威数据…`, type: "info" });
+    if (tokenStore.getWebSocketStatus(tokenId) !== "connected") {
       tokenStore.createWebSocketConnection(tokenId, token.token, token.wsUrl);
-      await new Promise((r) => setTimeout(r, 2000)); // Wait for connection
+      await new Promise(resolve => setTimeout(resolve, 2000));
     }
-
-    // Fetch rank
-    const res = await tokenStore.sendMessageWithPromise(
-      tokenId,
-      "warguess_getrank",
-      { bfId: "" },
-      5000,
-    );
-
-    if (res && res.list) {
-      let list = [];
-      if (Array.isArray(res.list)) {
-        list = res.list;
-      } else {
-        list = Object.values(res.list);
-      }
-
-      // Sort by totalNum desc
-      warGuessList.value = list
-        .sort((a, b) => (b.totalNum || 0) - (a.totalNum || 0))
-        .slice(0, 20);
-    } else {
-      message.warning("获取月赛助威数据为空");
-    }
-  } catch (error) {
-    console.error("Fetch rank error:", error);
-    message.error("获取月赛助威数据失败: " + error.message);
-    addLog({
-      time: new Date().toLocaleTimeString(),
-      message: `获取月赛助威数据失败: ${error.message}`,
-      type: "error",
-    });
+    if (!ready()) return;
+    const res = await tokenStore.sendMessageWithPromise(tokenId, "warguess_getrank", { bfId: "" }, 5000);
+    if (!ready()) return;
+    warGuessList.value = Object.values(res?.list ?? {})
+      .sort((a, b) => (b.totalNum || 0) - (a.totalNum || 0)).slice(0, 20);
+    if (!warGuessList.value.length) message.warning("月赛助威榜单为空，可刷新重试");
+  } catch {
+    if (!current()) return;
+    clearTimeout(warGuessExpiry);
+    warGuessState.value = { open: false, tip: warGuessState.value.open
+      ? "读取助威榜单失败，请刷新重试" : "无法确认官方月赛赛程，已暂停助威，请刷新重试" };
   } finally {
-    warGuessLoading.value = false;
+    clearTimeout(timeout);
+    if (current()) warGuessLoading.value = false;
   }
 };
 
 const handleWarGuessCheer = async () => {
-  if (!selectedWarGuessLegionId.value) {
-    message.warning("请先选择一个俱乐部");
-    return;
-  }
-  // Close modal
+  const { closesAt } = warGuessState.value;
+  const legionId = selectedWarGuessLegionId.value;
+  if (warGuessBusy.value || warGuessLoading.value) return;
+  if (!canCheer(closesAt)) return message.warning("月赛赛程未确认或已截止，请刷新数据");
+  if (!legionId) return message.warning("请先选择一个俱乐部");
+  if (!Number.isInteger(warGuessCoin.value) || warGuessCoin.value < 1 || warGuessCoin.value > 20)
+    return message.warning("请输入 1 至 20 的整数");
   showWarGuessModal.value = false;
-  // Call the batch function
-  await batchWarGuessCheer(selectedWarGuessLegionId.value, warGuessCoin.value);
+  await batchWarGuessCheer(legionId, warGuessCoin.value, closesAt);
 };
 
 // Settings Modal State
@@ -4027,7 +3973,7 @@ const saveTask = () => {
     runTime: formattedRunTime,
     cronExpression: taskForm.runType === "cron" ? taskForm.cronExpression : "",
     selectedTokens: [...taskForm.selectedTokens],
-    selectedTasks: [...taskForm.selectedTasks],
+    selectedTasks: normalizeSavedTowerTasks([...taskForm.selectedTasks]),
     legionApplyTargetId: taskForm.selectedTasks.includes("batchApplyLegion") ? normalizeLegionId(taskForm.legionApplyTargetId) : null,
     enabled: taskForm.enabled,
   };
@@ -4107,9 +4053,12 @@ const deselectAllTokens = () => {
   taskForm.selectedTokens = [];
 };
 
-// Select all tasks
+const updateSelectedTasks = (names) => {
+  taskForm.selectedTasks = updateTowerSelection(names, taskForm.selectedTasks);
+};
+
 const selectAllTasks = () => {
-  taskForm.selectedTasks = availableTasks.map((task) => task.value);
+  taskForm.selectedTasks = normalizeTowerTasks(availableTasks.map(task => task.value));
 };
 
 // Deselect all tasks

@@ -1,6 +1,6 @@
 # 功能定位与回归入口
 
-更新于 2026-12-15。巧龙寻宝 V2 基线为 GitHub main `6a4de826`，路径相对于项目根目录。
+更新于 2026-12-19。本次修改基线为 GitHub main `3a8dfe40`，路径相对于项目根目录。
 
 本页为人工定位表。`maintenance/modules.json` 仅校验其中已登记的路径/测试组，不能保证整份Markdown自动同步；机器索引补齐见TODO-007。全部离线测试由 `pnpm test:unit` 自动枚举。
 
@@ -8,6 +8,10 @@
 
 | 功能 | 主要入口 | 边界 | 验证入口 |
 |---|---|---|---|
+| 日常免费竞技场 | `src/utils/dailyTaskRunner.js` | 同角色、同一日、每场回读 | `test/dailyNormalResponses.test.js` |
+| 自建定时怪异塔互斥 | `src/utils/batch/retiredActivities.js`、`src/views/BatchDailyTasks.vue` | 综合与三个子项互斥，保留独立爬塔及原有盐场混排 | `test/retiredActivities.test.js` |
+| 月赛助威 | `src/utils/batch/warGuessSchedule.js`、`src/utils/batch/tasksHangUp.js`、`src/views/BatchDailyTasks.vue` | 按需读取月赛日，19:55 前复核 | `test/warGuessSchedule.test.js` |
+| 单角色 BIN | `src/views/TokenImport/index.vue`、`src/views/TokenImport/singlebin.vue`、`src/utils/binTokenImport.js` | 确认后认证和保存，保留原账号资料 | `test/binTokenImport.test.js` |
 | 界面统一/三周活动免费福利 | `src/router/index.js`、`src/layout/DefaultLayout.vue`、`src/views/TokenImport/index.vue`、`src/components/Test/MessageTester.vue`、`src/utils/dailyTaskRunner.js`、`src/utils/autoSchedule/activityCycle.js` | 按北京时间分流黑市周活动5/9、招募周活动6、宝箱周活动7；商品0严格免费核验、领取后回读与未决保护；既有周常领奖接口不变 | `test/boxWeekBenefit.test.js`、`test/fixtures/recruitWeekBenefit-20261120.json` |
 | Token与配置工具栏 | `src/views/TokenImport/index.vue`、`src/views/BatchDailyTasks.vue` | 按钮换行、迁移独立行、折叠验证说明 | `docs/token-layout-help-20261106.md`；浏览器待验收 |
 | 批量日常资源 · 开启背包物品 | `src/components/Batch/BackpackOpenModal.vue`、`src/utils/batch/backpackOpen.js`、`src/utils/batch/tasksBackpackOpen.js`、`src/utils/xyzwWebSocket.js` | 本机清单、每号限量、串行开包和中断复查。角色查询参与共享 WebSocket 回包匹配，建连查询和业务查询按序号隔离 | `node scripts/maintenance/test.mjs backpack-open` |

@@ -13,6 +13,11 @@
     "src/utils/batch/hangUpWorkflow.js",
     "src/utils/batch/taskResult.js",
     "src/utils/dailyTaskRunner.js",
+    "src/utils/batch/warGuessSchedule.js",
+    "src/utils/batch/retiredActivities.js",
+    "src/utils/batch/tasksHangUp.js",
+    "src/views/TokenImport/singlebin.vue",
+    "src/utils/binTokenImport.js",
     "src/utils/pushPlusNotifier.js",
     "src/utils/batch/boxPointsRuntime.js",
     "src/utils/batch/tasksItem.js",
@@ -111,7 +116,14 @@
     "bonfire": [
       "test/bonfireSignup.test.js"
     ],
+    "daily-fixes": [
+      "test/dailyNormalResponses.test.js",
+      "test/retiredActivities.test.js",
+      "test/warGuessSchedule.test.js",
+      "test/binTokenImport.test.js"
+    ],
     "token-config": [
+      "test/binTokenImport.test.js",
       "test/tokenConfigTransfer.test.js",
       "test/tokenRefreshRuntime.test.js"
     ],

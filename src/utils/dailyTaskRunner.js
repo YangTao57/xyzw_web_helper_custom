@@ -40,6 +40,22 @@ const pickArenaTargetId = (targets) => {
   return targets?.roleId || targets?.id || targets?.targetId;
 };
 
+// 任务 13 的领奖标记不能说明今天还剩几次免费挑战。
+// 两张统计表都存在并且都没记录时，按当日尚未挑战处理。
+const arenaFreeLeft = (role) => {
+  const day = role?.dailyTask?.dailyTime;
+  const maps = [role?.statistics, role?.statisticsTime];
+  if (!Number.isSafeInteger(day) || day <= 0 || day >= 1e10 ||
+      !maps.every(map => map && typeof map === "object" && !Array.isArray(map))) return null;
+  const key = "area:arena:last";
+  const used = role.statistics[key];
+  const stamp = role.statisticsTime[key];
+  if (stamp === undefined && used === undefined) return 3;
+  if (!Number.isSafeInteger(stamp) || stamp < 0 || stamp >= 1e10 ||
+      !Number.isSafeInteger(used) || used < 0) return null;
+  return stamp < day ? 3 : Math.max(0, 3 - used);
+};
+
 const isTodayAvailable = (statisticsTime) => {
   if (!statisticsTime) return true;
 
@@ -571,71 +587,48 @@ export class DailyTaskRunner {
       taskList.push({ name: "领取盐罐奖励", execute: () => bottleAction("claim") });
     }
 
-    // 2. 竞技场
-    if (!isTaskCompleted(13) && settings.arenaEnable) {
+    // 2. 日常只补免费挑战，不改变独立的竞技场补齐入口。
+    if (settings.arenaEnable) {
+      const limit = arenaFreeLeft(roleData);
+      const day = roleData.dailyTask?.dailyTime;
+      const roleId = roleData.roleId;
       taskList.push({
         name: "竞技场战斗",
         execute: async () => {
-          this.log("开始竞技场战斗流程");
-          const hour = new Date().getHours();
-          if (hour < 6) {
-            this.log("当前时间未到6点，跳过竞技场战斗", "warning");
-            return;
-          }
-          if (hour > 22) {
-            this.log("当前时间已过22点，跳过竞技场战斗", "warning");
-            return;
-          }
+          const warn = detail => ({ taskStatus: "warning", detail, verificationRequired: true });
+          if (limit === null || !roleId) return warn("无法确认角色或免费次数，未执行挑战");
+          if (!limit) return { taskStatus: "skipped", detail: "今日免费次数已用完" };
+          const hour = new Date(Date.now() + 8 * 3600000).getUTCHours();
+          if (hour < 6 || hour > 22) return { taskStatus: "skipped", detail: "当前不在竞技场开放时间" };
 
-          await this.switchToFormationIfNeeded(
-            tokenId,
-            settings.arenaFormation,
-            "竞技场阵容",
-          );
-          await this.executeGameCommand(
-            tokenId,
-            "arena_startarea",
-            {},
-            "开始竞技场",
-          );
-
-          for (let i = 1; i <= 6; i++) {
-            this.log(`竞技场战斗 ${i}/6`);
-            let targets;
-            try {
-              targets = await this.executeGameCommand(
-                tokenId,
-                "arena_getareatarget",
-                {},
-                `获取竞技场目标${i}`,
-              );
-            } catch (err) {
-              // Let the batch loop classify this; do not report a successful battle.
-              if (this.errorClassifier) throw err;
-              this.log(
-                `竞技场战斗${i} - 获取对手失败: ${err.message}`,
-                "error",
-              );
-              break;
-            }
-
+          const refresh = async () => {
+            const { role } = (await this.executeGameCommand(tokenId, "role_getroleinfo")) || {};
+            if (role?.roleId !== roleId || role.dailyTask?.dailyTime !== day) return null;
+            return arenaFreeLeft(role);
+          };
+          await this.switchToFormationIfNeeded(tokenId, settings.arenaFormation, "竞技场阵容");
+          await this.executeGameCommand(tokenId, "arena_startarea", {}, "开始竞技场");
+          let left = await refresh();
+          if (left === null || left > limit) return warn("入场后角色、日期或次数异常，未执行挑战");
+          if (!left) return { taskStatus: "skipped", detail: "入场复查时免费次数已用完" };
+          const planned = left;
+          for (let i = 1; i <= planned && left > 0; i++) {
+            const targets = await this.executeGameCommand(
+              tokenId, "arena_getareatarget", {}, `获取竞技场目标${i}`,
+            );
             const targetId = pickArenaTargetId(targets);
-            if (targetId) {
-              await this.executeGameCommand(
-                tokenId,
-                "fight_startareaarena",
-                { targetId },
-                `竞技场战斗${i}`,
-                10000,
-              );
-            } else {
-              this.log(
-                `竞技场战斗${i} - 未找到目标: ${JSON.stringify(targets)}`,
-                "warning",
-              );
+            if (!targetId) return warn(`已确认 ${i - 1} 场，未找到对手，停止挑战`);
+            await this.executeGameCommand(
+              tokenId, "fight_startareaarena", { targetId }, `竞技场免费挑战 ${i}/${planned}`, 10000,
+            );
+            await new Promise(resolve => setTimeout(resolve, 1000));
+            const next = await refresh();
+            if (next === null || next !== left - 1) {
+              return warn(`第 ${i} 场后无法确认免费次数正常变化，停止挑战，未重发`);
             }
-            await new Promise((resolve) => setTimeout(resolve, 1000));
+            left = next;
           }
+          return { taskStatus: "completed", detail: `已确认免费挑战 ${planned} 场` };
         },
       });
     }

@@ -1,3 +1,4 @@
+import { canCheer } from "./warGuessSchedule.js";
 import { runHangUpAddTime, runHangUpLegacy, createHangUpTaskContext } from "./hangUpWorkflow.js";
 import { runStudy } from "../../stores/events/study.ts";
 import { dailyConnectionFailure } from "./dailyConnectionPolicy.js";
@@ -245,8 +246,13 @@ export function createTasksHangUp(deps) {
    * 月赛助威
    * @param {number} legionId - 俱乐部ID
    * @param {number} guessCoin - 竞猜币数量
+   * @param {number} closesAt - 本次官方月赛助威截止时间（毫秒）
    */
-  const batchWarGuessCheer = async (legionId, guessCoin) => {
+  const batchWarGuessCheer = async (legionId, guessCoin, closesAt) => {
+    if (!canCheer(closesAt)) {
+      message.warning("月赛助威赛程未确认或已截止，未执行");
+      return;
+    }
     if (selectedTokens.value.length === 0) {
       message.warning("请先选择账号");
       return;
@@ -264,9 +270,22 @@ export function createTasksHangUp(deps) {
     });
 
     const taskPromises = selectedTokens.value.map(async (tokenId) => {
-      if (shouldStop.value) return;
-      tokenStatus.value[tokenId] = "running";
       const token = tokens.value.find((t) => t.id === tokenId);
+      if (!token) {
+        tokenStatus.value[tokenId] = "skipped";
+        addLog({ time: new Date().toLocaleTimeString(), type: "warning", message: "月赛账号已移除，跳过助威" });
+        return;
+      }
+      const stopIfClosed = () => {
+        if (!shouldStop.value && canCheer(closesAt)) return false;
+        tokenStatus.value[tokenId] = "skipped";
+        const reason = shouldStop.value ? "用户停止" : "月赛助威已截止";
+        addLog({ time: new Date().toLocaleTimeString(), type: "warning",
+          message: `${token.name} ${reason}，未发送助威` });
+        return true;
+      };
+      if (stopIfClosed()) return;
+      tokenStatus.value[tokenId] = "running";
       try {
         addLog({
           time: new Date().toLocaleTimeString(),
@@ -274,6 +293,7 @@ export function createTasksHangUp(deps) {
           type: "info",
         });
         await ensureConnection(tokenId);
+        if (stopIfClosed()) return;
         
         // 尝试领取拍手器
         try {
@@ -295,6 +315,7 @@ export function createTasksHangUp(deps) {
           // console.warn("领取拍手器失败", e);
         }
 
+        if (stopIfClosed()) return;
         // 获取助威数据以判断次数
         const rankRes = await tokenStore.sendMessageWithPromise(
           tokenId,
@@ -303,18 +324,19 @@ export function createTasksHangUp(deps) {
           5000,
         );
 
-        let totalGuessNum = 0;
-        if (rankRes && rankRes.list) {
-          let list = [];
-          if (Array.isArray(rankRes.list)) {
-            list = rankRes.list;
-          } else {
-            list = Object.values(rankRes.list);
-          }
-          totalGuessNum = list.reduce((sum, item) => sum + (item.guessNum || 0), 0);
+        if (stopIfClosed()) return;
+        const ranks = rankRes?.list;
+        const rows = ranks && typeof ranks === "object" ? Object.values(ranks) : [];
+        if (!rows.length || rows.some(row => !row || typeof row !== "object" ||
+            (row.guessNum !== undefined && (!Number.isInteger(row.guessNum) || row.guessNum < 0)))) {
+          tokenStatus.value[tokenId] = "skipped";
+          addLog({ time: new Date().toLocaleTimeString(), type: "warning",
+            message: `${token.name} 无法核对已助威次数，未发送助威` });
+          return;
         }
+        const totalGuessNum = rows.reduce((sum, row) => sum + (row.guessNum ?? 0), 0);
 
-        if (totalGuessNum === 20) {
+        if (totalGuessNum >= 20) {
              addLog({
                 time: new Date().toLocaleTimeString(),
                 message: `=== ${token.name} 助威次数已满 (${totalGuessNum}/20)，跳过 ===`,
@@ -341,6 +363,7 @@ export function createTasksHangUp(deps) {
              return;
         }
 
+        if (stopIfClosed()) return;
         const result = await tokenStore.sendMessageWithPromise(
           tokenId,
           "warguess_startguess",
