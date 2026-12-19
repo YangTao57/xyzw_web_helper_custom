@@ -1,5 +1,6 @@
 import {
   ACCELERATED_MARCH_CHECK_MS,
+  SALT_TEST_PHASES,
   ACCELERATION_RETRY_GAP_MS,
   MAX_MARCH_BUILDING_HOPS,
   MIN_ACCELERATE_REMAINING_MS,
@@ -14,7 +15,7 @@ import {
 // 实操日志 server-monitor-main-1794658322542.json 已证实加速命令：
 // cmd = "war_speedup", params = { battlefieldId, marchId }
 // V3 严格核验：扣除自然时间流逝后确认净缩减 >= 3000ms 才判加速成功；无法读取或未明显缩短一律保守回退；
-// 1 跳行军最多加速 1 次，2 跳行军最多连续加速 2 次（两次间隔 3 秒）。
+// P4 将加速次数及复查下限绑定到行军发出时段，跳数仍用于未确认时的保守等待。
 
 const numeric = value => {
   if (typeof value !== 'number' && !(typeof value === 'string' && /^-?\d+(?:\.\d+)?$/.test(value))) return null;
@@ -47,7 +48,17 @@ function normalizeRemainingMs(entry, nowMs) {
   return null;
 }
 
+// 新行军只读出发时冻结的策略，重连时不重新按当前钟点计算。
+function confirmedWaitMs(record, remainingMs) {
+  const floor = SALT_TEST_PHASES[record?.marchPhase]?.minCheckMs ?? ACCELERATED_MARCH_CHECK_MS;
+  const remaining = Number(remainingMs);
+  return Number.isFinite(remaining) ? Math.max(floor, remaining) : floor;
+}
+
 export function resolveMaxAccelerationAttempts(record) {
+  const policy = SALT_TEST_PHASES[record?.marchPhase];
+  if (policy?.maxAccelerations) return policy.maxAccelerations;
+  // 无时段标记的旧版在途行军保持旧预算。
   const hops = Math.min(MAX_MARCH_BUILDING_HOPS, Math.max(1, Number(record?.target?.buildingHops) || 1));
   return hops >= 2 ? 2 : 1;
 }
@@ -101,7 +112,7 @@ export function inspectOwnMarch(snapshot, roleCodeId, response = null, nowMs = D
 
 /**
  * 评估本次行军是否满足加速条件：
- * 1. 1 跳行军最多尝试加速 1 次，2 跳行军最多尝试加速 2 次；
+ * 1. 以本次行军保存的时段决定次数上限；
  * 2. 必须取得有效 marchId 与剩余时间（否则失败关闭，不盲目消耗道具）；
  * 3. 剩余时间 <= 10 秒时不加速。
  */
@@ -154,17 +165,13 @@ export function computeAccelerationNetReductionMs(beforeInfo, afterInfo, elapsed
 
 /**
  * 计算行军等待截止时间戳：
- * - 确认加速有效时：若加速后真实剩余时间 > 60s（如跨2跳仅加速1次），按真实剩余时间等待；否则按 acceleratedAt + 60s；
+ * - 确认加速有效时：从最后一次确认有效的加速起，等待时段下限与服务端剩余时间中的较大值；
  * - 未加速或加速无法确认时：按保守等待时间（1跳 120s / 2跳 240s，且不小于已知真实剩余时间）。
  */
 export function computeMarchCheckDeadlineMs(record) {
   if (record?.marchWaitMs === 0) return Number(record.marchStartedAt) || 0;
   if (record?.accelerationSucceeded && record?.acceleratedAt) {
-    const afterMs = Number(record.marchRemainingAfterMs);
-    const waitAfterAcc = Number.isFinite(afterMs) && afterMs > ACCELERATED_MARCH_CHECK_MS
-      ? afterMs
-      : ACCELERATED_MARCH_CHECK_MS;
-    return Number(record.acceleratedAt) + waitAfterAcc;
+    return Number(record.acceleratedAt) + confirmedWaitMs(record, record.marchRemainingAfterMs);
   }
   const waitMs = record?.marchWaitMs ?? computeConservativeWaitMs(record, record?.marchRemainingBeforeMs ?? null);
   return (Number(record?.marchStartedAt) || 0) + waitMs;
@@ -172,7 +179,7 @@ export function computeMarchCheckDeadlineMs(record) {
 
 /**
  * 执行受控行军加速：
- * - 1 跳最多加速 1 次；2 跳最多连续加速 2 次（两次间隔 3000ms）；
+ * - 北京时间 20:10 前出发最多两次，之后最多一次，两次间隔至少 3000ms；
  * - 每次发包前先持久化 accelerationIntentAt 与 accelerationAttempts（超时/结果不明绝不重发）；
  * - 扣除自然时间流逝后，仅当净缩减 >= 3000ms 才认定 effectConfirmed 与 succeeded；
  * - 若第 1 次失败、超时或无法确认缩短，立即保守回退，不再发第 2 次加速。
@@ -191,7 +198,8 @@ export async function tryAccelerateMarch({
   const maxAttempts = resolveMaxAccelerationAttempts(record);
   const trace = (event, detail) => diagnostic?.record(event, {
     battlefieldId: session.battlefieldId, roleCodeId: session.roleCodeId,
-    target: record.target, maxAttempts, ...detail,
+    target: record.target, maxAttempts, marchPhase: record.marchPhase ?? 'legacy',
+    minCheckMs: confirmedWaitMs(record, 0), ...detail,
   });
   const inspect = response => inspectOwnMarch(session.snapshot, session.roleCodeId, response, now(),
     { marchId: record.marchId, target: record.target });
@@ -206,7 +214,7 @@ export async function tryAccelerateMarch({
     save({ state: 'waiting_arrival', accelerationSucceeded: true, accelerationEffectConfirmed: true,
       accelerationConfirmedCount: intent.attempt, pendingAcceleration: null,
       accelerationAttempted: intent.attempt >= maxAttempts, acceleratedAt: at,
-      marchRemainingAfterMs: after.remainingMs, marchWaitMs: Math.max(ACCELERATED_MARCH_CHECK_MS, after.remainingMs),
+      marchRemainingAfterMs: after.remainingMs, marchWaitMs: confirmedWaitMs(record, after.remainingMs),
       accelerationError: null });
     return true;
   };
@@ -268,6 +276,7 @@ export async function tryAccelerateMarch({
     const effectConfirmed = verify(intent, after, at);
     trace('march.acceleration.response', { marchId: intent.marchId, attempt: intent.attempt,
       effectConfirmed, remainingBeforeMs: before.remainingMs, remainingAfterMs: after.remainingMs,
+      checkAt: computeMarchCheckDeadlineMs(record),
       netReductionMs: computeAccelerationNetReductionMs(before, after, at - intent.at) });
     if (!effectConfirmed) {
       save({ state: 'waiting_arrival', accelerationAttempted: true, accelerationError: '当前行军的加速效果待核验，等待到达' });

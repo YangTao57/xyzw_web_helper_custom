@@ -2,6 +2,12 @@
 
 更新于 2026-12-19。本页记录项目维护与补丁流程。
 
+## 盐场测试 V8 P4（2026-12-19）
+
+基于 GitHub main `19e4dd58ca19556b3efc35ff280456853ac523d4`。将 `patch_salt_test_v8_p4_20261219.py` 放在项目根目录。运行 `python patch_salt_test_v8_p4_20261219.py --check` 预检，`--diff` 预览，无参数时自动备份并安装。使用 Python 3.9 或以上版本。出现目标文件冲突时先核对本地修改。恢复命令为 `python patch_salt_test_v8_p4_20261219.py --restore latest`。备份保存在 `_patch_backups/SALT_TEST_V8_20261219_P4/`。
+
+用 `node scripts/maintenance/test.mjs salt`、`node scripts/maintenance/test.mjs schedule` 和 `node scripts/maintenance/verify.mjs` 验证。脚本不会部署或重置浏览器数据。避免在活动运行中热更新，按原流程重新构建后确认诊断中 `patchVersion` 为 `SALT_TEST_V8_20261219_P4`。
+
 ## 日常与导入修复（2026-12-19）
 
 从 GitHub main `3a8dfe40f49f46c8b4e5cdbe212b7a551f031778` 生成。项目根目录使用 Python 3.9 以上版本运行 `python patch_daily_fixes_20261219.py --check` 预检，`--diff` 预览，不带参数时先备份再安装。恢复用 `python patch_daily_fixes_20261219.py --restore latest`，备份位于 `_patch_backups/DAILY_FIXES_20261219/`。补丁只操作项目文件，不会自动重建、部署、刷新网页或回退浏览器中的账号及计划。使用开发服务器时写文件可能触发热更新，活动运行期间请避免更换版本。

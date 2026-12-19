@@ -35,7 +35,19 @@ export {
 export const SALT_TEST_STORAGE_KEY = 'xyzw_salt_test_v1';
 export const SALT_TEST_STATE_DB_NAME = 'xyzw-salt-test-state-v1';
 export const MIN_MARCH_MS = 120000;
+export const DEFAULT_SALT_TEST_MAX_TARGETS = 15;
+// P3 已经发出的行军没有时段标记。继续使用其旧规则核验，避免升级后追加扣费。
 export const ACCELERATED_MARCH_CHECK_MS = 60000;
+export const SALT_TEST_PHASES = Object.freeze({
+  early: Object.freeze({ maxAccelerations: 2, minCheckMs: 45000 }),
+  late: Object.freeze({ maxAccelerations: 1, minCheckMs: 55000 }),
+});
+
+export function saltTestPhaseAt(at) {
+  const beijing = new Date(at + 8 * 3600000);
+  const minutes = beijing.getUTCHours() * 60 + beijing.getUTCMinutes();
+  return minutes < 20 * 60 + 10 ? 'early' : 'late';
+}
 export const MIN_ACCELERATE_REMAINING_MS = 10000;
 export const MIN_ACCELERATION_NET_REDUCTION_MS = 3000;
 export const ACCELERATION_RETRY_GAP_MS = 3000;
@@ -232,6 +244,11 @@ function evaluateSteppingStonePotential(buildingId, legionId, map) {
 
 // Lower keys sort first. Coordinates only stabilize presentation. Server point is metadata.
 export function targetPriorityKey(target) {
+  // 后半场只比较归属、跳数和实际道路长度。同级候选仍按同团分配人数均衡。
+  if (target.selectionPhase === 'late') {
+    const neutral = target.belongsLegionId === -1 || target.belongsLegionId === 0;
+    return [neutral ? 0 : 1, target.buildingHops, target.distance];
+  }
   return [-target.score, target.buildingHops, -target.lookaheadBestScore,
     -target.lookaheadHighCount, target.distance, target.belongsLegionId === -1 ? 0 : 1];
 }
@@ -275,8 +292,8 @@ export function firstMarchStarted(record) {
  * 盐场测试独立导航规划：
  * 1. 允许己方大本营（type=4）与己方已占领据点（type=1/2/3/5/6）作为中转通行；
  * 2. 限制最多跨 maxHops 跳（默认 2 跳），尽量只跨 1 跳，不规划 3 跳及以上长途目标；
- * 3. 类型优先级依次为 6、5、3、2、1；
- * 4. 同类型先比较跳数。类型 1 再比较前瞻目标的权重和数量，最后比较距离。
+ * 3. 前段依次比较类型 6、5、3、2、1 和跳数。类型 1 再比较前瞻权重和数量。
+ * 4. 后段先中立再敌方，只按跳数和道路距离就近选择。协调器随后核验驻守。
  */
 export function saltTestNavigationPlan(role, buildings, excluded = [], metadata = {}, options = {}) {
   const start = normalizePosition(role?.position);
@@ -337,7 +354,7 @@ export function saltTestNavigationPlan(role, buildings, excluded = [], metadata 
           || (nextHops === existing.buildingHops && nextDist < existing.distance)
         ) {
           const score = buildingScoreOfType(tile.type);
-          const potential = tile.type === 1
+          const potential = options.selectionPhase !== 'late' && tile.type === 1
             ? evaluateSteppingStonePotential(nid, legionId, map)
             : { lookaheadBestScore: 0, lookaheadHighCount: 0 };
           candidateMap.set(nid, {
@@ -346,6 +363,7 @@ export function saltTestNavigationPlan(role, buildings, excluded = [], metadata 
             buildingId: nid,
             distance: nextDist,
             buildingHops: nextHops,
+            selectionPhase: options.selectionPhase ?? 'early',
             path: nextPath,
             type: tile.type,
             score, // 据点类型优先级
@@ -519,7 +537,7 @@ function extractEntryLegionId(entry) {
 }
 
 /**
- * 检查中立据点是否存在其他俱乐部玩家驻守。
+ * 检查中立据点和后半场敌方备选据点是否有外团驻守。
  * 遵循失败关闭策略：无法可靠识别驻守玩家所属军团或缺少全图角色视图时禁止攻击。
  */
 export function inspectBuildingOccupancy(buildingId, selfLegionId, snapshot, options = {}) {
@@ -538,8 +556,12 @@ export function inspectBuildingOccupancy(buildingId, selfLegionId, snapshot, opt
     };
   }
 
-  // 非中立据点（敌方归属）不触发“中立据点他团驻守禁止攻击”规则，交由原有合法性规则处理
-  if (!building.isNeutral) {
+  // 后半场的敌方备选点也必须通过成员表、角色位置和战斗队列核验。
+  if (options.requireClearGarrison && !building.isNeutral && !(building.belongsLegionId > 0)) {
+    return { blocked: true, buildingId, isNeutral: false, otherLegions: [], occupantCount: 0,
+      reason: 'owner-unconfirmed', evidence: { belongsLegionId: building.belongsLegionId } };
+  }
+  if (!building.isNeutral && !options.requireClearGarrison) {
     return {
       blocked: false,
       reason: 'not-neutral',
@@ -597,7 +619,7 @@ export function inspectBuildingOccupancy(buildingId, selfLegionId, snapshot, opt
       blocked: true,
       reason: 'other-legion-in-building-field',
       buildingId,
-      isNeutral: true,
+      isNeutral: building.isNeutral,
       otherLegions: [...otherLegions],
       occupantCount: otherLegions.size,
       evidence: { inspectedFields, buildingKeys: building.rawKeys },
@@ -631,7 +653,7 @@ export function inspectBuildingOccupancy(buildingId, selfLegionId, snapshot, opt
       blocked: true,
       reason: 'other-legion-occupant-detected',
       buildingId,
-      isNeutral: true,
+      isNeutral: building.isNeutral,
       otherLegions: [...otherLegions],
       occupantCount: sameTileCount,
       evidence: { roleCount: roleEntries.length, sameTileCount },
@@ -639,13 +661,17 @@ export function inspectBuildingOccupancy(buildingId, selfLegionId, snapshot, opt
   }
 
   if (unknownField || unknownRole) {
-    return { blocked: true, buildingId, isNeutral: true, otherLegions: [], occupantCount: sameTileCount,
+    return { blocked: true, buildingId, isNeutral: building.isNeutral, otherLegions: [], occupantCount: sameTileCount,
       reason: unknownField ? 'building-occupant-legion-unverifiable' : 'role-legion-unverifiable',
       evidence: { field: unknownField, roleKey: unknownRole } };
   }
 
   const fullRoles = (snapshot.rolesSnapshotComplete === true || options.rolesSnapshotComplete === true)
     && roleEntries.length > 0;
+  if (options.requireClearGarrison && !fullRoles) {
+    return { blocked: true, buildingId, isNeutral: building.isNeutral, otherLegions: [], occupantCount: sameTileCount,
+      reason: 'occupancy-unverifiable-single-role-snapshot', evidence: { roleCount: roleEntries.length } };
+  }
   if (queueCount || combatants.length) {
     const [actor] = combatants;
     const members = building.memberV2;
@@ -663,20 +689,20 @@ export function inspectBuildingOccupancy(buildingId, selfLegionId, snapshot, opt
     const evidence = { field: 'battleQueue', ...opaqueBattle, queueCount,
       combatants, basis: leased ? 'local-permit' : verified ? 'roster-and-position' : 'unresolved' };
     if (leased) evidence.roleCodeId = actor;
-    return { blocked: true, waitForTeammate: Boolean(verified), buildingId, isNeutral: true,
+    return { blocked: true, waitForTeammate: Boolean(verified), buildingId, isNeutral: building.isNeutral,
       reason: verified ? 'teammate-in-combat' : 'building-occupant-legion-unverifiable',
       otherLegions: [], occupantCount: sameTileCount, evidence };
   }
 
   // 3. 若快照中完全缺少其他角色视图（仅含自己且无据点驻守字段），按失败关闭策略阻止盲攻
   const hasMemberList = inspectedFields.some(field => field !== 'battleQueue');
-  const testRoleView = options.allowSingleRoleSnapshot === true && roleEntries.length > 0;
+  const testRoleView = !options.requireClearGarrison && options.allowSingleRoleSnapshot === true && roleEntries.length > 0;
   if (!hasMemberList && !testRoleView) {
     return {
       blocked: true,
       reason: 'occupancy-unverifiable-single-role-snapshot',
       buildingId,
-      isNeutral: true,
+      isNeutral: building.isNeutral,
       otherLegions: [],
       occupantCount: sameTileCount,
       evidence: { roleCount: roleEntries.length, buildingKeys: building.rawKeys },
@@ -687,7 +713,7 @@ export function inspectBuildingOccupancy(buildingId, selfLegionId, snapshot, opt
     blocked: false,
     reason: 'clear',
     buildingId,
-    isNeutral: true,
+    isNeutral: building.isNeutral,
     otherLegions: [],
     occupantCount: sameTileCount,
     evidence: { roleCount: roleEntries.length, sameTileCount, inspectedFields },

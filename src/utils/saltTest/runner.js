@@ -1,6 +1,9 @@
 import { abortError, wait } from '../saltField/runner.js';
 import {
   ATTACK_INTERVAL_MS,
+  DEFAULT_SALT_TEST_MAX_TARGETS,
+  SALT_TEST_PHASES,
+  saltTestPhaseAt,
   MAX_ATTEMPTS,
   MIN_MARCH_MS,
   MIN_RULE_ATTACK_INTERVAL_MS,
@@ -26,7 +29,7 @@ import {
 import { computeMarchCheckDeadlineMs, inspectOwnMarch, tryAccelerateMarch } from './accelerator.js';
 import { SaltTestCoordinator } from './coordinator.js';
 
-// SALT_TEST_V8_20261212_P3
+// SALT_TEST_V8_20261219_P4
 export { abortError, wait };
 
 const MAX_BLOCKED_RESELECTS = 3;
@@ -50,7 +53,7 @@ export class SaltTestRunner {
     diagnostic = null,
     attackIntervalMs = ATTACK_INTERVAL_MS,
     enableAcceleration = true,
-    maxTargets = 5,
+    maxTargets = DEFAULT_SALT_TEST_MAX_TARGETS,
     maxRoundsPerTarget = 120,
     arrivalPollTimeoutMs = 60000,
     captureConfirmTimeoutMs = 20000,
@@ -457,6 +460,12 @@ export class SaltTestRunner {
       buildingId: targetId, reason });
   }
 
+  // 已发出的行军保留加速时段。后半场的驻守核验也覆盖前半场出发、此时才到达的账号。
+  currentOccupancyOptions() {
+    return this.record?.marchPhase === 'late' || saltTestPhaseAt(this.now()) === 'late'
+      ? { ...this.occupancyOptions, requireClearGarrison: true } : this.occupancyOptions;
+  }
+
   async prepareAndMarch(session) {
     if (this.record.state === 'dead') return { done: true, reason: 'dead' };
     let role = await this.fresh(session);
@@ -548,6 +557,7 @@ export class SaltTestRunner {
       this.save({ state: 'targeting', target: null, error: null });
       const group = this.coordinator.getGroup(session.battlefieldId, this.record.legionId);
       const view = group.sharedBattlefield || session.snapshot;
+      const selectionPhase = saltTestPhaseAt(this.now());
       const original = this.record.initialTargetAssignment;
       const initial = original && (original.invalidatedAt != null || original.dispatchedAt == null);
       let preferredId = initial && original.invalidatedAt == null ? original.buildingId : group.roleTargets.get(session.roleCodeId);
@@ -565,7 +575,7 @@ export class SaltTestRunner {
         if (preferredId) {
           const tile = readBuildingState(view, preferredId);
           const occupancy = this.coordinator.inspectOccupancy(session.battlefieldId, this.record.legionId,
-            preferredId, view, this.occupancyOptions);
+            preferredId, view, this.currentOccupancyOptions());
           const foreign = ['other-legion-occupant-detected', 'other-legion-in-building-field'].includes(occupancy.reason);
           const removed = view.buildingData?.[preferredId] === null && !readBuildingState(session.snapshot, preferredId).exists;
           if (foreign) this.coordinator.blockTarget(session.battlefieldId, this.record.legionId, preferredId, session.roleCodeId);
@@ -583,6 +593,7 @@ export class SaltTestRunner {
         battlefieldId: session.battlefieldId, legionId: this.record.legionId, role,
         snapshot: view, roleCodeId: session.roleCodeId, excluded: this.record.excluded,
         preferredId, requirePreferred: Boolean(initial && preferredId),
+        selectionPhase, personalSnapshot: session.snapshot,
       });
 
       if (!selection.target) {
@@ -604,7 +615,7 @@ export class SaltTestRunner {
       const target = selection.target;
       // A shared decision still needs a route and occupancy check on this socket's fresh frame.
       const own = this.coordinator.candidatesFor({ ...this.record, role, snapshot: session.snapshot,
-        preferredId: target.buildingId }).eligible.find(t => t.buildingId === target.buildingId);
+        preferredId: target.buildingId, selectionPhase }).eligible.find(t => t.buildingId === target.buildingId);
       if (!own || own.belongsLegionId !== target.belongsLegionId) {
         this.save({ state: 'idle_pending', error: '本人战场数据尚未确认已分配目标及路线，保留目标' });
         return { done: true, reason: 'route-unconfirmed' };
@@ -613,8 +624,9 @@ export class SaltTestRunner {
       if (initial) {
         const current = this.record.initialTargetAssignment;
         let assignment = current;
-        if (current.invalidatedAt != null) {
-          assignment = { allocationVersion: 8, allocationId: current.allocationId, strongholdId: current.strongholdId,
+        if (current.invalidatedAt != null || current.buildingId !== target.buildingId
+          || (current.selectionPhase ?? 'early') !== selectionPhase) {
+          assignment = { selectionPhase, allocationVersion: 8, allocationId: current.allocationId, strongholdId: current.strongholdId,
             buildingId: target.buildingId, priorityKey: targetPriorityKey(target), previousOwner: target.belongsLegionId,
             candidateIds: selection.eligible.filter(t => !compareTargetPriority(t, target)).map(t => t.buildingId),
             assignedAt: this.now(), reason: 'rebalanced', priorBuildingId: current.buildingId };
@@ -624,15 +636,25 @@ export class SaltTestRunner {
               [...group.claims].map(([id, claims]) => [id, claims.size])) });
         }
       }
+      // 时段以本次行军意图为准。选点与发出之间跨界时先重新选点，不重复发送。
+      const marchIntentAt = this.now();
+      if (saltTestPhaseAt(marchIntentAt) !== selectionPhase) {
+        this.coordinator.releaseTarget(session.battlefieldId, this.record.legionId, target.buildingId, session.roleCodeId);
+        if (initial) this.invalidateInitial(target.buildingId, 'phase-changed-before-dispatch');
+        continue;
+      }
+      const policy = SALT_TEST_PHASES[selectionPhase];
       const dispatched = initial ? { initialTargetAssignment: { ...this.record.initialTargetAssignment,
-        dispatchedAt: this.now() } } : {};
+        dispatchedAt: marchIntentAt } } : {};
       if (arrived(role, target)) {
         this.save({
           ...dispatched,
           target,
           state: 'ready',
-          marchIntentAt: this.now(),
-          marchStartedAt: this.now(),
+          marchIntentAt,
+          marchPhase: selectionPhase,
+          accelerationMaxAttempts: 0,
+          marchStartedAt: marchIntentAt,
           marchAccepted: true,
           marchWaitMs: 0,
           accelerationAttempted: false,
@@ -649,7 +671,9 @@ export class SaltTestRunner {
         state: 'submitting',
         pendingAcceleration: null,
         zeroHpRounds: 0,
-        marchIntentAt: this.now(),
+        marchIntentAt,
+        marchPhase: selectionPhase,
+        accelerationMaxAttempts: policy.maxAccelerations,
         marchAccepted: false,
         marchId: null,
         accelerationIntentAt: null,
@@ -670,6 +694,9 @@ export class SaltTestRunner {
         legionID: this.record.legionId,
         target,
         marchIntentAt: this.record.marchIntentAt,
+        marchPhase: selectionPhase,
+        maxAttempts: policy.maxAccelerations,
+        minCheckMs: policy.minCheckMs,
       });
 
       this.check();
@@ -1000,7 +1027,8 @@ export class SaltTestRunner {
     if (check.dead || !arrived(check.role, this.record.target) || !this.isPeerFreeze(group, targetId)
       || group.inFlightAttacks.get(targetId)?.size || group.pendingCaptures.has(targetId)
       || !group.sharedBattlefield || group.batchCaptures.has(targetId)) return false;
-    const candidates = snapshot => this.coordinator.candidatesFor({ ...this.record, role: check.role,
+    const selectionPhase = saltTestPhaseAt(this.now());
+    const candidates = snapshot => this.coordinator.candidatesFor({ ...this.record, role: check.role, selectionPhase,
       snapshot, excluded: [...(this.record.excluded || []), targetId] }).eligible;
     const local = candidates(session.snapshot);
     return candidates(group.sharedBattlefield).some(t => local.some(c =>
@@ -1029,7 +1057,7 @@ export class SaltTestRunner {
         await this.fresh(session);
         const tile = readBuildingState(session.snapshot, targetId);
         if (!tile.exists || tile.hP == null || tile.hP === 0 || tile.belongsLegionId === legion) return { retry: true };
-        const occupancy = this.coordinator.inspectOccupancy(field, legion, targetId, session.snapshot, this.occupancyOptions);
+        const occupancy = this.coordinator.inspectOccupancy(field, legion, targetId, session.snapshot, this.currentOccupancyOptions());
         const active = this.coordinator.getGroup(field, legion).inFlightAttacks.get(targetId)?.size || 0;
         const unknown = temporaryOccupancy.has(occupancy.reason);
         if (!occupancy.waitForTeammate && !unknown && (occupancy.blocked || !active)) return { retry: true };
@@ -1231,10 +1259,11 @@ export class SaltTestRunner {
         return this.confirmOccupation(activeSession, targetId, this.record.target.belongsLegionId ?? bBefore.belongsLegionId);
       }
 
+      const occupancyOptions = this.currentOccupancyOptions();
       let occupancy = this.coordinator.inspectOccupancy(activeSession.battlefieldId, this.record.legionId,
-        targetId, activeSession.snapshot, this.occupancyOptions);
+        targetId, activeSession.snapshot, occupancyOptions);
       if (shared && !occupancy.blocked) occupancy = this.coordinator.inspectOccupancy(activeSession.battlefieldId,
-        this.record.legionId, targetId, shared, this.occupancyOptions);
+        this.record.legionId, targetId, shared, occupancyOptions);
       if (occupancy.blocked && !occupancy.waitForTeammate && !temporaryOccupancy.has(occupancy.reason)) {
         const targetLevelBlock = [
           'other-legion-occupant-detected',
@@ -1246,7 +1275,7 @@ export class SaltTestRunner {
         this.save({
           state: 'blocked',
           blockedTargets: [...new Set([...(this.record.blockedTargets || []), targetId])],
-          error: `中立据点 ${targetId} 禁止攻击（${occupancy.reason}）`,
+          error: `据点 ${targetId} 禁止攻击（${occupancy.reason}）`,
         });
         this.diagnostic?.record('occupation.target.blocked', {
           battlefieldId: activeSession.battlefieldId,
@@ -1281,12 +1310,13 @@ export class SaltTestRunner {
         ? { granted: false, reason: occupancy.reason, evidence: occupancy.evidence }
         : this.coordinator.tryAcquireAttackPermit(activeSession.battlefieldId, this.record.legionId,
           targetId, activeSession.roleCodeId, Math.min(bBefore.hP, publicTile.hP),
-          { round: (this.record.attackRound || 0) + 1, requestedAt: this.now() });
+          { round: (this.record.attackRound || 0) + 1, requestedAt: this.now(),
+            requireClearGarrison: occupancyOptions.requireClearGarrison === true });
       if (!permit.granted) {
         if (permit.reason === 'cross-legion-target-conflict') {
           this.coordinator.releaseTarget(activeSession.battlefieldId, this.record.legionId, targetId, activeSession.roleCodeId);
           this.save({ state: 'blocked', blockedTargets: [...new Set([...(this.record.blockedTargets || []), targetId])],
-            error: '中立据点存在其他军团的未完成认领' });
+            error: '目标据点存在其他军团的未完成认领' });
           return { status: 'blocked', reselectable: true, reason: permit.reason };
         }
         // A teammate may have frozen the target during our read. Re-evaluate the actor's status.

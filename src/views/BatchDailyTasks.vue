@@ -18,7 +18,7 @@
 
         <SaltDiagnosticsPanel />
         <n-card v-if="saltTestRows.length" title="盐场测试（自动占领）" size="small" style="margin-bottom: 12px">
-          <p>V8 P3 · 本批有个人命中的账号 {{ saltTestRows.filter(row => row.batchHitCount > 0).length }} / {{ saltTestRows.length }}。同点优先照顾零命中账号。本人未决和队友暂停分别提示。</p>
+          <p>V8 P4 · 每号最多处理 15 个据点。本批有个人命中的账号 {{ saltTestRows.filter(row => row.batchHitCount > 0).length }} / {{ saltTestRows.length }}。北京时间 20:10 前优先高分，最多加速 2 次，至少 45 秒后复查。此后优先就近中立空点，无可用中立点时才选无人驻守的敌方据点，最多加速 1 次，至少 55 秒后复查。</p>
           <div v-for="row in saltTestRows" :key="row.tokenId" style="margin-bottom: 6px; overflow-wrap: anywhere">
             {{ tokens.find(t => t.id === row.tokenId)?.name || row.tokenId }}：
             <n-text :type="row.verificationRequired || ['warning', 'partial'].includes(row.resultStatus) ? 'warning' : undefined">{{ saltTestRowLabel(row) }}</n-text>

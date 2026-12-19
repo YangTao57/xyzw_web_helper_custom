@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   ACCELERATED_MARCH_CHECK_MS,
+  saltTestPhaseAt,
   ATTACK_INTERVAL_MS,
   MIN_MARCH_MS,
   MIN_RULE_ATTACK_INTERVAL_MS,
@@ -24,7 +25,7 @@ import {
 import { SaltTestCoordinator } from '../src/utils/saltTest/coordinator.js';
 import { SaltTestRunner, runSaltTestBatch } from '../src/utils/saltTest/runner.js';
 import { SALT_TEST_DIAGNOSTIC_VERSION, SaltTestDiagnosticRecorder, expandSaltTestEvents, saltTestBattlefieldEvidence } from '../src/utils/saltTest/diagnostics.js';
-import { evaluateAcceleration, inspectOwnMarch, resolveMaxAccelerationAttempts } from '../src/utils/saltTest/accelerator.js';
+import { computeMarchCheckDeadlineMs, evaluateAcceleration, inspectOwnMarch, resolveMaxAccelerationAttempts } from '../src/utils/saltTest/accelerator.js';
 
 function memoryStorage() {
   const map = new Map();
@@ -325,7 +326,7 @@ test('中立据点存在其他俱乐部玩家或无法识别军团时禁止攻�
   assert.equal(r3.reason, 'occupancy-unverifiable-single-role-snapshot');
 });
 
-test('行军加速规则：剩余<=10秒不加速、每次行军最多加速一次、超时不重复消耗、60秒后仍须核验真实到达', async () => {
+test('行军加速规则：剩余<=10秒不加速、前段一跳可加速两次、超时不重复消耗、复查仍须核验真实到达', async () => {
   const marchInfoLow = inspectOwnMarch({
     marches: { '25': { marchId: 25, roleCodeId: 'A', endTime: 109000 } },
   }, 'A', null, 100000);
@@ -333,14 +334,14 @@ test('行军加速规则：剩余<=10秒不加速、每次行军最多加速一�
   assert.equal(dLow.shouldAccelerate, false);
   assert.equal(dLow.reason, 'remaining-time-below-10s');
 
-  // 正常加速一次并在 60 秒后仍通过真实坐标核验到达
+  // 前段正常加速两次，到期后仍通过真实坐标核验到达
   const simOk = createSimulation({
     buildings: { '1_2': { id: '1_2', type: 1, hP: 1, maxHP: 1, belongsLegionId: -1 } },
     marchDurationMs: 100000,
   });
   const rOk = simOk.makeRunner('A', { legionID: 7 });
   await runSaltTestBatch([rOk], simOk.controller.signal, { occupancyOptions: { allowSingleRoleSnapshot: true } });
-  assert.equal(simOk.calls.filter(c => c.cmd === 'war_speedup').length, 1);
+  assert.equal(simOk.calls.filter(c => c.cmd === 'war_speedup').length, 2);
   assert.equal(rOk.record.state, 'occupied');
 
   // 加速请求超时后绝不重复发送 war_speedup，回退至 120s 到达检查
@@ -353,7 +354,7 @@ test('行军加速规则：剩余<=10秒不加速、每次行军最多加速一�
   assert.equal(simTimeout.calls.filter(c => c.cmd === 'war_speedup').length, 1);
   assert.equal(rTimeout.record.state, 'occupied');
 
-  // 60秒后若角色仍未真实到达，不能发送攻击
+  // 复查时若角色仍未真实到达，不能发送攻击
   const simNever = createSimulation({
     buildings: { '1_2': { id: '1_2', type: 1, hP: 1, maxHP: 1, belongsLegionId: -1 } },
     neverArrive: true,
@@ -2416,8 +2417,8 @@ test('V8 P1：旧私图的己方归属不能核销本人攻击，删除标记下
   assert.equal(runner.record.capturePending ?? null, null);
   const diagnostic = await sim.diagnostic.snapshot();
   assert.equal(diagnostic.diagnosticVersion, 'SALT_TEST_V8_20261207');
-  assert.equal(diagnostic.patchVersion, 'SALT_TEST_V8_20261212_P3');
-  assert.equal(diagnostic.sourceBaseline, 'cb82d80a9130ae32a9d95c272a386c0fa2b5f18c');
+  assert.equal(diagnostic.patchVersion, 'SALT_TEST_V8_20261219_P4');
+  assert.equal(diagnostic.sourceBaseline, '19e4dd58ca19556b3efc35ff280456853ac523d4');
   await sim.diagnostic.flush();
 });
 
@@ -2426,6 +2427,7 @@ test('V8 P1：旧私图的己方归属不能核销本人攻击，删除标记下
 async function simulateSaltRotation({
   players = 15, capacity = 3, hp = 30, settleMs = 5000, staggerMs = 0, stopOnYield = false,
   afterHandoff, maxTargets = 1, extraHp = [], branches = false, slowFirst = false, connectMs = 600,
+  startTime, marchDurationMs,
 } = {}) {
   const timers = [], rows = {}, releases = [], yields = [];
   const b = tile(hp), slots = createConnectionSlots();
@@ -2436,7 +2438,7 @@ async function simulateSaltRotation({
   const buildings = { '1_2': b };
   if (branches) Object.assign(buildings, { '0_6': tile(30), '2_6': tile(30) });
   extraHp.forEach((n, i) => { buildings[`1_${i + 3}`] = tile(n); });
-  const sim = createSimulation({ buildings, onSend({ cmd, id, roles, params }) {
+  const sim = createSimulation({ buildings, startTime, marchDurationMs, onSend({ cmd, id, roles, params }) {
     if (cmd !== 'war_startattackbuilding') return undefined;
     const b = buildings[params.buildingId];
     assert.equal(roles[id].state, 'idle');
@@ -2645,6 +2647,8 @@ test('V8 P2：模拟 15 号 3 槽五轮，前四轮同点、第五轮 5/5/5，�
   // Only HP totals and roster size mirror the field log. Positions, timing
   // and server responses are synthetic. Everyone starts at the first tile.
   const { sim, rows, amounts, group, log, releases } = await simulateSaltRotation({
+    // 前版样例行军 100 秒，一次加速后 60 秒复查。在后段用 120 秒行军保持相同交接节奏。
+    startTime: Date.parse('2026-12-19T20:10:00+08:00'), marchDurationMs: 120000,
     extraHp: [80, 30, 50, 30], branches: true, maxTargets: 5, staggerMs: 750,
   });
   assert.equal(attacks(sim).length, 280);
@@ -2883,5 +2887,178 @@ test('V8 P3：每人每点最多为零命中队友让位一次，错过同点不
     assert.equal(row.batchHitTargetCount, Number(row.batchHitCount > 0));
     assert.equal(row.batchObserveOnlyCount, Number(!row.batchRequestCount));
     if (!row.batchHitCount) assert.equal(saltTestResult(row).status, 'warning');
+  }
+});
+
+const p4Boundary = Date.parse('2026-12-19T20:10:00+08:00');
+const p4Origin = { state: 'idle', position: { x: 10, y: 10 }, legionID: 7 };
+const p4Map = sites => ({ '10_10': tile(8, 7, 4), ...sites });
+
+test('V8 P4：北京时间按每次出发分段，旧记录与跨时段恢复均不增加预算', () => {
+  assert.equal(saltTestPhaseAt(p4Boundary - 1), 'early');
+  assert.equal(saltTestPhaseAt(p4Boundary), 'late');
+  assert.equal(saltTestPhaseAt(Date.parse('2026-12-20T12:09:59Z')), 'early');
+  for (const [phase, hops, budget, floor] of [
+    ['early', 1, 2, 45000], ['early', 2, 2, 45000], ['late', 1, 1, 55000], ['late', 2, 1, 55000],
+    [undefined, 1, 1, 60000], [undefined, 2, 2, 60000],
+  ]) {
+    const saved = JSON.parse(JSON.stringify({ marchPhase: phase, target: { buildingHops: hops },
+      acceleratedAt: p4Boundary + 3000, accelerationSucceeded: true, marchRemainingAfterMs: 23000 }));
+    assert.equal(resolveMaxAccelerationAttempts(saved), budget);
+    assert.equal(computeMarchCheckDeadlineMs(saved), saved.acceleratedAt + floor);
+    saved.marchRemainingAfterMs = 91600;
+    assert.equal(computeMarchCheckDeadlineMs(saved), saved.acceleratedAt + 91600);
+  }
+});
+
+test('V8 P4：一跳与两跳使用同一时段规则，跨界不改在途策略，长行军不得提前攻击', async () => {
+  for (const [hops, offset, duration, speeds, wait] of [
+    [1, -1500, 100000, 2, 45000], [2, -120000, 100000, 2, 45000],
+    [1, 0, 100000, 1, 55000], [2, 30000, 180000, 1, 90000],
+  ]) {
+    const buildings = p4Map(hops === 1 ? { '10_11': tile(1) } : { '10_11': tile(3, 7), '10_12': tile(1) });
+    const sim = createSimulation({ startTime: p4Boundary + offset, buildings, strongholdId: '10_10',
+      marchDurationMs: duration });
+    const runner = sim.makeRunner('A', p4Origin);
+    await runBatch(sim, runner);
+    const sent = sim.calls.filter(c => c.cmd === 'war_speedup');
+    assert.equal(sent.length, speeds, JSON.stringify(sim.calls));
+    if (speeds === 2) assert.ok(sent[1].at - sent[0].at >= 3000);
+    if (offset === -1500) assert.ok(sent[0].at < p4Boundary && sent[1].at > p4Boundary);
+    assert.equal(attacks(sim).length, 1);
+    assert.equal(attacks(sim)[0].at - sent.at(-1).at, wait);
+  }
+});
+
+function p4Choose(sites, args = {}, roster = {}, extra = {}) {
+  const coordinator = new SaltTestCoordinator({ random: () => 0 });
+  const snapshot = { buildingData: p4Map(sites), rolesSnapshotComplete: true, roles: { A: p4Origin, ...roster }, ...extra };
+  return coordinator.selectTarget({ battlefieldId: 'bf', legionId: 7, roleCodeId: 'A', role: p4Origin,
+    snapshot, selectionPhase: 'late', ...args }).target?.buildingId ?? null;
+}
+
+test('V8 P4：前段保留高分，后段先中立再敌方，各自就近，过期预分配不能抢占优先级', () => {
+  const near = '9_10', far = '10_12';
+  const sites = { [near]: tile(1, -1, 1), '10_11': tile(3, 7), [far]: tile(2, 0, 6) };
+  assert.equal(p4Choose(sites, { selectionPhase: 'early' }), far);
+  assert.equal(p4Choose(sites, { preferredId: far, requirePreferred: true }), near);
+  sites[near] = tile(1, 8, 6);
+  sites[far] = tile(2, -1, 1);
+  assert.equal(p4Choose(sites, { preferredId: near, requirePreferred: true }), far);
+  sites[near] = tile(1, 8, 1);
+  sites[far] = tile(2, 9, 6);
+  assert.equal(p4Choose(sites), near);
+  assert.equal(p4Choose(sites, {}, { B: { ...p4Origin, legionID: 8, position: { x: 9, y: 10 } } }), far);
+  sites[near].memberV2 = { B: 1797682240 };
+  assert.equal(p4Choose(sites, {}, { B: { ...p4Origin, legionID: 8 } }), far);
+  sites[far].battleQueue = { unknown: 123 };
+  assert.equal(p4Choose(sites), null);
+});
+
+test('V8 P4：中立点在本人图上有外团则选空敌点，两图归属冲突、成员未知或不完整时拒绝', () => {
+  const sites = { '9_10': tile(1), '10_11': tile(3, 9) };
+  const personalSnapshot = { rolesSnapshotComplete: true, roles: { A: p4Origin,
+    B: { ...p4Origin, legionID: 8, position: { x: 9, y: 10 } } }, buildingData: p4Map(structuredClone(sites)) };
+  assert.equal(p4Choose(sites, { personalSnapshot }), '10_11');
+  personalSnapshot.buildingData['10_11'].belongsLegionId = 8;
+  assert.equal(p4Choose(sites, { personalSnapshot }), null);
+  assert.equal(p4Choose(sites, {}, {}, { rolesSnapshotComplete: false }), null);
+  sites['9_10'].memberV2 = { missing: 1234 };
+  sites['10_11'].memberV2 = null;
+  assert.equal(p4Choose(sites), null);
+});
+
+test('V8 P4：敌方空点在行军途中出现外团，含跨 20:10 的行军均禁止攻击', async () => {
+  for (const offset of [-10000, 0]) {
+    const sim = createSimulation({ startTime: p4Boundary + offset, strongholdId: '10_10',
+      buildings: p4Map({ '10_11': tile(1, 9) }), onSend({ cmd, roles, params }) {
+        if (cmd === 'war_startmarch') roles.B = { state: 'idle', legionID: 9, position: params.target };
+      } });
+    const runner = sim.makeRunner('A', p4Origin);
+    await runBatch(sim, runner);
+    assert.equal(sim.calls.filter(c => c.cmd === 'war_startmarch').length, 1);
+    assert.equal(attacks(sim).length, 0);
+  }
+});
+
+test('V8 P4：默认每号处理 15 个点，第 16 个不出发，跨界下一程改为一次加速', async () => {
+  const buildings = p4Map({});
+  for (let y = 11; y <= 26; y++) buildings[`10_${y}`] = tile(1);
+  const sim = createSimulation({ startTime: p4Boundary - 10000, buildings, strongholdId: '10_10' });
+  const runner = sim.makeRunner('A', p4Origin, { maxTargets: undefined });
+  await runBatch(sim, runner);
+  assert.equal(runner.reportRow().batchHandledCount, 15);
+  assert.equal(sim.calls.filter(c => c.cmd === 'war_startmarch').length, 15);
+  assert.equal(sim.calls.filter(c => c.cmd === 'war_speedup').length, 16);
+  assert.equal(attacks(sim).length, 15);
+  assert.equal(buildings['10_26'].hP, 1);
+});
+
+test('V8 P4：前段 15 号 3 槽原始五轮地图，两次加速后每号命中与本人计数一致', async () => {
+  const { sim, rows, amounts, group } = await simulateSaltRotation({
+    extraHp: [80, 30, 50, 30], branches: true, maxTargets: 5, staggerMs: 750,
+  });
+  assert.equal(group.newCaptureCount, 7);
+  assert.equal(group.attackCount, 280);
+  assert.equal(attacks(sim).length, 280);
+  assert.equal(sim.calls.filter(c => c.cmd === 'war_speedup').length, 120);
+  assert.equal(amounts.reduce((a, b) => a + b, 0), 280);
+  assert.ok(amounts.every(n => n >= 17 && n <= 20), amounts.join(','));
+  for (const row of Object.values(rows)) {
+    assert.equal(row.batchHandledCount, 5);
+    assert.equal(row.batchHitCount, sim.roles[row.tokenId].aB);
+    assert.equal(row.batchRequestCount, row.batchHitCount);
+    const own = attacks(sim).filter(c => c.id === row.tokenId);
+    for (let i = 1; i < own.length; i++) assert.ok(own[i].at - own[i - 1].at >= ATTACK_INTERVAL_MS);
+  }
+});
+
+test('V8 P4：无人驻守的敌方备选仍要核对跨团认领、名单及归属', () => {
+  const c = new SaltTestCoordinator();
+  const group = c.getGroup('bf', 7);
+  c.claimTarget('bf', 7, '9_10', 'A');
+  c.claimTarget('bf', 8, '9_10', 'B');
+  c.targetState(group, '9_10').belongsLegionId = 9;
+  const permit = c.tryAcquireAttackPermit('bf', 7, '9_10', 'A', 3, { requireClearGarrison: true });
+  assert.equal(permit.reason, 'cross-legion-target-conflict');
+  const b = tile(1, 9);
+  delete b.memberV2;
+  assert.equal(p4Choose({ '9_10': b }), null);
+  assert.equal(p4Choose({ '9_10': tile(1, -2) }), null);
+  assert.equal(p4Choose({ '9_10': { ...tile(1, 9), defenders: [{ legionID: 10 }] } }), null);
+});
+
+test('V8 P4：后段仅有一个无人驻守的敌方点，允许行军，抵达核验后再发攻', async () => {
+  const sim = createSimulation({ startTime: p4Boundary, strongholdId: '10_10',
+    buildings: p4Map({ '10_11': tile(1, 9), '9_10': { ...tile(2), memberV2: { unknown: 1 } } }) });
+  const runner = sim.makeRunner('A', p4Origin);
+  await runBatch(sim, runner);
+  assert.equal(runner.reportRow().batchHandledCount, 1);
+  assert.deepEqual(attacks(sim).map(c => c.params.buildingId), ['10_11']);
+  assert.equal(sim.buildings['9_10'].hP, 2);
+});
+
+test('V8 P4：模拟 15 个账号共用 5 槽跨时段处理 15 个点，不抢第 16 个点', async () => {
+  // 首点已到达。其余每点 15 HP，响应、连接耗时、加速效果和道路均为合成数据。
+  const { sim, rows, amounts, log, peak, group } = await simulateSaltRotation({
+    startTime: p4Boundary - 350000, players: 15, capacity: 5, maxTargets: 15, hp: 15, extraHp: Array(15).fill(15),
+  });
+  const starts = log.filter(e => e.event === 'march.intent.saved');
+  assert.equal(peak, 5);
+  assert.equal(Object.keys(rows).length, 15);
+  assert.ok(Object.values(rows).every(row => row.batchHandledCount === 15));
+  assert.equal(sim.buildings['1_17'].hP, 15);
+  assert.equal(group.newCaptureCount, 15);
+  assert.equal(group.attackCount, 225);
+  assert.equal(amounts.reduce((n, v) => n + v, 0), 225);
+  assert.equal(starts.length, 210);
+  const early = starts.filter(e => e.marchIntentAt < p4Boundary).length;
+  assert.ok(early > 0 && early < starts.length);
+  assert.equal(sim.calls.filter(c => c.cmd === 'war_speedup').length, starts.length + early);
+  for (const intent of starts) {
+    const before = intent.marchIntentAt < p4Boundary;
+    assert.equal(intent.marchPhase, before ? 'early' : 'late');
+    assert.equal(intent.maxAttempts, before ? 2 : 1);
+    assert.equal(intent.minCheckMs, before ? 45000 : 55000);
   }
 });

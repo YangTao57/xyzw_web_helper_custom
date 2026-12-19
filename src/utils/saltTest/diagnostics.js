@@ -3,8 +3,8 @@ import { diagnosticValue } from '../saltField/diagnostics.js';
 import { saltTestNavigationPlan } from './model.js';
 
 export const SALT_TEST_DIAGNOSTIC_VERSION = 'SALT_TEST_V8_20261207';
-const PATCH_VERSION = 'SALT_TEST_V8_20261212_P3';
-const SOURCE_BASELINE = 'cb82d80a9130ae32a9d95c272a386c0fa2b5f18c';
+const PATCH_VERSION = 'SALT_TEST_V8_20261219_P4';
+const SOURCE_BASELINE = '19e4dd58ca19556b3efc35ff280456853ac523d4';
 const DB_NAME = 'xyzw-salt-test-diagnostics-v1';
 const MAX_BATCHES = 5;
 // These are chunk sizes. A run may contain any number of chunks.

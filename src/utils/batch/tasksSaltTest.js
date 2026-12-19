@@ -1,5 +1,7 @@
 import {
   ATTACK_INTERVAL_MS,
+  DEFAULT_SALT_TEST_MAX_TARGETS,
+  SALT_TEST_PHASES,
   MIN_MARCH_MS,
   NAVIGATION_VERSION,
   saltTestRowLabel,
@@ -196,16 +198,18 @@ export function createTasksSaltTest(deps) {
             accountName: tokens.value.find(t => t.id === id)?.name || `账号${index + 1}`,
           }));
 
+          const maxTargets = options.maxTargets ?? DEFAULT_SALT_TEST_MAX_TARGETS;
           diagnostic = startSaltTestDiagnostic(accounts, {
             maxActive: batchSettings.maxActive,
             slotPolicy: 'first-hit-v3',
             connectionTimeout: batchSettings.connectionTimeout,
             minMarchMs: MIN_MARCH_MS,
-            acceleratedCheckMs: 60000,
+            phaseSwitchBeijing: '20:10',
+            marchPolicies: SALT_TEST_PHASES,
             attackIntervalMs: ATTACK_INTERVAL_MS,
             navigationVersion: NAVIGATION_VERSION,
             enableAcceleration: options.enableAcceleration !== false,
-            maxTargets: options.maxTargets ?? 5,
+            maxTargets,
           });
           accountDiagnostics = new Map(ids.map((id, index) => [id, diagnostic.scope(accounts[index])]));
           sessionNumber = 0;
@@ -215,7 +219,7 @@ export function createTasksSaltTest(deps) {
           let coordinator = null;
           shouldStop.value = false;
           isRunning.value = true;
-          log('批次', `启动盐场测试 ${SALT_TEST_DIAGNOSTIC_VERSION} P3，优先同点首次命中，按据点 HP 并发，个人冷却 6s`);
+          log('批次', `启动盐场测试 ${SALT_TEST_DIAGNOSTIC_VERSION} P4，每号最多 ${maxTargets} 个据点，北京时间 20:10 起就近选点，个人冷却 6s`);
 
           try {
             saltTestRows.value = ids.map(tokenId => ({ tokenId, state: 'pending', attempts: 0, attackRound: 0 }));
@@ -260,7 +264,7 @@ export function createTasksSaltTest(deps) {
               onUpdate: update,
               diagnostic: accountDiagnostics.get(tokenId),
               enableAcceleration: options.enableAcceleration !== false,
-              maxTargets: options.maxTargets ?? 5,
+              maxTargets,
             }));
 
             await runSaltTestBatch(runners, signal, { coordinator, diagnostic });

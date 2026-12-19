@@ -1,6 +1,6 @@
 # 功能定位与回归入口
 
-更新于 2026-12-19。本次修改基线为 GitHub main `3a8dfe40`，路径相对于项目根目录。
+更新于 2026-12-19。本次修改基线为 GitHub main `19e4dd58`，路径相对于项目根目录。
 
 本页为人工定位表。`maintenance/modules.json` 仅校验其中已登记的路径/测试组，不能保证整份Markdown自动同步；机器索引补齐见TODO-007。全部离线测试由 `pnpm test:unit` 自动枚举。
 
@@ -34,7 +34,7 @@
 | 一键答题与领奖 | `src/stores/events/study.ts` 的 `runStudy`、`src/stores/events/role.ts`、`src/components/cards/StudyChallengeCard.vue`、`src/utils/batch/tasksHangUp.js`、`src/utils/studyQuestionsFromJSON.js`、`public/answer.json` | 按账号/连接预检、严格查题和异常诊断、独立领奖回读 | `node scripts/maintenance/test.mjs study` |
 | 页面日志/推送 | `src/utils/batch/logUtils.js`、`src/utils/pushPlusNotifier.js`、`src/views/BatchDailyTasks.vue` | 控制台详细、PushPlus摘要；版本标签和诊断导出见待办 | `test/batchConsole20261023.test.js`、`test/batchTable20261023.test.js` |
 | 盐场参与一次 | `src/utils/saltField/`、`src/utils/batch/tasksSaltOnce.js`、`src/components/Batch/SaltDiagnosticsPanel.vue` | 地图13静态道路推导实时据点；R2同批同距离候选均衡与大本营核对日志；逐个尝试、未决防重、v3未提交受限恢复；最近3批JSON。地图13已实服确认分流、自然到达和一次攻击结算，异常恢复见TODO-010 | `pnpm test:salt`（含saltJsonDiagnostics） |
-| 盐场测试 | `src/utils/saltTest/`、`src/utils/batch/tasksSaltTest.js`、`src/components/Batch/SaltTestDiagnosticsPanel.vue`、`src/views/BatchDailyTasks.vue` | V8 同级均衡分配、共享地图及删除标记、按 HP 许可、逐人核销未决，沿用 `xyzw_salt_test_v1`。P3 在 `createSaltTestSlotQueue` 排队，在 `runner.firstHitWait / yieldSlot` 让位和复用，在 `canLeaveFrozenPoint` 核验队友改选，在 `saltTestResult` 判定个人未决和终态 | `pnpm test:salt`、`docs/salt-test.md` |
+| 盐场测试 | `src/utils/saltTest/`、`src/utils/batch/tasksSaltTest.js`、`src/components/Batch/SaltTestDiagnosticsPanel.vue`、`src/views/BatchDailyTasks.vue` | P4 在 `model.js` 定义时段、排序和每号 15 个据点的默认值，`coordinator.js` 核验两图并分配，`runner.js` 保存每次行军的时段并复核驻守，`accelerator.js` 控制次数及复查时间。沿用 `xyzw_salt_test_v1`。P3 在 `createSaltTestSlotQueue` 排队，在 `runner.firstHitWait / yieldSlot` 让位和复用，在 `canLeaveFrozenPoint` 核验队友改选，在 `saltTestResult` 判定个人未决和终态 | `pnpm test:salt`、`docs/salt-test.md` |
 | 盐场地图 | `src/views/LegionWar.vue`、`src/utils/legionWar.js` | 与参与一次任务分开，静态地图不能证明可达 | `pnpm test:salt` + 活动期验证 |
 | 积分开箱 | `src/utils/batch/boxPointsRuntime.js`、`src/utils/batch/tasksItem.js` | 库存核验、积分领奖、有限循环 | `pnpm test:boxes` |
 | 怪异塔综合 | `src/utils/batch/tasksWeirdTowerIntegrated.js`、`src/utils/batch/tasksTower.js` | 钥匙/合成/领奖/免费道具，保留原入口 | `pnpm test:unit` + 活动期证据 |

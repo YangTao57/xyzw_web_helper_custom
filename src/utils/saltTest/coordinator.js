@@ -12,6 +12,7 @@ import {
   originEvidence,
   readBuildingState,
   saltTestNavigationPlan,
+  saltTestPhaseAt,
   saltTestTargetLegal,
 } from './model.js';
 
@@ -400,7 +401,7 @@ export class SaltTestCoordinator {
     if (state.pendingCapture) return deny('capture-pending');
     if (state.pendingVerification.size) return deny('target-verification-pending');
     if (state.blocked || group.deadRoles.has(id) || group.failedRoles.has(id)) return deny('target-blocked');
-    if ((state.belongsLegionId === -1 || state.belongsLegionId === 0)
+    if ((request.requireClearGarrison || state.belongsLegionId === -1 || state.belongsLegionId === 0)
       && this.getConflictingLegions(battlefieldId, legionId, buildingId).length) return deny('cross-legion-target-conflict');
     if (hp == null) return deny('hp-unknown');
     if (hp <= 0) return deny('hp-zero');
@@ -531,10 +532,11 @@ export class SaltTestCoordinator {
       .map(group => group.legionId);
   }
 
-  candidatesFor({ battlefieldId, legionId, roleCodeId, role, snapshot, excluded = [], preferredId }) {
+  candidatesFor({ battlefieldId, legionId, roleCodeId, role, snapshot, excluded = [], preferredId, selectionPhase = 'early' }) {
+    const nearby = selectionPhase === 'late';
     const group = this.getGroup(battlefieldId, legionId);
     const denied = new Set(excluded);
-    const plan = saltTestNavigationPlan(role, snapshot.buildingData, [...denied], snapshot);
+    const plan = saltTestNavigationPlan(role, snapshot.buildingData, [...denied], snapshot, { selectionPhase });
     const candidates = [...plan.candidates];
     const here = idOfPosition(role.position);
     // A restored or already assigned destination may be the actor's current tile (zero hops).
@@ -544,7 +546,7 @@ export class SaltTestCoordinator {
       if (saltTestTargetLegal({ ...tile, liveConfirmed: tile.exists }, legionId)) {
         candidates.unshift({ ...parseBuildingId(here), id: here, buildingId: here, type: tile.type,
           score: buildingScoreOfType(tile.type), mapPoints: tile.raw?.point ?? null, belongsLegionId: tile.belongsLegionId,
-          buildingHops: 0, distance: 0, path: [here], lookaheadBestScore: 0, lookaheadHighCount: 0 });
+          selectionPhase, buildingHops: 0, distance: 0, path: [here], lookaheadBestScore: 0, lookaheadHighCount: 0 });
       }
     }
     const eligible = [];
@@ -566,7 +568,8 @@ export class SaltTestCoordinator {
         blockedCandidates.push({ buildingId: candidate.buildingId, reason: 'hp-already-zero' });
         continue;
       }
-      const occupancy = this.inspectOccupancy(battlefieldId, legionId, candidate.buildingId, snapshot);
+      const occupancy = this.inspectOccupancy(battlefieldId, legionId, candidate.buildingId, snapshot,
+        nearby ? { ...this.occupancyOptions, requireClearGarrison: true } : this.occupancyOptions);
       if (occupancy.blocked && !occupancy.waitForTeammate) {
         blockedCandidates.push({
           buildingId: candidate.buildingId,
@@ -587,7 +590,7 @@ export class SaltTestCoordinator {
         });
         continue;
       }
-      if (bState.isNeutral) {
+      if (bState.isNeutral || nearby) {
         const conflicts = this.getConflictingLegions(battlefieldId, legionId, candidate.buildingId);
         if (conflicts.length > 0) {
           crossLegionConflicts.push({
@@ -623,8 +626,21 @@ export class SaltTestCoordinator {
     const group = this.getGroup(battlefieldId, legionId);
     const preferredId = args.preferredId ?? group.roleTargets.get(String(roleCodeId));
     const result = this.candidatesFor({ ...args, preferredId });
-    const retained = result.eligible.find(c => c.buildingId === preferredId);
-    const target = retained || (!args.requirePreferred && chooseBalanced(result.eligible,
+    const nearby = args.selectionPhase === 'late';
+    // 只在共享视图与本人视图同时认可的点中排序，避免未知驻守点挡住其他安全候选。
+    if (nearby && args.personalSnapshot && args.personalSnapshot !== args.snapshot) {
+      const local = this.candidatesFor({ ...args, snapshot: args.personalSnapshot, preferredId });
+      const byId = new Map(local.eligible.map(t => [t.buildingId, t]));
+      result.eligible = result.eligible.flatMap(candidate => {
+        const own = byId.get(candidate.buildingId);
+        if (own && own.belongsLegionId === candidate.belongsLegionId) return [own];
+        result.blockedCandidates.push({ buildingId: candidate.buildingId, reason: 'personal-view-unconfirmed' });
+        return [];
+      }).sort(compareTargetPriority);
+    }
+    const retained = result.eligible.find(c => c.buildingId === preferredId
+      && (!nearby || !compareTargetPriority(c, result.eligible[0])));
+    const target = retained || ((nearby || !args.requirePreferred) && chooseBalanced(result.eligible,
       id => this.assignedCount(group, id), this.random)) || null;
     if (target) {
       if (!this.claimTarget(battlefieldId, legionId, target.buildingId, roleCodeId ?? args.role.codeIdV2)) {
@@ -636,7 +652,8 @@ export class SaltTestCoordinator {
       group.targetMaxHp = target.maxHP;
       group.captureState = 'attacking';
       this.diagnostic?.record('occupation.target.selected', { battlefieldId, legionID: legionId, roleCodeId,
-        ...target, typePriority: target.score });
+        ...target, typePriority: target.score, priorityKey: targetPriorityKey(target),
+        selectionReason: !nearby ? 'score' : (target.belongsLegionId > 0 ? 'empty-enemy-fallback' : 'nearby-neutral') });
     }
     return { ...result, target, reusedGroupTarget: Boolean(retained) };
   }
@@ -657,7 +674,8 @@ export class SaltTestCoordinator {
         runner.save({ state: 'idle_pending', error: '首次分配等待同团完整角色视图及本人在已核验大本营空闲' });
         continue;
       }
-      const result = this.candidatesFor({ ...r, role, snapshot, excluded: r.excluded });
+      const selectionPhase = saltTestPhaseAt(runner.now());
+      const result = this.candidatesFor({ ...r, role, snapshot, excluded: r.excluded, selectionPhase });
       if (!result.eligible.length) {
         const blocked = result.blockedCandidates.length || result.crossLegionConflicts.length;
         runner.save({ state: blocked ? 'blocked' : 'no_target', error: '首次分配没有已核验且可达的合法目标' });
@@ -672,7 +690,7 @@ export class SaltTestCoordinator {
       const target = chooseBalanced(top, id => this.assignedCount(group, id), this.random);
       const assignment = { allocationVersion: 8, allocationId, strongholdId: group.strongholdId,
         buildingId: target.buildingId, previousOwner: target.belongsLegionId, priorityKey: targetPriorityKey(target), candidateIds: top.map(c => c.buildingId),
-        assignedAt: runner.now(), dispatchedAt: null, reason: 'least-assigned-top-priority' };
+        selectionPhase: target.selectionPhase, assignedAt: runner.now(), dispatchedAt: null, reason: 'least-assigned-top-priority' };
       if (!this.claimTarget(r.battlefieldId, r.legionId, target.buildingId, r.roleCodeId)) {
         runner.save({ state: 'attack_unknown', error: '本人已有未结算攻击，暂停首次分配' });
         continue;
