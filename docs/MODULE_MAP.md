@@ -1,6 +1,6 @@
 # 功能定位与回归入口
 
-更新于 2026-12-19。本次修改基线为 GitHub main `19e4dd58`，路径相对于项目根目录。
+更新于 2026-12-24。本次修改基线为 GitHub main `8036150f`，路径相对于项目根目录。
 
 本页为人工定位表。`maintenance/modules.json` 仅校验其中已登记的路径/测试组，不能保证整份Markdown自动同步；机器索引补齐见TODO-007。全部离线测试由 `pnpm test:unit` 自动枚举。
 
@@ -8,6 +8,9 @@
 
 | 功能 | 主要入口 | 边界 | 验证入口 |
 |---|---|---|---|
+| 残卷赠送 | `src/utils/batch/tasksLegacy.js`、`src/utils/batch/legacyGift.js`、`src/views/BatchDailyTasks.vue` | 数量、收件人核验、只读查询、未决防重发。领取仍复用挂机流程 | `test/legacyGiftSafety.test.js` |
+| 自建日计划与 Cron | `src/utils/batch/scheduleClaim.js`、`src/utils/batch/browserMutex.js`、`src/views/BatchDailyTasks.vue` | 跨页登记、排队版本复核和编辑冲突。周计划及盐场内部锁保持原样 | `test/scheduleClaim.test.js` |
+| 武将、怪异塔及构建检查 | `src/components/cards/HeroUpgradeCard.vue`、`src/components/Tower/WeirdTowerStatus.vue`、`vite.config.js`、`scripts/maintenance/verifyDist.mjs` | 资料容错、手动刷新和部署前入口校验 | `test/batchCardsAndDist.test.js` |
 | 日常免费竞技场 | `src/utils/dailyTaskRunner.js` | 同角色、同一日、每场回读 | `test/dailyNormalResponses.test.js` |
 | 自建定时怪异塔互斥 | `src/utils/batch/retiredActivities.js`、`src/views/BatchDailyTasks.vue` | 综合与三个子项互斥，保留独立爬塔及原有盐场混排 | `test/retiredActivities.test.js` |
 | 月赛助威 | `src/utils/batch/warGuessSchedule.js`、`src/utils/batch/tasksHangUp.js`、`src/views/BatchDailyTasks.vue` | 按需读取月赛日，19:55 前复核 | `test/warGuessSchedule.test.js` |

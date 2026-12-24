@@ -1,3 +1,4 @@
+import { createScheduleBook } from '../src/utils/batch/scheduleClaim.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync,existsSync} from 'node:fs';
@@ -10,12 +11,18 @@ test('历史混合定时保留其他步骤，纯宝库/车辆任务禁用；迁�
  assert.equal(removeRetiredTasks({...old,selectedTasks:['batchSmartSendCar','batchClaimCars']}).enabled,false);
  assert.deepEqual(removeRetiredTasks({...old,enabled:false}).enabled,false);
 });
-test('加载旧定时配置时落盘清理，导入也调用迁移；不存在宝库入口、执行器或专用协议',()=>{
+test('加载旧定时配置时落盘清理，导入也调用迁移；不存在宝库入口、执行器或专用协议',async()=>{
  const vue=read('src/views/BatchDailyTasks.vue');let saved=JSON.stringify([{id:1,enabled:true,selectedTasks:['batchbaoku13']},{id:2,enabled:true,selectedTasks:['startBatch','batchbaoku45']}]);
- const body=vue.match(/const loadScheduledTasks = \(\) => \{([\s\S]*?)\n\};/)[1];const ref={value:[]};
- new Function('localStorage','scheduledTasks','removeRetiredTasks',body)({getItem:()=>saved,setItem:(k,v)=>{saved=v}},ref,removeRetiredTasks);
+ const body=vue.match(/const loadScheduledTasks = \(migrate = false\) => \{([\s\S]*?)\n\};/)[0];
+ const load=async (storage,ref)=>{
+   const book=createScheduleBook({localStorage:storage,navigator:{locks:{request:(k,opts,action)=>action()}}});
+   await new Function('scheduleBook','scheduledTasks','console',`let scheduleRevision,schedulesDisposed=false;\n${body}\nreturn loadScheduledTasks(true)`)(book,ref,{warn(){}});
+ };
+ const before=saved,ref={value:[]};
+ await load({getItem:()=>saved,setItem:(k,v)=>{saved=v}},ref);
  assert.equal(ref.value[0].enabled,false);assert.deepEqual(JSON.parse(saved)[1].selectedTasks,['startBatch']);
- const memory={value:[]};new Function('localStorage','scheduledTasks','removeRetiredTasks','console',body)({getItem:()=>saved,setItem:()=>{throw Error('quota');}},memory,removeRetiredTasks,{warn(){}});assert.equal(memory.value.length,2);
+ const memory={value:[]};await load({getItem:()=>before,setItem:()=>{throw Error('quota');}},memory);
+ assert.equal(memory.value.length,2);assert.deepEqual(memory.value[1].selectedTasks,['startBatch']);
  assert.match(vue,/importData\.scheduledTasks\.map\(removeRetiredTasks\)/);
  for(const file of ['src/views/BatchDailyTasks.vue','src/utils/batch/constants.js','src/utils/batch/tasksDungeon.js','src/utils/batch/connectionManager.js','src/components/GameStatus.vue','src/stores/events/tower.ts','src/stores/tokenStore.ts','src/utils/xyzwWebSocket.js','src/utils/xyzwLegionWarWebSocket.js']) assert.doesNotMatch(read(file),/baoku|bosstower|宝库/i,file);
  assert.equal(existsSync(new URL('../src/components/Tower/BossTower.vue',import.meta.url)),false);

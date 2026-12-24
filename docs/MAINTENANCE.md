@@ -1,6 +1,21 @@
 # 项目维护流程
 
-更新于 2026-12-19。本页记录项目维护与补丁流程。
+更新于 2026-12-24。本页记录项目维护与补丁流程。
+
+## 残卷赛季额度增量修复（2026-12-24）
+
+- 先安装 `BATCH_SAFETY_20261224`，再运行 `python patch_legacy_gift_quota_20261224.py --check`。无参数安装，`--restore latest` 只回退本次增量。备份位于 `_patch_backups/LEGACY_GIFT_QUOTA_20261224/`。如需回退两份补丁，先回退增量。
+- 只涉及 `src/utils/batch/legacyGift.js` 的额度计算、展示和临近跨季复核。执行 `node --test test/legacyGiftSafety.test.js` 与 `pnpm verify`。测试结合脱敏历史字段及构造回包，不登录、不发礼物。上次的超时保护、核验上笔、接收者检查和定时跨页锁保留。
+- 普通上限按赠送任务 ID 逐项相加，参数参考上游 PR 461。日志中的数字为本季已送。推算特权须同时满足 `statistics["legacy:charge"]` 达到 3000 分、`statisticsTime["legacy:charge"]` 属于当前赛季、功法回包中的赛季编号相符。北京时区 2026-01-16 12:00 起每 28 天一季。若官方调整周期或特权档位，应先重新校准。仅凭超额、等级、历史充值或金色功法计数均不推定无限。
+
+## 残卷赠送与自建定时（2026-12-24）
+
+基于 GitHub main `8036150f29c2bb47c2a1bab7183f7195bc8a5e25`。使用 Python 3.9 以上版本在项目根目录执行 `python patch_batch_safety_20261224.py --check`，`--diff` 可预览。无参数安装，自动备份至 `_patch_backups/BATCH_SAFETY_20261224/`。恢复用 `python patch_batch_safety_20261224.py --restore latest`。最好在没有任务运行时切换版本。补丁只修改文件，不迁移浏览器数据。
+
+- 用 `node scripts/maintenance/test.mjs batch-safety`、`pnpm test:schedule`、`pnpm test:salt` 和 `pnpm verify` 验证。生产构建直接检查 dist，入口、依赖或 Worker 异常都会使构建失败。Vite 原有大分块提示和可选插件提示不等于构建失败。
+- 自建计划仍使用 `scheduledTasks`。启用 Web Locks 时用命名锁串行登记，有 IndexedDB 时再通过 `xyzw_batch_mutex_v1` 事务保存每个计划的最新分钟。任一方式单独可用时也支持执行，两者都不可用、存储报错时不冒险执行。`xyzw_schedule_minute_v2:<任务ID>` 在 localStorage 记录最后一分钟、归属及入队、开始、完成、取消或未决等状态。刷新页面不自动补跑当分钟登记过的计划。旧 `lastTaskExecution_<任务ID>` 缺年月，首次遇到同日同时分的旧值时保守跳过一次，此后按完整日期处理。
+- `xyzw_legacy_pending_v1:<发送角色ID>` 只记录未决赠送的目标、数量、登记时间、归属及核验状态，不含密码。清理站点数据会丢失这些保护。源码回退不会清除记录，旧版无法识别未决记录，回退前务必核对。多标签保护限同一浏览器、同一存储空间与同源，升级后刷新所有旧页面。不要从不同设备同时运行相同计划。
+- 维护检查、离线测试和生产构建在快照上执行。测试采用模拟数据、双线程和模拟存储事务，不代表实际双标签、游戏服或线上部署已通过。
 
 ## 盐场测试 V8 P4（2026-12-19）
 

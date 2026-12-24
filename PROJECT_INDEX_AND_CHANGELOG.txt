@@ -1,4 +1,14 @@
-﻿[2026-12-19] SALT_TEST_V8_20261219_P4 分时加速、就近选点和每号 15 个据点
+﻿[2026-12-24] LEGACY_GIFT_QUOTA_20261224 修复功法残卷赛季可赠数量
+输入 main 8036150f29c2bb47c2a1bab7183f7195bc8a5e25 加本地 BATCH_SAFETY_20261224。增量补丁 patch_legacy_gift_quota_20261224.py。
+src/utils/batch/legacyGift.js 识别非布尔的已领任务值，区分普通赛季额度、无限特权与证据不足。查询和发送共用预检，单次仍最多 9999 张。未改盐场、连接、定时框架或未决记录。
+test/legacyGiftSafety.test.js、维护检查、离线全量及生产构建通过，待实服核对特权字段，见 TODO-027。
+
+[2026-12-24] BATCH_SAFETY_20261224 残卷赠送、自建定时和卡片维护
+输入 main 8036150f29c2bb47c2a1bab7183f7195bc8a5e25，补丁 patch_batch_safety_20261224.py。赠送每号核算、收件人复核、未决防重发和只查额度。自建日计划及 Cron 按完整分钟跨标签登记，排队复核版本并保护编辑冲突。
+入口 src/views/BatchDailyTasks.vue、src/utils/batch/{legacyGift,scheduleClaim,browserMutex}.js。武将容错、怪异塔手动刷新、定时长名称和部署产物检查同步完成。未改周计划、盐场 P4、主连接和并发配置。
+维护检查、专项、全量离线回归及生产构建通过。实服、双标签实机与上线验证见 TODO-027。
+
+[2026-12-19] SALT_TEST_V8_20261219_P4 分时加速、就近选点和每号 15 个据点
 输入 main 19e4dd58ca19556b3efc35ff280456853ac523d4。北京时间 20:10 前最多两次加速并至少等 45 秒复查，此后一次并至少等 55 秒。后段两跳内先中立空点，再就近选无人驻守的敌方点。主连接、并发、原盐场一次和自动周计划不变。
 补丁 patch_salt_test_v8_p4_20261219.py。入口 src/utils/batch/tasksSaltTest.js，策略 src/utils/saltTest/。盐场和调度专项、维护检查、全量离线回归与生产构建通过。P4 未实服验证，见 docs/salt-test.md 与 TODO-025。
 

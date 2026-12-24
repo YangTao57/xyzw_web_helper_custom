@@ -16,7 +16,7 @@
         <n-select
           v-model:value="HeroValue"
           :options="HeroOptions"
-          @update:value="handleUpdateValue"
+          :disabled="state.isRunning || !HeroOptions.length"
         ></n-select>
       </div>
     </template>
@@ -50,7 +50,7 @@
             <a-button
               type="primary"
               :disabled="
-                judgeLevelupgrade(HeroItem.level, 1, HeroItem.order) == false
+                state.isRunning || judgeLevelupgrade(HeroItem.level, 1, HeroItem.order) == false
               "
               size="small"
               @click="orderHeroUpgrade"
@@ -73,18 +73,26 @@ import { HERO_DICT } from "@/utils/HeroList";
 const tokenStore = useTokenStore();
 const message = useMessage();
 
-const HeroOptions = computed(() => [
-  ...Object.values(tokenStore.gameData.roleInfo.role.heroes).map((item) => {
-    return {
-      label: HERO_DICT[item.heroId].name + "(" + item.level + "/6000)",
-      value: item.heroId,
-      disabled: item.level == 6000,
-    };
-  }),
-]);
-
 const HeroValue = ref(null);
-const HeroItem = ref(null);
+const heroRows = computed(() => {
+  const role = tokenStore.gameData?.roleInfo?.role;
+  const token = tokenStore.selectedToken;
+  if (!role?.heroes || !token || (token.roleId && String(token.roleId) !== String(role.roleId))) return [];
+  return Object.values(role.heroes).flatMap(item => {
+    const id = Number(item?.heroId);
+    if (!Number.isSafeInteger(id) || id <= 0) return [];
+    const info = HERO_DICT[id];
+    const level = Number(item.level);
+    const valid = Number.isInteger(level) && level > 0;
+    const order = Number(item.order ?? 0);
+    const disabled = !info?.name || !valid || level >= 6000 || !Number.isInteger(order) || order < 0;
+    const label = `${info?.name || "未知武将 " + id} (${valid ? level : "?"}/6000)`;
+    return [{ label, value: id, disabled, data: { ...item, ...info, heroId: id, level, order } }];
+  });
+});
+const HeroOptions = computed(() => heroRows.value.map(({ label, value, disabled }) => ({ label, value, disabled })));
+const HeroItem = computed(() => heroRows.value.find(row => row.value === HeroValue.value && !row.disabled)?.data ?? null);
+watch(() => tokenStore.selectedToken?.id, () => { HeroValue.value = null; }, { flush: "sync" });
 const levelNum = ref(1);
 const state = ref({
   isRunning: false,
@@ -94,14 +102,6 @@ const state = ref({
   total: 0,
   done: 0,
 });
-
-const handleUpdateValue = (value) => {
-  HeroItem.value = Object.assign(
-    {},
-    tokenStore.gameData.roleInfo.role.heroes[value],
-    HERO_DICT[value],
-  );
-};
 
 const levelOptions = [
   {
@@ -122,25 +122,11 @@ const levelOptions = [
   },
 ];
 
-watch(
-  () => tokenStore.gameData.roleInfo.heroes,
-  () => {
-    if (HeroValue.value) {
-      if (
-        tokenStore.gameData.roleInfo.role.heroes[HeroValue.value].level != 6000
-      ) {
-        HeroItem.value = Object.assign(
-          {},
-          tokenStore.gameData.roleInfo.role.heroes[HeroValue.value],
-          HERO_DICT[HeroValue.value],
-        );
-      } else {
-        HeroItem.value = null;
-      }
-    }
-  },
-  { deep: true }, // 深度监听内部变化
-);
+const reloadHero = async tokenId => {
+  if (tokenId !== tokenStore.selectedToken?.id) return;
+  try { await tokenStore.sendGetRoleInfo(tokenId); }
+  catch { message.warning("武将资料刷新失败，请重新核对等级"); }
+};
 
 //英雄进阶
 const orderHeroUpgrade = async () => {
@@ -149,6 +135,10 @@ const orderHeroUpgrade = async () => {
     return;
   }
 
+  if (state.value.isRunning || !HeroItem.value) {
+    message.warning("武将资料不足或当前无法操作");
+    return;
+  }
   const tokenId = tokenStore.selectedToken.id;
 
   // 检查WebSocket连接
@@ -174,16 +164,16 @@ const orderHeroUpgrade = async () => {
         },
         5000,
       );
-      if (result?.role.heroes) {
+      if (result?.role?.heroes && tokenStore.selectedToken?.id === tokenId) {
         message.success("进阶成功");
-        tokenStore.sendGetRoleInfo(tokenId);
+        await reloadHero(tokenId);
       }
     } else {
       message.warning("进阶失败");
     }
   } catch (error) {
     message.error(`进阶失败: ${error.message}`);
-    tokenStore.sendGetRoleInfo(tokenId);
+    await reloadHero(tokenId);
   } finally {
     state.value.isRunning = false;
   }
@@ -196,6 +186,10 @@ const levelHeroUpgrade = async () => {
     return;
   }
 
+  if (state.value.isRunning || !HeroItem.value) {
+    message.warning("武将资料不足或当前无法操作");
+    return;
+  }
   const tokenId = tokenStore.selectedToken.id;
 
   // 检查WebSocket连接
@@ -222,15 +216,15 @@ const levelHeroUpgrade = async () => {
         },
         5000,
       );
-      if (result?.role.heroes) {
-        tokenStore.sendGetRoleInfo(tokenId);
+      if (result?.role?.heroes && tokenStore.selectedToken?.id === tokenId) {
+        await reloadHero(tokenId);
       }
     } else {
       message.warning("请手动升级到" + judgement + "级,然后进行进阶");
     }
   } catch (error) {
     message.error(`升级失败: ${error.message}`);
-    tokenStore.sendGetRoleInfo(tokenId);
+    await reloadHero(tokenId);
   } finally {
     state.value.isRunning = false;
   }

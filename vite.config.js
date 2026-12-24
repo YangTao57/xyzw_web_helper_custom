@@ -1,7 +1,8 @@
 import { defineConfig } from "vite";
 import vue from "@vitejs/plugin-vue";
 import path from "path";
-  import fs from "fs";
+import fs from "fs";
+import { verifyDist } from "./scripts/maintenance/verifyDist.mjs";
 import { fileURLToPath } from "url";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -104,23 +105,12 @@ export default defineConfig(async () => {
     vueI18nPlugin,
     {
       name: "copy-worker",
-      closeBundle() {
-        try {
-          const src = path.resolve(__dirname, "worker.js");
-          // Cloudflare Pages Advanced Mode expects _worker.js
-          const dest = path.resolve(__dirname, "dist/_worker.js");
-          if (fs.existsSync(src)) {
-            if (!fs.existsSync(path.dirname(dest))) {
-              fs.mkdirSync(path.dirname(dest), { recursive: true });
-            }
-            fs.copyFileSync(src, dest);
-            console.log("\n[copy-worker] worker.js copied to dist/_worker.js");
-          } else {
-            console.warn("\n[copy-worker] worker.js not found at " + src);
-          }
-        } catch (e) {
-          console.error("\n[copy-worker] Error copying worker.js:", e);
-        }
+      apply: "build",
+      writeBundle(options) {
+        const out = path.resolve(__dirname, options.dir || "dist");
+        fs.copyFileSync(path.resolve(__dirname, "worker.js"), path.join(out, "_worker.js"));
+        const total = verifyDist(__dirname, out);
+        console.log(`[copy-worker] 入口、${total} 个本地资源和 _worker.js 校验通过`);
       },
     },
   ].filter(Boolean);

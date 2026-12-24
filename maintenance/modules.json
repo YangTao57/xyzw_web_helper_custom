@@ -1,5 +1,12 @@
 {
   "entrypoints": [
+    "src/utils/batch/browserMutex.js",
+    "src/utils/batch/scheduleClaim.js",
+    "src/utils/batch/legacyGift.js",
+    "src/utils/batch/tasksLegacy.js",
+    "src/components/cards/HeroUpgradeCard.vue",
+    "src/components/Tower/WeirdTowerStatus.vue",
+    "scripts/maintenance/verifyDist.mjs",
     "src/views/BatchDailyTasks.vue",
     "src/utils/batch/index.js",
     "src/utils/batch/constants.js",
@@ -84,7 +91,13 @@
       "test/saltTest.test.js",
       "test/saltTestCompat.test.js"
     ],
+    "batch-safety": [
+      "test/legacyGiftSafety.test.js",
+      "test/scheduleClaim.test.js",
+      "test/batchCardsAndDist.test.js"
+    ],
     "schedule": [
+      "test/scheduleClaim.test.js",
       "test/autoSchedule.test.js",
       "test/autoScheduleRuntime.test.js",
       "test/tokenRefreshRuntime.test.js",

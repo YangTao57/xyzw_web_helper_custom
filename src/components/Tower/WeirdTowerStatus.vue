@@ -10,6 +10,9 @@
         <h3>怪异塔</h3>
         <p>一个不小心就过了</p>
       </div>
+      <button type="button" class="tower-refresh"
+        :disabled="isRefreshing || isClimbing || isUsingItems || isMerging || wsStatus !== 'connected'"
+        @click="refreshTower">{{ isRefreshing ? "刷新中…" : "刷新" }}</button>
       <div class="energy-display">
         <img src="/icons/xiaoyugan.png" alt="小鱼干" class="energy-icon" />
         <span class="energy-count">{{ towerEnergy }}</span>
@@ -56,6 +59,7 @@
       <button
         v-if="!isClimbing && !isUsingItems && !isMerging"
         class="climb-button active"
+        :disabled="isRefreshing"
         @click="startUseItems"
       >
         一键使用道具
@@ -65,6 +69,7 @@
       <button
         v-if="!isClimbing && !isUsingItems && !isMerging"
         class="climb-button active"
+        :disabled="isRefreshing"
         @click="autoMergeItems"
       >
         {{ isMerging ? "合成中..." : "一键合成" }}
@@ -114,6 +119,7 @@ const message = useMessage();
 const isClimbing = ref(false);
 const isUsingItems = ref(false);
 const isMerging = ref(false);
+const isRefreshing = ref(false);
 const maxClimbInput = ref(DEFAULT_WEIRD_TOWER_MAX_CLIMB);
 const climbTimeout = ref(null); // 用于超时重置状态
 const itemTimeout = ref(null); // 用于道具使用超时
@@ -175,7 +181,7 @@ const canClimb = computed(() => {
   const notClimbing = !isClimbing.value;
   const notUsingItems = !isUsingItems.value;
   const notMerging = !isMerging.value;
-  return hasEnergy && notClimbing && notUsingItems && notMerging;
+  return !isRefreshing.value && hasEnergy && notClimbing && notUsingItems && notMerging;
 });
 
 const getCurrentActivityWeek = computed(() => {
@@ -204,6 +210,7 @@ const isWeirdTowerActivityOpen = computed(() => {
 
 // 方法
 const startUseItems = async () => {
+  if (isRefreshing.value) return;
   if (!tokenStore.selectedToken) {
     message.warning("请先选择Token");
     return;
@@ -318,6 +325,7 @@ const startUseItems = async () => {
 };
 
 const autoMergeItems = async () => {
+  if (isRefreshing.value) return;
   if (!tokenStore.selectedToken) {
     message.warning("请先选择Token");
     return;
@@ -480,6 +488,7 @@ const autoMergeItems = async () => {
 };
 
 const startTowerClimb = async () => {
+  if (isRefreshing.value) return;
   if (!tokenStore.selectedToken) {
     message.warning("请先选择Token");
     return;
@@ -624,31 +633,27 @@ const startTowerClimb = async () => {
   isClimbing.value = false;
 };
 
-const getTowerInfo = async () => {
-  if (!tokenStore.selectedToken) {
-    return;
-  }
-
+const getTowerInfo = async (manual = false) => {
+  const id = tokenStore.selectedToken?.id;
+  if (!id || tokenStore.getWebSocketStatus(id) !== "connected") return false;
   try {
-    const tokenId = tokenStore.selectedToken.id;
-    // 检查WebSocket连接状态
-    const wsStatus = tokenStore.getWebSocketStatus(tokenId);
+    const response = await tokenStore.sendMessageWithPromise(id, "evotower_getinfo", {}, 5000);
+    if (tokenStore.selectedToken?.id !== id) return false;
+    if (!manual) await tokenStore.sendMessage(id, "role_getroleinfo");
+    return !!response?.evoTower && typeof response.evoTower === "object";
+  } catch { return false; }
+};
 
-    if (wsStatus !== "connected") {
-      return;
-    }
-    // 获取怪异塔信息
-    await tokenStore.sendMessageWithPromise(
-      tokenId,
-      "evotower_getinfo",
-      {},
-      5000,
-    );
-    // 更新角色信息
-    await tokenStore.sendMessage(tokenId, "role_getroleinfo");
-  } catch (error) {
-    // 获取塔信息失败：静默，避免噪声
-  }
+const refreshTower = async () => {
+  if (isRefreshing.value || isClimbing.value || isUsingItems.value || isMerging.value) return;
+  const id = tokenStore.selectedToken?.id;
+  isRefreshing.value = true;
+  try {
+    const ok = await getTowerInfo(true);
+    if (tokenStore.selectedToken?.id !== id) return;
+    if (ok) message.success("怪异塔状态已刷新");
+    else message.warning("怪异塔刷新失败，请检查连接或活动状态");
+  } finally { isRefreshing.value = false; }
 };
 
 /**
@@ -778,6 +783,17 @@ onMounted(() => {
   align-items: flex-start;
   gap: var(--spacing-md);
   margin-bottom: var(--spacing-lg);
+}
+
+.tower-refresh {
+  border: 1px solid currentColor;
+  color: var(--primary-color, #1677ff);
+  background: transparent;
+  border-radius: 6px;
+  padding: 4px 8px;
+  cursor: pointer;
+  white-space: nowrap;
+  &:disabled { opacity: 0.5; cursor: default; }
 }
 
 .energy-display {

@@ -83,7 +83,9 @@
           <div class="batch-tools-row">
             <span>共 {{ scheduledTasks.length }} 个定时任务</span>
             <span v-if="shortestCountdownTask" class="schedule-countdown">
-              即将执行：{{ shortestCountdownTask.task.name }} ({{ shortestCountdownTask.countdown.formatted }})
+              <span>即将执行</span>
+              <span class="schedule-name" :title="shortestCountdownTask.task.name">{{ shortestCountdownTask.task.name }}</span>
+              <span class="schedule-time">{{ shortestCountdownTask.countdown.formatted }}</span>
             </span>
             <span v-else class="batch-tools-hint">暂无定时任务</span>
             <div class="batch-tools-buttons">
@@ -1217,7 +1219,7 @@
                 type="primary"
                 @click="queryRecipientInfo"
                 :disabled="
-                  !recipientIdInput || isQueryingRecipient || !securityPassword
+                  !recipientIdInput || isQueryingRecipient || isRunning || scheduledExecutionActive
                 "
               >
                 查询
@@ -1443,16 +1445,30 @@
             </div>
           </div>
 
+          <div class="setting-item" style="grid-column: 1 / -1">
+            <n-button size="small" :loading="giftPreviewBusy"
+              :disabled="isRunning || scheduledExecutionActive" @click="previewLegacyGift">只查可赠数量</n-button>
+            <small>无需密码，不会赠送。结果仅供参考，实际发送前会重新查询。</small>
+            <div v-if="giftPreview.length" style="max-height: 180px; overflow: auto" aria-live="polite">
+              <div v-for="row in giftPreview" :key="row.tokenId">
+                {{ row.name }}　{{ row.details.join("，") }}
+                <n-button v-if="row.review" size="tiny" :disabled="isRunning || scheduledExecutionActive || giftPreviewBusy"
+                  @click="reviewLegacyGift(row)">核对上笔</n-button>
+              </div>
+            </div>
+          </div>
           <!-- 赠送数量 -->
           <div class="setting-item">
             <label class="setting-label">赠送数量</label>
+            <n-checkbox v-model:checked="giftAll" :disabled="isRunning">赠送全部可赠残卷</n-checkbox>
             <n-input-number
-              v-model:value="giftQuantity"
+              v-model:value="giftQuantity" :disabled="giftAll || isRunning"
               :min="1"
-              :max="1000"
+              :max="9999"
               :step="1"
               placeholder="请输入赠送数量"
             />
+            <small>每个账号单独核算，单次最多 9999 张。指定数量不足或额度未知时跳过。定时赠送按全部可赠数量执行。</small>
           </div>
         </div>
 
@@ -1466,7 +1482,7 @@
           <n-button
             type="primary"
             @click="confirmLegacyGift"
-            :disabled="!recipientIdInput || !recipientInfo"
+            :disabled="isRunning || scheduledExecutionActive || giftPreviewBusy || isQueryingRecipient || !recipientInfo || !securityPassword || !recipientIdInput"
           >
             开始赠送
           </n-button>
@@ -1811,7 +1827,7 @@
           >
             <div style="font-weight: bold">{{ task.name }}</div>
             <n-switch
-              v-model:value="task.enabled"
+              :value="task.enabled"
               @update:value="toggleTaskEnabled(task.id, $event)"
             >
             </n-switch>
@@ -2980,6 +2996,8 @@ import { DEFAULT_GENIE_ATTEMPTS, normalizeGeniePlan } from "@/utils/batch/genieC
 import GenieChallengeModal from "@/components/Batch/GenieChallengeModal.vue";
 import JianghuMarketModal from "@/components/Batch/JianghuMarketModal.vue";
 import { canCheer, loadWarGuessDates, warGuessWindow } from "../utils/batch/warGuessSchedule.js";
+import { giftRoleId, recipientFrom, resolveGiftReview, runLegacyGiftBatch } from "../utils/batch/legacyGift.js";
+import { createScheduleBook, scheduleCopy } from "../utils/batch/scheduleClaim.js";
 import { removeRetiredTasks, normalizeTowerTasks, normalizeSavedTowerTasks, updateTowerSelection } from "../utils/batch/retiredActivities.js";
 import { batchDragonTreasure } from "@/utils/batch/tasksDragonTreasure.js";
 import { createTasksJianghuMarket } from "@/utils/batch/tasksJianghuMarket.js";
@@ -3642,6 +3660,46 @@ const recipientIdError = ref("");
 const recipientInfo = ref(null);
 const isQueryingRecipient = ref(false);
 const giftQuantity = ref(10);
+const giftAll = ref(false);
+const giftPreview = ref([]);
+const giftPreviewBusy = ref(false);
+const previewLegacyGift = async () => {
+  if (giftPreviewBusy.value || isRunning.value || scheduledExecutionActive.value) return;
+  giftPreviewBusy.value = true;
+  giftPreview.value = [];
+  try {
+    const rows = await runLegacyGiftBatch(createTaskDeps(), false, true);
+    if (showLegacyGiftModal.value) giftPreview.value = rows;
+  } finally { giftPreviewBusy.value = false; }
+};
+const reviewLegacyGift = async row => {
+  if (!row.review || giftPreviewBusy.value || isRunning.value || scheduledExecutionActive.value) return;
+  giftPreviewBusy.value = true;
+  try {
+    const result = await resolveGiftReview(row.review);
+    if (result.status === "skipped") {
+      row.review = null;
+      row.details = [result.detail];
+      message.success(result.detail);
+    } else message.warning(result.detail);
+  } catch { message.error("核验记录无法读取或修改，请检查存储"); }
+  finally { giftPreviewBusy.value = false; }
+};
+let recipientRevision = 0;
+watch(recipientIdInput, () => {
+  recipientRevision++;
+  recipientInfo.value = null;
+  recipientIdError.value = "";
+}, { flush: "sync" });
+watch(showLegacyGiftModal, visible => {
+  if (!visible) {
+    recipientRevision++;
+    recipientInfo.value = null;
+    securityPassword.value = "";
+    giftAll.value = false;
+    giftPreview.value = [];
+  }
+});
 const securityPassword = ref(""); // 安全密码
 // 头像加载状态
 const isAvatarLoading = ref(false);
@@ -3805,44 +3863,47 @@ const manualExecuteTask = async (task) => {
   }
 };
 
-// Load scheduled tasks from localStorage
-const loadScheduledTasks = () => {
+const scheduleBook = createScheduleBook();
+let scheduleRevision;
+let draftRevision;
+let schedulesDisposed = false;
+const loadScheduledTasks = (migrate = false) => {
   try {
-    const saved = localStorage.getItem("scheduledTasks");
-
-    if (saved) {
-      const parsed = JSON.parse(saved);
-
-      // Ensure we have an array
-      scheduledTasks.value = Array.isArray(parsed) ? parsed.map(removeRetiredTasks) : [];
-      if (JSON.stringify(scheduledTasks.value) !== saved) {
-        try { localStorage.setItem("scheduledTasks", JSON.stringify(scheduledTasks.value)); }
-        catch { console.warn("旧活动定时项已在当前页面清理，配置保存失败；下次加载会重新清理"); }
-      }
-    } else {
-      scheduledTasks.value = [];
+    const snapshot = scheduleBook.read();
+    scheduleRevision = snapshot.raw;
+    scheduledTasks.value = snapshot.tasks;
+    // 与用户保存使用同一把锁。若另一页刚改过配置，放弃迁移旧副本。
+    if (migrate && snapshot.dirty) {
+      return scheduleBook.save(snapshot.tasks, snapshot.raw).then(() => {
+        if (!schedulesDisposed) loadScheduledTasks();
+      }).catch(() => console.warn("旧活动已在当前页面清理，配置未能保存"));
     }
-  } catch (error) {
-    console.error("Failed to load scheduled tasks:", error);
+  } catch {
+    scheduleRevision = undefined;
     scheduledTasks.value = [];
+    message.error("定时配置读取失败，已暂停自建定时，请检查浏览器存储");
   }
 };
-
-// Save scheduled tasks to localStorage
-const saveScheduledTasks = () => {
+const refreshScheduleStorage = event => {
+  if (event.key === "scheduledTasks" || event.key === null) loadScheduledTasks();
+};
+const saveScheduledTasks = async (next = scheduledTasks.value, expected = scheduleRevision) => {
   try {
-    const dataToSave = JSON.stringify(scheduledTasks.value);
-
-    localStorage.setItem("scheduledTasks", dataToSave);
-    // Verify save was successful
-    const saved = localStorage.getItem("scheduledTasks");
-  } catch (error) {
-    console.error("Failed to save scheduled tasks:", error);
+    if (expected !== undefined && await scheduleBook.save(next, expected)) {
+      loadScheduledTasks();
+      return true;
+    }
+    message.warning("定时配置已发生变化，未覆盖其他修改。请重新打开任务后编辑");
+  } catch {
+    message.error("定时配置保存失败，请检查浏览器存储和跨页锁支持");
   }
+  loadScheduledTasks();
+  return false;
 };
 
 // Open task modal for adding new task
 const openTaskModal = () => {
+  draftRevision = scheduleRevision;
   editingTask.value = null;
   Object.assign(taskForm, {
     name: "",
@@ -3860,8 +3921,9 @@ const openTaskModal = () => {
 
 // Edit existing task
 const editTask = (task) => {
+  draftRevision = scheduleRevision;
   editingTask.value = task;
-  const taskData = { ...task };
+  const taskData = scheduleCopy(task);
   if (
     task.runType === "daily" &&
     task.runTime &&
@@ -3915,7 +3977,7 @@ const parseCronExpression = (expression) => {
 // 注: calculateNextRuns 已从 @/utils/batch 导入
 
 // Save task (create or update)
-const saveTask = () => {
+const saveTask = async () => {
   if (!taskForm.name) {
     message.warning("请输入任务名称");
     return;
@@ -3978,22 +4040,15 @@ const saveTask = () => {
     enabled: taskForm.enabled,
   };
 
-  let isNew = !editingTask.value;
-
-  if (editingTask.value) {
-    // Update existing task
-    const index = scheduledTasks.value.findIndex(
-      (t) => t.id === editingTask.value.id,
-    );
-    if (index !== -1) {
-      scheduledTasks.value[index] = taskData;
-    }
-  } else {
-    // Add new task
-    scheduledTasks.value.push(taskData);
+  const isNew = !editingTask.value;
+  const next = scheduledTasks.value.slice();
+  if (isNew) next.push(taskData);
+  else {
+    const index = next.findIndex(t => t.id === taskData.id);
+    if (index < 0) { message.warning("该任务已删除，请重新打开列表"); return; }
+    next[index] = taskData;
   }
-
-  saveScheduledTasks();
+  if (!await saveScheduledTasks(next, draftRevision)) return;
 
   // Add log entry for task save
   addTaskSaveLog(taskData, isNew, addLog);
@@ -4003,11 +4058,10 @@ const saveTask = () => {
 };
 
 // Delete task
-const deleteTask = (taskId) => {
+const deleteTask = async (taskId) => {
   const task = scheduledTasks.value.find((t) => t.id === taskId);
   if (task) {
-    scheduledTasks.value = scheduledTasks.value.filter((t) => t.id !== taskId);
-    saveScheduledTasks();
+    if (!await saveScheduledTasks(scheduledTasks.value.filter(t => t.id !== taskId))) return;
     addLog({
       time: new Date().toLocaleTimeString(),
       message: `=== 定时任务 ${task.name} 已删除 ===`,
@@ -4018,11 +4072,11 @@ const deleteTask = (taskId) => {
 };
 
 // Toggle task enabled state
-const toggleTaskEnabled = (taskId, enabled) => {
+const toggleTaskEnabled = async (taskId, enabled) => {
   const task = scheduledTasks.value.find((t) => t.id === taskId);
   if (task) {
-    task.enabled = enabled;
-    saveScheduledTasks();
+    const next = scheduledTasks.value.map(t => t.id === taskId ? { ...t, enabled } : t);
+    if (!await saveScheduledTasks(next)) return;
     message.success(`定时任务已${enabled ? "启用" : "禁用"}`);
     addLog({
       time: new Date().toLocaleTimeString(),
@@ -4248,7 +4302,7 @@ const importConfig = async ({ file }) => {
               importedTasks++;
             }
           });
-          saveScheduledTasks();
+          if ((await saveScheduledTasks()) === false) throw new Error("定时配置保存冲突，任务未导入，请核对已导入的账号");
         }
 
         // Merge missing groups only; preserve existing memberships and old import behavior.
@@ -4570,7 +4624,7 @@ const startCountdown = () => {
 // ======================
 
 // Initialize scheduled tasks from localStorage
-loadScheduledTasks();
+loadScheduledTasks(true);
 
 // Watch for changes to scheduledTasks for debugging
 watch(
@@ -4629,6 +4683,33 @@ const healthCheck = () => {
   }
 };
 
+// 自建定时仅在登记时跨页互斥。继续使用原队列，不占用周计划锁和盐场锁。
+const claimScheduledTask = async (task, now) => {
+  try {
+    const ticket = await scheduleBook.claim(task, now, () => !schedulesDisposed);
+    if (!ticket) return;
+    lastTaskExecution = Date.now();
+    enqueueScheduledTask(ticket.task, ticket.executionKey, async () => {
+      let status = "unknown";
+      try {
+        await executeScheduledTask(ticket.task, {
+          scheduled: true, executionKey: ticket.executionKey,
+          isCurrent: ticket.current,
+          onStart: () => ticket.update("running"),
+          onCancel: () => { status = "cancelled"; },
+          onResult: report => {
+            if (status !== "cancelled") status = report.entries?.some(e => e.verificationRequired)
+              ? "unknown" : report.status || "unknown";
+          },
+        });
+      } finally { await ticket.update(status); }
+    });
+  } catch {
+    addLog({ time: new Date().toLocaleTimeString(), type: "error",
+      message: `[定时] ${task.name} 无法完成跨页登记，本轮未执行，请检查浏览器存储和锁支持` });
+  }
+};
+
 // Start the scheduler
 const startScheduler = () => {
   // Clear any existing interval first
@@ -4637,7 +4718,7 @@ const startScheduler = () => {
   }
 
   // Check every 10 seconds instead of 60 seconds for more timely task execution
-  intervalId.value = setInterval(() => {
+  intervalId.value = setInterval(async () => {
     try {
       const now = new Date();
       const currentTime = now.toLocaleTimeString("zh-CN", {
@@ -4648,15 +4729,15 @@ const startScheduler = () => {
       });
 
       // Don't skip all tasks if isRunning is true, just skip individual task execution if already running
+      if (localStorage.getItem("scheduledTasks") !== scheduleRevision) loadScheduledTasks();
       const tasksToRun = scheduledTasks.value.filter((task) => task.enabled);
 
       if (tasksToRun.length === 0) {
         return;
       }
 
-      tasksToRun.forEach((task) => {
+      for (const task of tasksToRun) {
         let shouldRun = false;
-        let reason = "";
 
         if (task.runType === "daily") {
           // Check if current time matches the scheduled time
@@ -4667,7 +4748,6 @@ const startScheduler = () => {
             minute: "2-digit",
           });
           shouldRun = nowTime === taskTime;
-          reason = `currentTime=${nowTime}, taskTime=${taskTime}, match=${shouldRun}`;
         } else if (task.runType === "cron") {
           // Improved cron expression parsing using shared utility
           try {
@@ -4682,34 +4762,12 @@ const startScheduler = () => {
               message: `=== 解析定时任务 ${task.name} 的Cron表达式失败: ${error.message} ===`,
               type: "error",
             });
-            return;
+            continue;
           }
         }
 
-        if (shouldRun) {
-          // Check if the task was already executed in the last minute to avoid duplicate execution
-          const taskExecutionKey = `${task.id}_${now.getDate()}_${now.getHours()}_${now.getMinutes()}`;
-          const lastExecutionKey = localStorage.getItem(
-            `lastTaskExecution_${task.id}`,
-          );
-
-          if (lastExecutionKey !== taskExecutionKey) {
-            // Update last execution time
-            localStorage.setItem(
-              `lastTaskExecution_${task.id}`,
-              taskExecutionKey,
-            );
-
-            // Execute the task
-            lastTaskExecution = Date.now();
-            enqueueScheduledTask(task, taskExecutionKey);
-          } else {
-            // Only log once per minute to avoid spamming logs
-            // But since we check every 10s, this might log multiple times if we don't track logged state
-            // For now, we can skip logging "already executed" to keep logs clean
-          }
-        }
-      });
+        if (shouldRun) await claimScheduledTask(task, now);
+      }
     } catch (error) {
       console.error(
         `[${new Date().toISOString()}] Error in task scheduler:`,
@@ -4735,6 +4793,7 @@ const handleTokenRefreshWaiting = (data) => {
 
 // Debug: Log initial state when component mounts
 onMounted(() => {
+  window.addEventListener("storage", refreshScheduleStorage);
   // Start the task scheduler after all functions are initialized
   scheduleTaskExecution();
   // Start countdown timer
@@ -4752,6 +4811,8 @@ onActivated(() => {
 
 // Cleanup countdown interval on unmount
 onBeforeUnmount(() => {
+  schedulesDisposed = true;
+  window.removeEventListener("storage", refreshScheduleStorage);
   stopGenieChallenge();
   stopSaltOnce();
   stopSaltTest();
@@ -5211,6 +5272,14 @@ const executeScheduledTask = async (task, options = {}) => {
   while (isRunning.value || scheduledExecutionActive.value) {
     await new Promise((resolve) => setTimeout(resolve, 200));
   }
+  const stale = () => {
+    if (!options.isCurrent || options.isCurrent()) return false;
+    options.onCancel?.();
+    addLog({ time: new Date().toLocaleTimeString(), type: "warning",
+      message: `[定时] ${task.name} 已停用、删除、变更或无法复核，取消原排队项` });
+    return true;
+  };
+  if (stale()) return;
   scheduledExecutionActive.value = true;
   shouldStop.value = false;
   try {
@@ -5234,6 +5303,7 @@ const executeScheduledTask = async (task, options = {}) => {
     if (!task.selectedTasks?.every(name => name === "batchRefreshTokens"))
       preemptionLease = await acquireTaskPreemption(task, isScheduledExecution);
 
+    if (stale()) { reportCollector?.markPending("skipped", "排队期间计划已变化"); return; }
     // Verify dependencies before executing task
     const dependenciesValid = await verifyTaskDependencies(task);
     if (!dependenciesValid) {
@@ -5414,6 +5484,11 @@ const executeScheduledTask = async (task, options = {}) => {
       }
     };
 
+    if (options.onStart) {
+      if (stale()) { reportCollector?.markPending("skipped", "排队期间计划已变化"); return; }
+      await options.onStart();
+      if (stale()) { reportCollector?.markPending("skipped", "排队期间计划已变化"); return; }
+    }
     // Same account tasks share a socket: finish one task before starting the next.
     for (const name of task.selectedTasks) await executeSelectedTask(name);
 
@@ -5547,91 +5622,33 @@ const resetAvatarState = () => {
 };
 
 const queryRecipientInfo = async () => {
-  // 1. 输入验证
-  if (!recipientIdInput.value || recipientIdInput.value === "") {
-    recipientIdError.value = "请输入接收者ID";
-    return;
-  }
-
-  const recipientId = Number(recipientIdInput.value);
-  if (!Number.isInteger(recipientId) || recipientId <= 0) {
-    recipientIdError.value = "请输入有效的数字ID";
-    return;
-  }
-
-  // 2. 检查选中账号
-  if (selectedTokens.value.length === 0) {
+  if (isQueryingRecipient.value || isRunning.value || scheduledExecutionActive.value) return;
+  const recipientId = giftRoleId(recipientIdInput.value);
+  const revision = recipientRevision;
+  const current = () => revision === recipientRevision && recipientId === giftRoleId(recipientIdInput.value);
+  recipientInfo.value = null;
+  if (!recipientId) { recipientIdError.value = "请输入有效的数字 ID"; return; }
+  const firstTokenId = selectedTokens.value[0];
+  if (!tokens.value.some(t => t.id === firstTokenId)) {
     recipientIdError.value = "请先选择要操作的角色";
     return;
   }
-
-  // 3. 初始化状态
   isQueryingRecipient.value = true;
+  isRunning.value = true;
+  shouldStop.value = false;
   recipientIdError.value = "";
-  recipientInfo.value = null;
-  // 重置头像状态
   resetAvatarState();
-
-  const firstTokenId = selectedTokens.value[0];
-  const token = tokens.value.find((t) => t.id === firstTokenId);
-
-  // 记录开始查询
-  addLog({
-    time: new Date().toLocaleTimeString(),
-    message: `=== 开始查询接收者信息: 使用账号 ${token.name} (ID: ${firstTokenId}) ===`,
-    type: "info",
-  });
-
+  let connected = false;
   try {
-    // 确保WebSocket连接
-    addLog({
-      time: new Date().toLocaleTimeString(),
-      message: `正在建立WebSocket连接...`,
-      type: "info",
-    });
-
-    // 使用现有的ensureConnection函数，它已经包含了重连机制
     await ensureConnection(firstTokenId);
-
-    addLog({
-      time: new Date().toLocaleTimeString(),
-      message: `WebSocket连接成功`,
-      type: "success",
-    });
-
-    // 发送查询命令
-    addLog({
-      time: new Date().toLocaleTimeString(),
-      message: `正在发送查询命令，接收者ID: ${recipientId}`,
-      type: "info",
-    });
-
-    // 延长超时时间到10秒，确保有足够时间处理
-    const resp = await tokenStore.sendMessageWithPromise(
-      firstTokenId,
-      "rank_getroleinfo",
-      {
-        bottleType: 0,
-        includeBottleTeam: false,
-        isSearch: false,
-        roleId: recipientId,
-      },
-      10000,
-    );
-
-    addLog({
-      time: new Date().toLocaleTimeString(),
-      message: `查询命令发送成功，正在处理响应...`,
-      type: "info",
-    });
-
-    // 处理查询结果
-    console.log("rank_getroleinfo 响应结果:", resp);
-
-    // 兼容不同的响应结构
-    const roleData = resp?.role || resp?.roleInfo;
-
-    if (roleData) {
+    connected = true;
+    if (!current() || shouldStop.value) return;
+    const resp = await tokenStore.sendMessageWithPromise(firstTokenId, "rank_getroleinfo", {
+      bottleType: 0, includeBottleTeam: false, isSearch: false, roleId: recipientId,
+    }, 10000);
+    if (!current() || shouldStop.value) return;
+    const roleData = recipientFrom(resp);
+    if (giftRoleId(roleData?.roleId) === recipientId) {
       // 构建完整的角色信息，移除等级和VIP字段
       recipientInfo.value = {
         roleId: roleData.roleId || roleData.role?.roleId,
@@ -5665,68 +5682,34 @@ const queryRecipientInfo = async () => {
 
       message.success("查询成功");
     } else {
-      const errorMsg = "未找到该角色信息";
-      recipientIdError.value = errorMsg;
-
-      addLog({
-        time: new Date().toLocaleTimeString(),
-        message: `=== 查询失败: ${errorMsg} ===`,
-        type: "error",
-      });
-
-      message.error(errorMsg);
+      recipientIdError.value = "接收者信息缺失或角色 ID 不匹配，请重新查询";
     }
-  } catch (error) {
-    // 详细的错误处理
-    console.error("查询接收者信息失败:", error);
-
-    let errorMsg = "查询失败";
-    let logType = "error";
-
-    // 根据错误类型提供更友好的错误信息
-    if (error.message.includes("连接失败")) {
-      errorMsg = "WebSocket连接失败，请检查网络或账号状态";
-    } else if (
-      error.message.includes("timeout") ||
-      error.message.includes("超时")
-    ) {
-      errorMsg = "查询超时，请稍后重试";
-      logType = "warning";
-    } else if (error.message.includes("200160")) {
-      errorMsg = "功法系统未开启";
-    } else {
-      errorMsg = `查询失败: ${error.message}`;
-    }
-
-    recipientIdError.value = errorMsg;
-
-    // 记录错误日志
-    addLog({
-      time: new Date().toLocaleTimeString(),
-      message: `=== ${errorMsg} ===`,
-      type: logType,
-    });
-
-    // 显示用户友好的错误提示
-    message.error(errorMsg);
+  } catch {
+    if (current()) recipientIdError.value = "接收者查询失败，请检查连接后重试";
   } finally {
+    if (connected) {
+      try {
+        const close = tokenStore.closeWebSocketConnectionAsync || tokenStore.closeWebSocketConnection;
+        await close.call(tokenStore, firstTokenId);
+      } catch { message.warning("接收者查询连接关闭失败"); }
+      finally { releaseConnectionSlot(firstTokenId); }
+    }
     isQueryingRecipient.value = false;
-
-    // 记录查询完成
-    addLog({
-      time: new Date().toLocaleTimeString(),
-      message: `=== 查询操作完成 ===`,
-      type: "info",
-    });
+    isRunning.value = false;
   }
 };
 
 const confirmLegacyGift = async () => {
-  if (!recipientIdInput.value || !recipientInfo.value) {
-    message.error("请先查询并确认接收者信息");
+  if (isRunning.value || scheduledExecutionActive.value || giftPreviewBusy.value || isQueryingRecipient.value) return;
+  const target = giftRoleId(recipientIdInput.value);
+  if (!target || giftRoleId(recipientInfo.value?.roleId) !== target) {
+    message.warning("请先查询并核对当前接收者");
     return;
   }
-
+  if (!giftAll.value && (!Number.isSafeInteger(giftQuantity.value) || giftQuantity.value < 1 || giftQuantity.value > 9999)) {
+    message.warning("指定数量须为 1 至 9999 的整数");
+    return;
+  }
   if (!securityPassword.value) {
     message.error("请输入安全密码");
     return;
@@ -6715,6 +6698,7 @@ const createTaskDeps = (overrides = {}) => ({
   recipientInfo,
   securityPassword,
   giftQuantity,
+  giftAll,
   // 竞技场相关辅助函数
   pickArenaTargetId,
   getTodayStartSec,
@@ -7314,7 +7298,25 @@ const retryAutoPlan = (plan) => {
 }
 
 .schedule-countdown {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  min-width: 0;
+  max-width: 100%;
+  flex: 1 1 18rem;
+  white-space: nowrap;
   color: #1677ff;
+}
+
+.schedule-countdown > .schedule-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.schedule-countdown > .schedule-time {
+  flex: 0 0 auto;
+  font-variant-numeric: tabular-nums;
 }
 
 .batch-header-actions > *,
