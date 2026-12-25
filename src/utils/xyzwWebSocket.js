@@ -419,6 +419,7 @@ export function registerDefaultCommands(reg) {
     .register("club_attackmonster")
     .register("club_taskclaim")
     .register("role_gettargetteam")
+    .register("team_setteam")
     .register("hero_calcpowerbyteam")
     .register("hero_exchange")
     .register("hero_gointobattle")
@@ -519,6 +520,7 @@ export function registerDefaultCommands(reg) {
     .register("towers_getinfo")
     .register("towers_start")
     .register("towers_fight")
+    .register("activity_startactbingo")
 
     //发送游戏内消息
     .register("system_sendchatmessage")
@@ -1050,12 +1052,18 @@ export class XyzwWebSocketClient {
       // 设置 Promise 状态，使用seq作为键
       this.promises[requestSeq] = { resolve, reject, originalCmd: cmd };
       if (starWriteCommands.has(cmd)) this.promises[requestSeq].starHeroId = params.heroId;
+      // Scope strict pairing and queue expiry to the temporary 261225 event.
+      if ((params?.actId === 2612251 && ["towers_getinfo", "towers_start", "towers_fight"].includes(cmd))
+        || (params?.actId === 2612252 && cmd === "activity_startactbingo")
+        || (params?.teamType === 6 && ["role_gettargetteam", "team_setteam"].includes(cmd))) {
+        this.promises[requestSeq].skin261225 = true;
+      }
 
       // 超时处理
       const timer = setTimeout(() => {
         const pending = this.promises[requestSeq];
         delete this.promises[requestSeq];
-        if (pending && (cmd === "role_getroleinfo" || cmd === "item_openpack" || starWriteCommands.has(cmd) || dragonTreasureCommands.includes(cmd) || ["store_buy", "store_refresh", "store_purchase"].includes(cmd))) {
+        if (pending && (pending.skin261225 || cmd === "role_getroleinfo" || cmd === "item_openpack" || starWriteCommands.has(cmd) || dragonTreasureCommands.includes(cmd) || ["store_buy", "store_refresh", "store_purchase"].includes(cmd))) {
           const index = this.sendQueue.findIndex(task => task.seq === requestSeq && task.cmd === cmd);
           if (index !== -1) this.sendQueue.splice(index, 1);
         }
@@ -1267,6 +1275,12 @@ export class XyzwWebSocketClient {
     }
     if (requestId !== undefined && this.promises[requestId]) {
       const promiseData = this.promises[requestId];
+      if (promiseData.skin261225) {
+        const name = promiseData.originalCmd;
+        const expected = respCmdKey === name || respCmdKey === name + "resp"
+          || (name === "team_setteam" && respCmdKey === "syncteamresp");
+        if (this.sendQueue?.some(task => task.seq === Number(requestId)) || (!packet.code && !expected)) return;
+      }
       delete this.promises[requestId];
       const responseBody = packet.rawData !== undefined ? packet.rawData
         : packet.decodedBody !== undefined ? packet.decodedBody : packet.body;
@@ -1401,6 +1415,8 @@ export class XyzwWebSocketClient {
       club_attackmonsterresp: "club_attackmonster",
       club_taskclaimresp: "club_taskclaim",
       role_gettargetteamresp: "role_gettargetteam",
+      syncteamresp: "team_setteam",
+      team_setteamresp: "team_setteam",
       activity_warorderclaimresp: "activity_recyclewarorderrewardclaim",
       arena_getarearankresp: "arena_getarearank",
       // 功法相关响应映射
@@ -1416,6 +1432,7 @@ export class XyzwWebSocketClient {
       towers_getinforesp: "towers_getinfo",
       towers_startresp: "towers_start",
       towers_fightresp: "towers_fight",
+      activity_startactbingoresp: "activity_startactbingo",
       // 特殊响应映射 - 有些命令有独立响应，有些用同步响应
       task_claimdailyrewardresp: "task_claimdailyreward",
       task_claimweekrewardresp: "task_claimweekreward",
@@ -1501,6 +1518,15 @@ export class XyzwWebSocketClient {
     for (const [requestId, promiseData] of Object.entries(this.promises)) {
       // 检查 Promise 是否匹配当前响应的任一原始命令
       if (originalCmds.includes(promiseData.originalCmd)) {
+        if (promiseData.skin261225) {
+          if (promiseData.originalCmd === "team_setteam") {
+            const body = packet.rawData ?? packet.decodedBody ?? packet.body;
+            if (!body?.roleTeam?.battleTeamInfo?.[6]) return;
+          }
+          if (![undefined, null, 0, "0"].includes(packet.resp)
+            || this.sendQueue?.some(task => task.seq === Number(requestId))
+            || Object.values(this.promises).filter(p => originalCmds.includes(p.originalCmd)).length !== 1) return;
+        }
         delete this.promises[requestId];
 
         // 获取响应数据，优先使用 rawData（ProtoMsg 自动解码），然后 decodedBody（手动解码），最后 body

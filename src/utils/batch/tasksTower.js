@@ -1,6 +1,7 @@
 import { recordTaskResult, taskErrorResult } from "./taskResult.js";
 import { createWeirdTowerIntegrated } from "./tasksWeirdTowerIntegrated.js";
 import { getTowerActId } from "../towerActId.js";
+import { SKIN_ACT, runSkinBatch, skinEventDay } from "./skinChallenge261225.js";
 
 /**
  * 爬塔类任务
@@ -576,6 +577,10 @@ export function createTasksTower(deps) {
    */
   const skinChallenge = async () => {
     if (selectedTokens.value.length === 0) return;
+    // SKIN_BINGO_20261225. Guard the old local-time calculation near both Beijing boundaries.
+    const eventNow = (deps.skinNow ?? Date.now)();
+    const eventDay = skinEventDay(eventNow);
+    if (eventDay || getTowerActId(new Date(eventNow)) === SKIN_ACT) return runSkinBatch(deps, eventDay);
 
     isRunning.value = true;
     shouldStop.value = false;

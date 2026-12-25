@@ -1,5 +1,10 @@
 {
   "entrypoints": [
+    "src/utils/batch/tasksTower.js",
+    "src/utils/batch/skinChallenge261225.js",
+    "src/utils/batch/tasksCampChallenge.js",
+    "test/fixtures/skin-261225.json",
+    "test/fixtures/skin-slot1-261225.json",
     "src/utils/batch/browserMutex.js",
     "src/utils/batch/scheduleClaim.js",
     "src/utils/batch/legacyGift.js",
@@ -90,6 +95,9 @@
       "test/saltJsonDiagnostics.test.js",
       "test/saltTest.test.js",
       "test/saltTestCompat.test.js"
+    ],
+    "skin-261225": [
+      "test/skinChallenge261225.test.js"
     ],
     "batch-safety": [
       "test/legacyGiftSafety.test.js",

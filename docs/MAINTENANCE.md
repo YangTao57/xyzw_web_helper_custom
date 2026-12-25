@@ -1,6 +1,18 @@
 # 项目维护流程
 
-更新于 2026-12-24。本页记录项目维护与补丁流程。
+更新于 2026-12-25。本页记录项目维护与补丁流程。
+
+## 换皮闯关槽 1 增量 SKIN_SLOT1_20261225
+
+输入为已安装的 SKIN_BINGO_20261225。预检用 `python patch_skin_slot1_20261225.py --check`，无参数备份并安装。备份目录为 `_patch_backups/SKIN_SLOT1_20261225/`。运行 `node scripts/maintenance/test.mjs skin-261225`，完整环境可运行 `pnpm verify`。先暂停任务再更新，并刷新旧标签页。
+
+撤销本次增量用 `python patch_skin_slot1_20261225.py --restore latest`。若需要撤销上一版，先撤销本次增量。恢复源码不会撤销游戏内已保存的活动队伍。沿用原去重记录，teamPending 只标记尚未核实的保存。保存结果不明时，同日再次执行先读取队伍，若仍不符，可在游戏内将换皮活动队伍保存为目标后再试。不要清理网站数据。
+
+## 换皮闯关 SKIN_BINGO_20261225
+
+在根目录用 Python 3.9 以上执行 `python patch_skin_challenge_20261225.py --check`。可选 `--diff` 预览。无参数先检查再备份并安装，恢复用 `--restore latest`。备份在 `_patch_backups/SKIN_BINGO_20261225/`。修改源码不会自动部署、清理站点数据或撤销游戏操作。
+
+运行 `node scripts/maintenance/test.mjs skin-261225` 和 `pnpm verify`。保留原批量及自建定时任务名 skinChallenge。日志仅提取必要字段，补充的主线查询、抽后库存和末日样例为模拟数据。切换版本前先停任务，发布后刷新旧标签，先小范围验证 TODO-028。
 
 ## 残卷赛季额度增量修复（2026-12-24）
 

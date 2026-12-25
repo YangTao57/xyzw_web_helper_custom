@@ -1,4 +1,14 @@
-﻿[2026-12-24] LEGACY_GIFT_QUOTA_20261224 修复功法残卷赛季可赠数量
+﻿[2026-12-25] SKIN_SLOT1_20261225 修复旧活动阵容阻止开战
+输入 main 42439623bd6aa633e852a1482a49f0a37b29798c 和本地 SKIN_BINGO_20261225。增量补丁 patch_skin_slot1_20261225.py。
+skinChallenge261225.js 优先读取槽 1，空槽或明确未解锁用当前主线。仅将差异写入活动队伍 6，回读核对后开战。xyzwWebSocket.js 支持 team_setteam 和 syncteamresp。保留连败、抽奖及去重逻辑。
+node scripts/maintenance/test.mjs skin-261225 和维护检查通过。预设与保存字段源自脱敏记录，槽 1 写入后开战及库存为模拟，实机待 TODO-028。
+
+[2026-12-25] SKIN_BINGO_20261225 换皮闯关临时规则
+输入 main 42439623bd6aa633e852a1482a49f0a37b29798c，补丁 patch_skin_challenge_20261225.py。
+tasksTower.js 分流至 skinChallenge261225.js。只核对主线，不切阵，连败三次停止。前六天过六层单抽一次，第七天仅打未尝试 Boss 并清空抽奖道具。BatchDailyTasks.vue 监听页面卸载，xyzwWebSocket.js 支持本期单抽与过期请求保护。保留其他活动。
+node scripts/maintenance/test.mjs skin-261225 离线回放通过，实服、构建及部署待验证，见 TODO-028。
+
+[2026-12-24] LEGACY_GIFT_QUOTA_20261224 修复功法残卷赛季可赠数量
 输入 main 8036150f29c2bb47c2a1bab7183f7195bc8a5e25 加本地 BATCH_SAFETY_20261224。增量补丁 patch_legacy_gift_quota_20261224.py。
 src/utils/batch/legacyGift.js 识别非布尔的已领任务值，区分普通赛季额度、无限特权与证据不足。查询和发送共用预检，单次仍最多 9999 张。未改盐场、连接、定时框架或未决记录。
 test/legacyGiftSafety.test.js、维护检查、离线全量及生产构建通过，待实服核对特权字段，见 TODO-027。

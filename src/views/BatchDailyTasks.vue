@@ -6673,6 +6673,7 @@ const createTaskDeps = (overrides = {}) => ({
   addLog,
   message,
   currentRunningTokenId,
+  skinDisposed: () => schedulesDisposed,
   openStarConnection: (id, stopped) => openGenieReadOnly(id, stopped),
   closeStarConnection: id => closeGenieReadOnly(id),
   // 延迟配置

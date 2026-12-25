@@ -1,0 +1,167 @@
+{
+  "preset": {
+    "presetTeamInfo": {
+      "roleId": 88,
+      "useTeamId": 2,
+      "presetTeamInfo": {
+        "1": {
+          "teamInfo": {
+            "0": {
+              "heroId": 118
+            },
+            "1": {
+              "heroId": 113
+            },
+            "2": {
+              "heroId": 110
+            },
+            "3": {
+              "heroId": 104
+            },
+            "4": {
+              "heroId": 102
+            }
+          },
+          "weapon": {
+            "weaponId": 9
+          },
+          "petUId": "sample-pet"
+        },
+        "2": {
+          "teamInfo": {
+            "0": {
+              "heroId": 110
+            },
+            "1": {
+              "heroId": 113
+            },
+            "2": {
+              "heroId": 120
+            },
+            "3": {
+              "heroId": 104
+            },
+            "4": {
+              "heroId": 106
+            }
+          },
+          "weapon": {
+            "weaponId": 8
+          },
+          "petUId": "sample-pet"
+        },
+        "3": {
+          "teamInfo": {
+            "0": {
+              "heroId": 120
+            },
+            "1": {
+              "heroId": 106
+            },
+            "2": {
+              "heroId": 113
+            },
+            "3": {
+              "heroId": 104
+            },
+            "4": {
+              "heroId": 110
+            }
+          },
+          "weapon": {
+            "weaponId": 8
+          },
+          "petUId": "sample-pet"
+        }
+      }
+    }
+  },
+  "multi": {
+    "req": {
+      "teamType": 6,
+      "battleTeam": {
+        "0": 110,
+        "1": 113,
+        "2": 120,
+        "3": 104,
+        "4": 106
+      },
+      "lordWeaponId": 8,
+      "petUId": "sample-pet",
+      "cCMonsterId": 0
+    },
+    "reply": {
+      "cmd": "syncteamresp",
+      "code": 0,
+      "data": {
+        "roleTeam": {
+          "roleId": 88,
+          "battleTeamInfo": {
+            "6": {
+              "0": {
+                "heroId": 110,
+                "battleTeamSlot": 0
+              },
+              "1": {
+                "heroId": 113,
+                "battleTeamSlot": 1
+              },
+              "2": {
+                "heroId": 120,
+                "battleTeamSlot": 2
+              },
+              "3": {
+                "heroId": 104,
+                "battleTeamSlot": 3
+              },
+              "4": {
+                "heroId": 106,
+                "battleTeamSlot": 4
+              }
+            }
+          },
+          "weapon": {
+            "6": {
+              "weaponId": 8
+            }
+          },
+          "pet": {
+            "6": {
+              "petUId": "sample-pet"
+            }
+          }
+        }
+      }
+    }
+  },
+  "single": {
+    "req": {
+      "teamType": 6,
+      "battleTeam": {
+        "2": 106
+      },
+      "lordWeaponId": 0,
+      "petUId": "",
+      "cCMonsterId": 0
+    },
+    "reply": {
+      "cmd": "syncteamresp",
+      "code": 0,
+      "data": {
+        "roleTeam": {
+          "roleId": 88,
+          "battleTeamInfo": {
+            "6": {
+              "2": {
+                "heroId": 106,
+                "battleTeamSlot": 4
+              }
+            }
+          },
+          "weapon": {},
+          "pet": {}
+        }
+      }
+    }
+  }
+}
