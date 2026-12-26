@@ -2088,6 +2088,11 @@
               </n-space>
             </div>
 
+            <div v-if="taskForm.selectedTasks.includes('batchWarGuessAuto')" style="margin-bottom: 12px; line-height: 1.6">
+              仅官方月赛日北京时间 19:55 前执行。每个账号按实时总热度选队，使用拍手器补至 20 次。
+              自动检查助威币邮件，先换 100 红色随机碎片，再换 2000 白玉，每项 20 币。
+              发现助威币邮件时会一并领取其他系统邮件附件。
+            </div>
             <div v-if="taskForm.selectedTasks.includes('batchSaltSignup')" style="margin-bottom: 12px">
               仅团长账号报名。北京时间周六 08:00 开始，18:00 截止。定时按设备时区触发，建议单独建计划。
             </div>
@@ -2654,10 +2659,15 @@
       <div class="settings-content">
         <div class="settings-grid" style="display: block">
           <p role="status">{{ warGuessState.tip }}</p>
+          <p style="font-size: 13px; line-height: 1.6">
+            助威成功或已达 20 次后，自动查收助威币邮件。发现目标邮件时会一并领取其他系统邮件附件。
+            按实际余额先换 100 红色随机碎片，再换 2000 白玉，每项 20 币，已购跳过。
+          </p>
           <div
             style="
               margin-bottom: 16px;
               display: flex;
+              flex-wrap: wrap;
               align-items: center;
               gap: 12px;
             "
@@ -2677,6 +2687,11 @@
               :disabled="!warGuessState.open || warGuessLoading || !selectedWarGuessLegionId || warGuessBusy"
             >
               助威
+            </n-button>
+            <n-button secondary type="primary" @click="handleWarGuessRewards"
+              :disabled="warGuessBusy || warGuessLoading || !selectedTokens.length"
+              title="只查收邮件并使用已有助威币兑换，赛后也可执行，不消耗拍手器">
+              补领并兑换
             </n-button>
             <n-button @click="fetchWarGuessRank" :loading="warGuessLoading" :disabled="warGuessBusy">
               刷新数据
@@ -3424,6 +3439,12 @@ const fetchWarGuessRank = async () => {
   }
 };
 
+const handleWarGuessRewards = async () => {
+  if (warGuessBusy.value || warGuessLoading.value || !selectedTokens.value.length) return;
+  showWarGuessModal.value = false;
+  await batchWarGuessRewards();
+};
+
 const handleWarGuessCheer = async () => {
   const { closesAt } = warGuessState.value;
   const legionId = selectedWarGuessLegionId.value;
@@ -3817,7 +3838,7 @@ const taskGroupDefinitions = [
   {
     name: "monthly",
     label: "月度",
-    tasks: ["batchTopUpFish", "batchTopUpArena"],
+    tasks: ["batchTopUpFish", "batchTopUpArena", "batchWarGuessAuto"],
   },
 ];
 
@@ -4132,9 +4153,9 @@ const updateSelectedTasks = (names) => {
 };
 
 const selectAllTasks = () => {
-  // 盐场报名代表整个俱乐部，仅显式勾选后纳入计划。
+  // 盐场报名和月赛助威都需要显式勾选，避免全选代替用户作出决定。
   taskForm.selectedTasks = normalizeTowerTasks(availableTasks.map(task => task.value)
-    .filter(name => name !== "batchSaltSignup" || taskForm.selectedTasks.includes(name)));
+    .filter(name => !["batchSaltSignup", "batchWarGuessAuto"].includes(name) || taskForm.selectedTasks.includes(name)));
 };
 
 // Deselect all tasks
@@ -5413,6 +5434,7 @@ const executeScheduledTask = async (task, options = {}) => {
       try {
         if (options.autoWeekly) {
           if (taskName === "batchSaltSignup") return skipTask("盐场报名仅限手动和自建定时任务");
+          if (taskName === "batchWarGuessAuto") return skipTask("自动选队仅限自建定时任务");
           if (!isAutoTaskOpen(taskName, Date.now(), task.manualCycleOverride)) {
             skipTask("当前北京时间不在活动开放范围");
             return;
@@ -5488,7 +5510,7 @@ const executeScheduledTask = async (task, options = {}) => {
           ].includes(taskName)
         ) {
           taskResult = await taskFunction(true);
-        } else if (taskName === "batchSaltSignup") {
+        } else if (taskName === "batchSaltSignup" || taskName === "batchWarGuessAuto") {
           // 只使用本计划保存且仍存在的账号，忽略页面临时勾选。
           taskResult = await taskFunction([...availableTokens]);
         } else if (taskName === "batchApplyLegion") {
@@ -5539,8 +5561,8 @@ const executeScheduledTask = async (task, options = {}) => {
     );
   } finally {
     // 确保日常任务连接完全释放后再允许重建推图 Session。
-    // 报名自行释放临时连接，保留执行前已连接的账号。
-    for (const tokenId of task.selectedTasks?.every(name => ["batchRefreshTokens", "batchSaltSignup"].includes(name)) ? [] : availableTokens) {
+    // 报名和定时月赛助威自行释放临时连接，保留执行前已连接的账号。
+    for (const tokenId of task.selectedTasks?.every(name => ["batchRefreshTokens", "batchSaltSignup", "batchWarGuessAuto"].includes(name)) ? [] : availableTokens) {
       try {
         if (typeof tokenStore.closeWebSocketConnectionAsync === "function") {
           await tokenStore.closeWebSocketConnectionAsync(tokenId);
@@ -6906,13 +6928,17 @@ const handleRefreshTokens = async () => {
   shouldStop.value = false;
   return batchRefreshTokens();
 };
-const tasksHangUp = createTasksHangUp(createTaskDeps());
+const tasksHangUp = createTasksHangUp(createTaskDeps({
+  warGuessDisposed: () => schedulesDisposed,
+  openWarConnection: openGenieReadOnly,
+}));
 const {
   claimHangUpRewards,
   batchAddHangUpTime,
   batchStudy,
   batchclubsign,
   batchWarGuessCheer,
+  batchWarGuessRewards,
 } = tasksHangUp;
 
 const tasksBottle = createTasksBottle(createTaskDeps());

@@ -1,3 +1,4 @@
+import { warGuessChannel, runWarGuessRewards } from "../src/utils/batch/warGuessRewards.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -57,11 +58,11 @@ const source = read("utils/batch/tasksHangUp.js").replace(/^import\s[\s\S]*?from
 async function run(expire, ranks = [{id:123,guessNum:17}]) {
   let now = expire === "before" ? end : end-1;
   class Clock extends Date { static now() { return now; } }
-  const factory = new Function("canCheer",source+";return createTasksHangUp;")(deadline=>canCheer(deadline,Clock.now()));
+  const factory = new Function("canCheer","warGuessChannel","runWarGuessRewards",source+";return createTasksHangUp;")(deadline=>canCheer(deadline,Clock.now()),warGuessChannel,runWarGuessRewards);
   const calls = [], status = {}, stops = { value:false };
   const { batchWarGuessCheer } = factory({
     selectedTokens:{value:["a"]}, tokens:{value:[{id:"a",name:"A"}]}, tokenStatus:{value:status},
-    isRunning:{},shouldStop:stops,currentRunningTokenId:{},addLog:()=>{},
+    warGuessRuntime:{sleep:async()=>{}},isRunning:{},shouldStop:stops,currentRunningTokenId:{},addLog:()=>{},
     message:{success(){},warning(){}},
     ensureConnection:async()=>{calls.push("connect"); if(expire==="connect") now=end;},
     releaseConnectionSlot:()=>calls.push("release"),
@@ -71,6 +72,8 @@ async function run(expire, ranks = [{id:123,guessNum:17}]) {
         calls.push(cmd);
         if(cmd===expire) now=end;
         if(expire==="stop") stops.value=true;
+        if(cmd==="role_getroleinfo") return {role:{roleId:9,legionId:8,items:{}}};
+        if(cmd==="mail_getlist") return {list:[],left:0};
         if(cmd==="warguess_startguess") {
           assert.deepEqual(params,{guessCoin:3,legionId:123});
           return {guessLegion:{guessNum:20}};
@@ -99,6 +102,9 @@ test("月赛榜单无法核对或已满时不提交，有效时按剩余数量�
   const result=await run("");
   assert.equal(result.calls.filter(cmd=>cmd==="warguess_startguess").length,1);
   assert.equal(result.status.a,"completed");
+  assert.ok(result.calls.indexOf("mail_getlist") > result.calls.indexOf("warguess_startguess"));
+  const full = await run("", [{guessNum:20}]);
+  assert.ok(full.calls.includes("mail_getlist"));
 });
 
 test("页面仅在打开月赛弹窗时读取，关闭弹窗或其他批量任务开始后，不继续建连或读榜", async () => {

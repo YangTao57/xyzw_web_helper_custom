@@ -1,3 +1,4 @@
+import { warGuessChannel, runWarGuessRewards } from "./warGuessRewards.js";
 import { canCheer } from "./warGuessSchedule.js";
 import { runHangUpAddTime, runHangUpLegacy, createHangUpTaskContext } from "./hangUpWorkflow.js";
 import { runStudy } from "../../stores/events/study.ts";
@@ -242,185 +243,119 @@ export function createTasksHangUp(deps) {
     message.success("批量俱乐部签到结束");
   };
 
-  /**
-   * 月赛助威
-   * @param {number} legionId - 俱乐部ID
-   * @param {number} guessCoin - 竞猜币数量
-   * @param {number} closesAt - 本次官方月赛助威截止时间（毫秒）
-   */
-  const batchWarGuessCheer = async (legionId, guessCoin, closesAt) => {
-    if (!canCheer(closesAt)) {
-      message.warning("月赛助威赛程未确认或已截止，未执行");
-      return;
-    }
-    if (selectedTokens.value.length === 0) {
-      message.warning("请先选择账号");
-      return;
-    }
-    if (!legionId) {
-      message.warning("请选择要助威的俱乐部");
-      return;
-    }
-    
+  // 两个入口共用逐号发放与兑换流程。单独补领不依赖赛程、排行榜，也不会使用拍手器。
+  const batchWarGuessCheer = (legionId, guessCoin, closesAt) =>
+    runWarBatch({ legionId, guessCoin, closesAt });
+  const batchWarGuessRewards = () => runWarBatch(null);
+
+  async function runWarBatch(plan) {
+    const ids = [...new Set(selectedTokens.value)];
+    const { legionId, guessCoin, closesAt } = plan || {};
+    if (isRunning.value || deps.warGuessDisposed?.()) return;
+    if (!ids.length) return message.warning("请先选择账号");
+    if (plan && !canCheer(closesAt)) return message.warning("月赛助威赛程未确认或已截止，未执行");
+    if (plan && (!legionId || !Number.isInteger(guessCoin) || guessCoin < 1 || guessCoin > 20))
+      return message.warning("请选择俱乐部并输入 1 至 20 个拍手器");
     isRunning.value = true;
     shouldStop.value = false;
+    const stopped = () => shouldStop.value || !!deps.warGuessDisposed?.();
+    const open = () => !stopped() && canCheer(closesAt);
+    const outcomes = [];
+    const roles = new Set();
+    ids.forEach(id => { tokenStatus.value[id] = "waiting"; });
 
-    selectedTokens.value.forEach((id) => {
-      tokenStatus.value[id] = "waiting";
-    });
-
-    const taskPromises = selectedTokens.value.map(async (tokenId) => {
-      const token = tokens.value.find((t) => t.id === tokenId);
-      if (!token) {
-        tokenStatus.value[tokenId] = "skipped";
-        addLog({ time: new Date().toLocaleTimeString(), type: "warning", message: "月赛账号已移除，跳过助威" });
-        return;
-      }
+    async function runOne(id) {
+      const token = tokens.value.find(t => t.id === id);
+      const log = (text, type = "info") => addLog({ time: new Date().toLocaleTimeString(), type,
+        message: "[月赛助威][" + (token?.name || "已移除账号") + "] " + text });
+      const finish = (status, text) => {
+        tokenStatus.value[id] = status;
+        outcomes.push(status);
+        log(text, status === "failed" ? "error" : status === "warning" ? "warning" : status === "completed" ? "success" : "info");
+      };
       const stopIfClosed = () => {
-        if (!shouldStop.value && canCheer(closesAt)) return false;
-        tokenStatus.value[tokenId] = "skipped";
-        const reason = shouldStop.value ? "用户停止" : "月赛助威已截止";
-        addLog({ time: new Date().toLocaleTimeString(), type: "warning",
-          message: `${token.name} ${reason}，未发送助威` });
+        if (!stopped() && (!plan || open())) return false;
+        finish("skipped", stopped() ? "已停止，跳过后续操作" : "已截止，未发送助威");
         return true;
       };
+      if (!token) return finish("skipped", "账号已移除");
       if (stopIfClosed()) return;
-      tokenStatus.value[tokenId] = "running";
+      const target = { id, token: token.token, roleId: token.roleId };
+      let channel, connected = false, attempted = false, cheer = "";
+      tokenStatus.value[id] = "running";
       try {
-        addLog({
-          time: new Date().toLocaleTimeString(),
-          message: `=== 开始助威: ${token.name} ===`,
-          type: "info",
-        });
-        await ensureConnection(tokenId);
+        if (deps.openWarConnection) await deps.openWarConnection(id, stopped);
+        else await ensureConnection(id);
+        connected = true;
         if (stopIfClosed()) return;
-        
-        // 尝试领取拍手器
-        try {
-          const rewardRes = await tokenStore.sendMessageWithPromise(
-            tokenId,
-            "warguess_getguesscoinreward",
-            {},
-            3000 // 短超时，因为这不是关键步骤
-          );
-          if (rewardRes && rewardRes.reward) {
-            addLog({
-              time: new Date().toLocaleTimeString(),
-              message: `=== ${token.name} 领取拍手器成功 ===`,
-              type: "success",
-            });
+        channel = warGuessChannel(deps, target, stopped);
+        const { send } = channel;
+        if (plan) {
+          // 保留原有的拍手器领取、榜单核对和 20 次上限。
+          try { await send("warguess_getguesscoinreward", {}, 3000, open); }
+          catch { /* 可使用已有拍手器，仍须核对榜单和剩余次数 */ }
+          if (stopIfClosed()) return;
+          const rank = await send("warguess_getrank", { bfId: "" }, 5000, open);
+          if (stopIfClosed()) return;
+          const rows = rank?.list && typeof rank.list === "object" ? Object.values(rank.list) : [];
+          if (!rows.length || rows.some(row => !row || typeof row !== "object" ||
+              (row.guessNum !== undefined && (!Number.isInteger(row.guessNum) || row.guessNum < 0)))) {
+            return finish("skipped", "无法核对助威次数，未提交");
           }
-        } catch (e) {
-          // 忽略领取失败
-          // console.warn("领取拍手器失败", e);
+          const total = rows.reduce((sum, row) => sum + (row.guessNum ?? 0), 0);
+          if (total > 20) return finish("warning", "已助威次数异常，未执行");
+          if (total === 20) {
+            cheer = "助威已满 20 次";
+          } else {
+            const use = Math.min(guessCoin, 20 - total);
+            if (stopIfClosed()) return;
+            attempted = true;
+            const data = await send("warguess_startguess", { guessCoin: use, legionId }, 5000, open);
+            const reply = data?.guessLegion;
+            if (!Number.isInteger(reply?.guessNum) || reply.guessNum < use || reply.guessNum > 20 ||
+              (reply.id && String(reply.id) !== String(legionId))) {
+              return finish("warning", "助威回执待核验，未领邮件或兑换");
+            }
+            cheer = "本次助威 " + use + " 次";
+          }
         }
-
-        if (stopIfClosed()) return;
-        // 获取助威数据以判断次数
-        const rankRes = await tokenStore.sendMessageWithPromise(
-          tokenId,
-          "warguess_getrank",
-          { bfId: '' },
-          5000,
-        );
-
-        if (stopIfClosed()) return;
-        const ranks = rankRes?.list;
-        const rows = ranks && typeof ranks === "object" ? Object.values(ranks) : [];
-        if (!rows.length || rows.some(row => !row || typeof row !== "object" ||
-            (row.guessNum !== undefined && (!Number.isInteger(row.guessNum) || row.guessNum < 0)))) {
-          tokenStatus.value[tokenId] = "skipped";
-          addLog({ time: new Date().toLocaleTimeString(), type: "warning",
-            message: `${token.name} 无法核对已助威次数，未发送助威` });
-          return;
-        }
-        const totalGuessNum = rows.reduce((sum, row) => sum + (row.guessNum ?? 0), 0);
-
-        if (totalGuessNum >= 20) {
-             addLog({
-                time: new Date().toLocaleTimeString(),
-                message: `=== ${token.name} 助威次数已满 (${totalGuessNum}/20)，跳过 ===`,
-                type: "warning",
-              });
-             tokenStatus.value[tokenId] = "completed";
-             return;
-        }
-
-        let coinToUse = Number(guessCoin);
-        const remaining = 20 - totalGuessNum;
-        
-        if (coinToUse > remaining) {
-            addLog({
-                time: new Date().toLocaleTimeString(),
-                message: `=== ${token.name} 剩余助威次数不足，调整为 ${remaining} 次 (原计划: ${coinToUse}) ===`,
-                type: "info",
-            });
-            coinToUse = remaining;
-        }
-
-        if (coinToUse <= 0) {
-             tokenStatus.value[tokenId] = "completed";
-             return;
-        }
-
-        if (stopIfClosed()) return;
-        const result = await tokenStore.sendMessageWithPromise(
-          tokenId,
-          "warguess_startguess",
-          { guessCoin: coinToUse, legionId: legionId },
-          5000,
-        );
-
-        if (result && result.guessLegion) {
-             addLog({
-                time: new Date().toLocaleTimeString(),
-                message: `=== ${token.name} 助威成功 (当前次数: ${result.guessLegion.guessNum}/20) ===`,
-                type: "success",
-              });
-             tokenStatus.value[tokenId] = "completed";
-        } else {
-             addLog({
-                time: new Date().toLocaleTimeString(),
-                message: `=== ${token.name} 助威失败 ===`,
-                type: "error",
-              });
-             tokenStatus.value[tokenId] = "failed";
-        }
-      } catch (error) {
-        console.error(error);
-        
-        // Handle specific error: 400000 - Item does not exist (feature locked)
-        if (error.code === 400000 || (error.message && error.message.includes("400000"))) {
-          tokenStatus.value[tokenId] = "completed"; // Mark as completed (skipped)
-          addLog({
-            time: new Date().toLocaleTimeString(),
-            message: `=== ${token.name} 助威失败: 未解锁该功能===`,
-            type: "warning",
-          });
-        } else {
-          tokenStatus.value[tokenId] = "failed";
-          addLog({
-            time: new Date().toLocaleTimeString(),
-            message: `${token.name} 助威失败: ${error.message || "未知错误"}`,
-            type: "error",
-          });
-        }
-      } finally {
-        tokenStore.closeWebSocketConnection(tokenId);
-        releaseConnectionSlot(tokenId);
-        addLog({
-          time: new Date().toLocaleTimeString(),
-          message: `${token.name} 连接已关闭`,
-          type: "info",
+        if (stopped()) return finish("stopped", (cheer ? cheer + "，" : "") + "已停止，未继续领兑");
+        const outcome = await runWarGuessRewards({
+          send, stopped, expectedRole: target.roleId, afterCheer: attempted, claimedRoles: roles,
+          ...deps.warGuessRuntime,
         });
+        const status = cheer && outcome.status === "skipped" ? "completed" : outcome.status;
+        finish(status, [cheer, outcome.detail].filter(Boolean).join("，"));
+      } catch (error) {
+        const code = Number.isSafeInteger(error?.code) ? "（" + error.code + "）" : "";
+        if (attempted && !error?.warGuessNotSent) finish("warning", "助威结果待核验" + code + "，未重试或兑换");
+        else if (stopped()) finish("stopped", "已停止");
+        else if (error?.code === 400000) finish("skipped", "功能未解锁或道具不可用" + code);
+        else finish("failed", "连接或读取失败" + code + "，未执行后续操作");
+      } finally {
+        if (connected) {
+          try {
+            if (!channel?.client || tokenStore.getWebSocketClient(id) === channel.client) {
+              const close = tokenStore.closeWebSocketConnectionAsync || tokenStore.closeWebSocketConnection;
+              await close.call(tokenStore, id);
+            }
+          } catch { log("关闭连接失败，请核对连接状态", "warning"); }
+          finally { releaseConnectionSlot(id); }
+        }
       }
-    });
-
-    await Promise.all(taskPromises);
-    isRunning.value = false;
-    currentRunningTokenId.value = null;
-    message.success("批量助威结束");
-  };
+    }
+    try {
+      await Promise.all(ids.map(runOne));
+    } finally {
+      isRunning.value = false;
+      currentRunningTokenId.value = null;
+    }
+    const count = state => outcomes.filter(s => s === state).length;
+    const summary = (plan ? "月赛助威" : "月赛补领") + "结束，完成 " + count("completed") +
+      "，跳过 " + count("skipped") + "，待核验 " + count("warning") + "，失败 " + count("failed") + "，停止 " + count("stopped");
+    if (count("failed") || count("warning") || stopped()) message.warning(summary);
+    else message.success(summary);
+  }
 
   return {
     claimHangUpRewards,
@@ -428,6 +363,7 @@ export function createTasksHangUp(deps) {
     batchStudy,
     batchclubsign,
     batchWarGuessCheer,
+    batchWarGuessRewards,
   };
 }
 

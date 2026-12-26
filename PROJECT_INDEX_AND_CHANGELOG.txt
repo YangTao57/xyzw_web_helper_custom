@@ -1,4 +1,14 @@
-﻿[2026-12-26] BATCH_SALT_SIGNUP_20261226 团长盐场报名 V1
+﻿[2026-12-27] WAR_GUESS_SCHEDULE_20261227 自建定时月赛助威
+输入 main e1dc4304609fd4bc780ee311dac24c451d0695ed 和本地 WAR_GUESS_REWARDS_20261227。补丁 patch_war_guess_schedule_20261227.py 可识别两个起点。
+BatchDailyTasks.vue、constants.js、scheduledTaskAdapters.js 接入 tasksScheduledWarGuess.js。逐号取实时最高总热度，补至 20 次，复用上一版领兑。保留手动选择，未加入自动周计划。
+node scripts/maintenance/test.mjs war-guess 及浏览器模拟 Cron 通过，实服自动选队待核对，见 TODO-031。
+
+[2026-12-27] WAR_GUESS_REWARDS_20261227 月赛助威后领邮件并兑换
+输入 main e1dc4304609fd4bc780ee311dac24c451d0695ed，补丁 patch_war_guess_rewards_20261227.py。
+BatchDailyTasks.vue 和 tasksHangUp.js 接入 warGuessRewards.js。核对助威币邮件、余额和俱乐部商品 7、8，支持赛后单独补领。xyzwWebSocket.js 补商店列表及月赛请求保护。
+node scripts/maintenance/test.mjs war-guess 通过，浏览器模拟两个入口通过。实服待核对，见 TODO-030。
+
+[2026-12-26] BATCH_SALT_SIGNUP_20261226 团长盐场报名 V1
 输入 main 5aab99adfb9970731a28254512b313c2a0847b93。补丁 patch_salt_signup_20261226.py。
 BatchDailyTasks.vue 手动入口和自建定时共用 tasksSaltSignup.js。按日与俱乐部登记，回读角色核验。仅为 legion_signup 增加队列和回执保护。未加入自动周计划，未修改盐场战斗。
 node scripts/maintenance/test.mjs salt-signup 通过。浏览器模拟执行及定时汇总通过，实服报名待核对，见 TODO-029。

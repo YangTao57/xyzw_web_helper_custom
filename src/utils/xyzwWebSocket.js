@@ -246,6 +246,10 @@ export class CommandRegistry {
   }
 }
 
+// 仅月赛执行器显式传入发送前检查时生效。日常收信、四圣碎片和皮肤币保持原调用。
+const warGuessCommands = new Set(["warguess_getguesscoinreward", "warguess_getrank", "warguess_startguess",
+  "mail_getlist", "mail_claimallattachment", "legion_storegoodslist", "legion_storebuygoods"]);
+
 const starWriteCommands = new Set(["hero_heroupgradestar", "book_upgrade", "book_batchupgrade"]);
 
 // 活动请求均已实测支持 resp 序号。领奖共用回包名，沿用序号匹配。
@@ -316,6 +320,7 @@ export function registerDefaultCommands(reg) {
     .register("legion_signin")
     .register("legion_getwarrank")
     .register("legionwar_getdetails")
+    .register("legion_storegoodslist")
     .register("legion_storebuygoods")
     .register("legion_kickout")
     .register("legion_applylist")
@@ -1034,7 +1039,7 @@ export class XyzwWebSocketClient {
   }
 
   /** Promise 版发送 */
-  sendWithPromise(cmd, params = {}, timeoutMs = 5000, saltGuard) {
+  sendWithPromise(cmd, params = {}, timeoutMs = 5000, sendGuard) {
     return new Promise((resolve, reject) => {
       // Promise 请求必须建立在真实可写的连接上。
       // 避免 socket 已 CLOSED 但对象仍存在时进入 send() 并触发抢连。
@@ -1051,6 +1056,8 @@ export class XyzwWebSocketClient {
 
       // 设置 Promise 状态，使用seq作为键
       this.promises[requestSeq] = { resolve, reject, originalCmd: cmd };
+      const monthly = typeof sendGuard === "function" && warGuessCommands.has(cmd);
+      if (monthly) this.promises[requestSeq].warGuess = true;
       if (starWriteCommands.has(cmd)) this.promises[requestSeq].starHeroId = params.heroId;
       // Scope strict pairing and queue expiry to the temporary 261225 event.
       if ((params?.actId === 2612251 && ["towers_getinfo", "towers_start", "towers_fight"].includes(cmd))
@@ -1062,17 +1069,19 @@ export class XyzwWebSocketClient {
       // 超时处理
       const timer = setTimeout(() => {
         const pending = this.promises[requestSeq];
-        let saltNotSent = false;
+        let saltNotSent = false, warGuessNotSent = false;
         delete this.promises[requestSeq];
-        if (pending && (pending.skin261225 || cmd === "legion_signup" || cmd === "role_getroleinfo" || cmd === "item_openpack" || starWriteCommands.has(cmd) || dragonTreasureCommands.includes(cmd) || ["store_buy", "store_refresh", "store_purchase"].includes(cmd))) {
+        if (pending && (pending.warGuess || pending.skin261225 || cmd === "legion_signup" || cmd === "role_getroleinfo" || cmd === "item_openpack" || starWriteCommands.has(cmd) || dragonTreasureCommands.includes(cmd) || ["store_buy", "store_refresh", "store_purchase"].includes(cmd))) {
           const index = this.sendQueue.findIndex(task => task.seq === requestSeq && task.cmd === cmd);
           if (index !== -1) {
             this.sendQueue.splice(index, 1);
             saltNotSent = cmd === "legion_signup";
+            warGuessNotSent = !!pending.warGuess;
           }
         }
         const timeoutError = new Error(`请求超时: ${cmd} (${timeoutMs}ms)`);
         if (saltNotSent) timeoutError.saltNotSent = true;
+        if (warGuessNotSent) timeoutError.warGuessNotSent = true;
         if (pending?.ignoredRoleReply) {
           const ignored = pending.ignoredRoleReply;
           timeoutError.message += "（请求序号 " + requestSeq + "，最近忽略 " + ignored.cmd
@@ -1092,12 +1101,17 @@ export class XyzwWebSocketClient {
           // 只有在收到响应或超时时才清除
         },
       });
+      if (monthly && queued) {
+        const expires = Date.now() + timeoutMs;
+        const socket = this.socket;
+        queued.allowWarGuess = () => this.socket === socket && Date.now() < expires && sendGuard();
+      }
       if (cmd === "legion_signup" && queued) {
         const expires = Date.now() + timeoutMs;
         const socket = this.socket;
         // 仅盐场报名检查排队后的停止、换号、重连、过期和跨时段。
         queued.allowSaltSignup = () => Date.now() < expires && this.socket === socket
-          && (!saltGuard || saltGuard());
+          && (!sendGuard || sendGuard());
       }
     });
   }
@@ -1160,6 +1174,17 @@ export class XyzwWebSocketClient {
 
       const task = this.sendQueue.shift();
       if (!task) return;
+      if (task.allowWarGuess) {
+        const pending = this.promises[task.seq];
+        if (!pending?.warGuess || pending.originalCmd !== task.cmd) return;
+        let allowed = false;
+        try { allowed = task.allowWarGuess(); } catch { /* 取消未发送的请求 */ }
+        if (!allowed) {
+          delete this.promises[task.seq];
+          pending.reject(Object.assign(new Error("月赛请求已取消"), { warGuessNotSent: true }));
+          return;
+        }
+      }
       if (task.cmd === "legion_signup" && task.allowSaltSignup) {
         const pending = this.promises[task.seq];
         if (pending?.originalCmd !== task.cmd) return;
@@ -1202,6 +1227,7 @@ export class XyzwWebSocketClient {
         // 编码并发送
         const bin = this.registry.encodePacket(raw);
         this.socket?.send(bin);
+        if (task.allowWarGuess && this.promises[task.seq]) this.promises[task.seq].warGuessSent = true;
         if (task.cmd === "legion_signup") {
           this.saltSignupSent = (this.saltSignupSent || 0) + 1;
           if (this.promises[task.seq]) this.promises[task.seq].saltSent = true;
@@ -1285,6 +1311,21 @@ export class XyzwWebSocketClient {
     const roleReply = respCmdKey === "role_getroleinforesp" || respCmdKey === "role_getroleinfo";
     let requestId = packet.resp;
     let matchMode = "resp";
+    // 有序号的月赛回包不能按名称匹配其他请求。无序号只接受已发出的同名唯一请求。
+    const monthlyCmd = typeof respCmdKey === "string" ? respCmdKey.replace(/resp$/, "") : "";
+    if (warGuessCommands.has(monthlyCmd)) {
+      const matching = Object.entries(this.promises).filter(([, p]) => p.originalCmd === monthlyCmd);
+      if (matching.some(([, p]) => p.warGuess)) {
+        if ([null, undefined, 0, "0"].includes(requestId)) {
+          if (matching.length !== 1 || !matching[0][1].warGuessSent) return;
+          requestId = matching[0][0];
+          matchMode = "cmd-fallback";
+        } else if (this.promises[requestId]?.originalCmd !== monthlyCmd) return;
+      }
+    }
+    const monthlyPending = this.promises[requestId];
+    if (monthlyPending?.warGuess && (!monthlyPending.warGuessSent ||
+      (monthlyPending.originalCmd !== monthlyCmd && (!packet.code || respCmdKey?.endsWith?.("resp"))))) return;
     // 盐场报名必须已发出。错序回执不降级匹配，无序号仅限本连接唯一一次发送。
     const saltReply = respCmdKey === "legion_signupresp" || respCmdKey === "legion_signup";
     if (saltReply && (requestId == null || Number(requestId) === 0)) {
@@ -1381,6 +1422,7 @@ export class XyzwWebSocketClient {
       arena_getarearankresp: "arena_getarearank",
       presetteam_saveteamresp: "presetteam_saveteam",
       presetteam_getinforesp: "presetteam_getinfo",
+      legion_storegoodslistresp: "legion_storegoodslist",
       mail_claimallattachmentresp: "mail_claimallattachment",
       store_goodslistresp: "store_goodslist",
       store_buyresp: ["store_buy", "store_purchase"],

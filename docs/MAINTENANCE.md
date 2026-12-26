@@ -1,6 +1,22 @@
 # 项目维护流程
 
-更新于 2026-12-26。本页记录项目维护与补丁流程。
+更新于 2026-12-27。本页记录项目维护与补丁流程。
+
+## 自建定时月赛助威 WAR_GUESS_SCHEDULE_20261227
+
+运行 `python patch_war_guess_schedule_20261227.py --check` 预检，`--diff` 预览，无参数备份后安装。自动识别已装 WAR_GUESS_REWARDS_20261227 的本地源码以及原始 main e1dc4304。还原使用 `--restore latest`，恢复到这次安装前的版本。回退前停用对应计划，操作不会撤销游戏内助威或兑换。
+
+新增自建定时任务，单独选择月度里的月赛助威和账号。浏览器使用北京时间时，可设每天 10:00 或 Cron `0 10 * * *`。以实际月赛日判断，非赛日跳过。保持执行端页面开启，避免多个设备同时执行。邮件晚到可使用原手动补领。
+
+测试用 `node scripts/maintenance/test.mjs war-guess`、`pnpm test:schedule` 和 `pnpm verify`。定时任务白名单、账号快照和连接清理仅为新增任务扩展，保持手动弹窗及其他定时任务原有逻辑。定时任务使用上一版连接保护及领兑模块。
+
+## 月赛助威邮件和兑换 WAR_GUESS_REWARDS_20261227
+
+运行 `python patch_war_guess_rewards_20261227.py --check`，可用 `--diff` 查看改动。无参数运行先备份再安装，`--restore latest` 恢复安装前的源码，不撤销游戏操作，也不清除本地记录。
+
+专项验证为 `node scripts/maintenance/test.mjs war-guess`，全量验证为 `pnpm verify`。实际日志先买商品 8 再买 7，补丁按用户列出的顺序先 7 再 8。回包的角色或物品 ID 为 0 时，采用独立角色读取和道具表键。增量不能当作完整背包。
+
+WebSocket 补登记 `legion_storegoodslist`。仅月赛执行器显式传入检查函数的请求检查队列时效和回包匹配，保留原盐场报名检查及日常收信、商店 1 和 6 的调用方式。验证时在月赛已满 20 次、邮件迟到、余额不足和商品已购情况下核对日志及实际库存。
 
 ## 团长盐场报名 BATCH_SALT_SIGNUP_20261226
 

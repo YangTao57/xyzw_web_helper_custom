@@ -2,6 +2,7 @@
 import { batchDragonTreasure } from "./tasksDragonTreasure.js";
 import { createTasksBonfire } from "./tasksBonfire.js";
 import { batchSaltSignup } from "./tasksSaltSignup.js";
+import { batchWarGuessAuto } from "./tasksScheduledWarGuess.js";
 import { createTasksJianghuMarket } from "./tasksJianghuMarket.js";
 import { createMarketLedger, normalizeMarketList } from "./jianghuMarket.js";
 import { createTasksApex } from "./tasksApex.js";
@@ -91,6 +92,7 @@ export function createScheduledTaskAdapters({
 
   return {
     batchSaltSignup: ids => batchSaltSignup(sharedDeps, ids ?? deps.selectedTokens.value),
+    batchWarGuessAuto: ids => batchWarGuessAuto(sharedDeps, ids ?? deps.selectedTokens.value),
 
     batchBonfireSignup: () => withTaskLock(
       locks,

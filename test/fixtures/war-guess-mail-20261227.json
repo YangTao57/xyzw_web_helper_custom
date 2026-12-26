@@ -1,0 +1,295 @@
+{
+  "source": "2026-12-27 操作日志脱敏节选。邮件及角色编号已替换，仅保留领兑字段。完整角色读取、反向购买顺序和异常由测试构造。",
+  "mail": {
+    "cmd": "mail_getlist",
+    "req": {
+      "lastId": 0,
+      "size": 60,
+      "category": [
+        0,
+        4,
+        5
+      ]
+    },
+    "data": {
+      "list": [
+        {
+          "id": 11,
+          "roleId": 100,
+          "category": 0,
+          "state": 1,
+          "haveAttachments": true,
+          "attachments": [
+            {
+              "id": "2101",
+              "type": "3",
+              "num": 100
+            }
+          ]
+        },
+        {
+          "id": 12,
+          "roleId": 100,
+          "category": 0,
+          "state": 1,
+          "haveAttachments": true,
+          "attachments": [
+            {
+              "id": "1014",
+              "type": "3",
+              "num": 2000
+            }
+          ]
+        },
+        {
+          "id": 13,
+          "roleId": 100,
+          "category": 0,
+          "state": 1,
+          "haveAttachments": true,
+          "attachments": [
+            {
+              "id": "0",
+              "type": "2",
+              "num": 20
+            },
+            {
+              "id": "3010",
+              "type": "3",
+              "num": 3
+            },
+            {
+              "id": "2001",
+              "type": "3",
+              "num": 1
+            }
+          ]
+        },
+        {
+          "id": 14,
+          "roleId": 100,
+          "category": 0,
+          "state": 1,
+          "haveAttachments": false,
+          "attachments": []
+        }
+      ],
+      "left": 0
+    }
+  },
+  "claim": {
+    "cmd": "mail_claimallattachment",
+    "req": {
+      "category": 0
+    },
+    "data": {
+      "list": [
+        {
+          "id": 11,
+          "roleId": 100,
+          "category": 0,
+          "state": 3,
+          "haveAttachments": true,
+          "attachments": [
+            {
+              "id": "2101",
+              "type": "3",
+              "num": 100
+            }
+          ]
+        },
+        {
+          "id": 12,
+          "roleId": 100,
+          "category": 0,
+          "state": 3,
+          "haveAttachments": true,
+          "attachments": [
+            {
+              "id": "1014",
+              "type": "3",
+              "num": 2000
+            }
+          ]
+        },
+        {
+          "id": 13,
+          "roleId": 100,
+          "category": 0,
+          "state": 3,
+          "haveAttachments": true,
+          "attachments": [
+            {
+              "id": "0",
+              "type": "2",
+              "num": 20
+            },
+            {
+              "id": "3010",
+              "type": "3",
+              "num": 3
+            },
+            {
+              "id": "2001",
+              "type": "3",
+              "num": 1
+            }
+          ]
+        }
+      ],
+      "role": {
+        "roleId": 0,
+        "items": {
+          "2101": {
+            "itemId": 2101,
+            "quantity": 100
+          }
+        }
+      },
+      "reward": [
+        {
+          "type": 3,
+          "itemId": 2101,
+          "value": 100,
+          "ext": 0
+        },
+        {
+          "type": 3,
+          "itemId": 1014,
+          "value": 2000,
+          "ext": 0
+        },
+        {
+          "type": 2,
+          "itemId": 0,
+          "value": 20,
+          "ext": 0
+        },
+        {
+          "type": 3,
+          "itemId": 3010,
+          "value": 3,
+          "ext": 0
+        },
+        {
+          "type": 3,
+          "itemId": 2001,
+          "value": 1,
+          "ext": 0
+        }
+      ]
+    }
+  },
+  "shops": [
+    {
+      "cmd": "legion_storegoodslist",
+      "req": {},
+      "data": {
+        "buyGoods": {
+          "7": 0,
+          "8": 0
+        }
+      }
+    },
+    {
+      "cmd": "legion_storegoodslist",
+      "req": {},
+      "data": {
+        "buyGoods": {
+          "7": 0,
+          "8": 0
+        }
+      }
+    },
+    {
+      "cmd": "legion_storegoodslist",
+      "req": {},
+      "data": {
+        "buyGoods": {
+          "7": 0,
+          "8": 1
+        }
+      }
+    },
+    {
+      "cmd": "legion_storegoodslist",
+      "req": {},
+      "data": {
+        "buyGoods": {
+          "7": 1,
+          "8": 1
+        }
+      }
+    }
+  ],
+  "buys": [
+    {
+      "cmd": "legion_storebuygoods",
+      "req": {
+        "id": 8,
+        "num": 0
+      },
+      "data": {
+        "role": {
+          "roleId": 0,
+          "items": {
+            "1022": {
+              "itemId": 0,
+              "quantity": 181193
+            },
+            "2101": {
+              "itemId": 0,
+              "quantity": 80
+            }
+          }
+        },
+        "buyGoods": {
+          "7": 0,
+          "8": 1
+        },
+        "reward": [
+          {
+            "type": 3,
+            "itemId": 1022,
+            "value": 2000,
+            "ext": 0
+          }
+        ]
+      }
+    },
+    {
+      "cmd": "legion_storebuygoods",
+      "req": {
+        "id": 7,
+        "num": 0
+      },
+      "data": {
+        "role": {
+          "roleId": 0,
+          "items": {
+            "2101": {
+              "itemId": 0,
+              "quantity": 60
+            },
+            "3007": {
+              "itemId": 0,
+              "quantity": 105
+            }
+          }
+        },
+        "buyGoods": {
+          "7": 1,
+          "8": 1
+        },
+        "reward": [
+          {
+            "type": 3,
+            "itemId": 3007,
+            "value": 100,
+            "ext": 0
+          }
+        ]
+      }
+    }
+  ]
+}

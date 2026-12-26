@@ -30,6 +30,9 @@
     "src/utils/batch/taskResult.js",
     "src/utils/dailyTaskRunner.js",
     "src/utils/batch/warGuessSchedule.js",
+    "src/utils/batch/warGuessRewards.js",
+    "src/utils/batch/tasksScheduledWarGuess.js",
+    "test/fixtures/war-guess-mail-20261227.json",
     "src/utils/batch/retiredActivities.js",
     "src/utils/batch/tasksHangUp.js",
     "src/views/TokenImport/singlebin.vue",
@@ -113,6 +116,7 @@
       "test/batchCardsAndDist.test.js"
     ],
     "schedule": [
+      "test/scheduledWarGuess.test.js",
       "test/saltSignup.test.js",
       "test/scheduleClaim.test.js",
       "test/autoSchedule.test.js",
@@ -148,6 +152,11 @@
     ],
     "bonfire": [
       "test/bonfireSignup.test.js"
+    ],
+    "war-guess": [
+      "test/scheduledWarGuess.test.js",
+      "test/warGuessSchedule.test.js",
+      "test/warGuessRewards.test.js"
     ],
     "daily-fixes": [
       "test/dailyNormalResponses.test.js",
