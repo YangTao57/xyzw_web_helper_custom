@@ -1,6 +1,12 @@
 # 项目维护流程
 
-更新于 2026-12-25。本页记录项目维护与补丁流程。
+更新于 2026-12-26。本页记录项目维护与补丁流程。
+
+## 按选择导出身份牌（2026-12-26）
+
+在项目根目录运行 `python patch_identity_export_20261226.py --check`。可用 `--diff` 预览，无参数或 `--apply` 备份后安装，`--restore latest` 按备份还原。备份保存在 `_patch_backups/BATCH_IDENTITY_EXPORT_20261226/`。切换版本前请暂停批量任务。脚本只更新本地源码、回归测试和维护记录，不改浏览器资料或远端仓库。
+
+运行 `node scripts/maintenance/test.mjs identity-export` 和 `pnpm verify`。实机可先勾选两个账号，核对 Excel 只有这两个账号，再用相同数据与游戏功能中的全量导出比较。当前测试使用模拟连接，浏览器中核对了实际下载的三张表。
 
 ## 换皮闯关槽 1 增量 SKIN_SLOT1_20261225
 

@@ -1,4 +1,9 @@
-﻿[2026-12-25] SKIN_SLOT1_20261225 修复旧活动阵容阻止开战
+﻿[2026-12-26] BATCH_IDENTITY_EXPORT_20261226 批量日常按勾选导出身份牌
+输入 main 991e5a02dfabcad830a105e8ccf17bdd5383130d。补丁 patch_identity_export_20261226.py。
+BatchDailyTasks.vue 新增手动入口，tasksIdentityExport.js 逐号读取、去重并复用现有三表导出。原工具全量导出、定时和周计划保持不变。
+node scripts/maintenance/test.mjs identity-export 通过，模拟账号在浏览器下载并对照原工具通过。未连接实服或部署。
+
+[2026-12-25] SKIN_SLOT1_20261225 修复旧活动阵容阻止开战
 输入 main 42439623bd6aa633e852a1482a49f0a37b29798c 和本地 SKIN_BINGO_20261225。增量补丁 patch_skin_slot1_20261225.py。
 skinChallenge261225.js 优先读取槽 1，空槽或明确未解锁用当前主线。仅将差异写入活动队伍 6，回读核对后开战。xyzwWebSocket.js 支持 team_setteam 和 syncteamresp。保留连败、抽奖及去重逻辑。
 node scripts/maintenance/test.mjs skin-261225 和维护检查通过。预设与保存字段源自脱敏记录，槽 1 写入后开战及库存为模拟，实机待 TODO-028。

@@ -1,5 +1,9 @@
 {
   "entrypoints": [
+    "src/utils/batch/tasksIdentityExport.js",
+    "src/utils/identityExport.js",
+    "src/utils/identityExcel.js",
+    "src/components/cards/IdentityExportCard.vue",
     "src/utils/batch/tasksTower.js",
     "src/utils/batch/skinChallenge261225.js",
     "src/utils/batch/tasksCampChallenge.js",
@@ -86,6 +90,9 @@
     "src/components/Batch/SaltTestDiagnosticsPanel.vue"
   ],
   "groups": {
+    "identity-export": [
+      "test/identityExport.test.js"
+    ],
     "salt": [
       "test/saltDynamicEvidence.test.js",
       "test/saltNavigation.test.js",

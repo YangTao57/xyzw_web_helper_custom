@@ -1,6 +1,6 @@
 # 功能定位与回归入口
 
-更新于 2026-12-25。本次修改基线为 GitHub main `42439623`，路径相对于项目根目录。
+更新于 2026-12-26。本次修改基线为 GitHub main `991e5a02`，路径相对于项目根目录。
 
 本页为人工定位表。`maintenance/modules.json` 仅校验其中已登记的路径/测试组，不能保证整份Markdown自动同步；机器索引补齐见TODO-007。全部离线测试由 `pnpm test:unit` 自动枚举。
 
@@ -8,6 +8,7 @@
 
 | 功能 | 主要入口 | 边界 | 验证入口 |
 |---|---|---|---|
+| 身份牌按勾选导出 | `src/views/BatchDailyTasks.vue`、`src/utils/batch/tasksIdentityExport.js` | 仅手动。复用 `src/utils/identityExport.js` 的读取和 `src/utils/identityExcel.js` 的三表导出，原工具仍导出全部 | `node scripts/maintenance/test.mjs identity-export` |
 | 本期换皮闯关 | `src/utils/batch/tasksTower.js`、`src/utils/batch/skinChallenge261225.js`、`src/utils/xyzwWebSocket.js`、`src/views/BatchDailyTasks.vue` | 2612251 优先槽 1，仅保存并回读活动队伍 6、连败停止、末日查漏、2612252 单抽扣减。其他期次复用旧逻辑 | `test/skinChallenge261225.test.js` |
 | 残卷赠送 | `src/utils/batch/tasksLegacy.js`、`src/utils/batch/legacyGift.js`、`src/views/BatchDailyTasks.vue` | 数量、收件人核验、只读查询、未决防重发。领取仍复用挂机流程 | `test/legacyGiftSafety.test.js` |
 | 自建日计划与 Cron | `src/utils/batch/scheduleClaim.js`、`src/utils/batch/browserMutex.js`、`src/views/BatchDailyTasks.vue` | 跨页登记、排队版本复核和编辑冲突。周计划及盐场内部锁保持原样 | `test/scheduleClaim.test.js` |

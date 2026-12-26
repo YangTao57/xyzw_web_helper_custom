@@ -303,6 +303,15 @@
                 >
                   刷新Token
                 </n-button>
+                <n-button
+                  size="small"
+                  :loading="!!identityProgress"
+                  :disabled="identityExportDisabled"
+                  title="只读取点击时勾选的账号，下载与游戏工具相同的三表 Excel"
+                  @click="handleIdentityExport"
+                >
+                  {{ identityProgress ? '导出中 ' + identityProgress.done + '/' + identityProgress.total : '导出身份牌' }}
+                </n-button>
                 <n-button size="small"
                   :disabled="isRunning || autoExecutionActive || scheduledExecutionActive || selectedTokens.length === 0"
                   @click="handleBonfireSignup"
@@ -722,7 +731,7 @@
           </template>
           <n-progress
             type="line"
-            :percentage="currentProgress"
+            :percentage="identityProgress ? Math.round(100 * identityProgress.done / identityProgress.total) : currentProgress"
             :indicator-placement="'inside'"
             processing
           />
@@ -3022,6 +3031,7 @@ import {
 import BackpackOpenModal from "@/components/Batch/BackpackOpenModal.vue";
 import { createPackJournal } from "@/utils/batch/backpackOpen.js";
 import { batchOpenBackpack } from "@/utils/batch/tasksBackpackOpen.js";
+import { batchExportIdentities } from "@/utils/batch/tasksIdentityExport.js";
 import AutoWeeklyPanel from "@/components/Batch/AutoWeeklyPanel.vue";
 import SaltDiagnosticsPanel from "@/components/Batch/SaltDiagnosticsPanel.vue";
 import { saltTestRowLabel } from "@/utils/saltTest/model.js";
@@ -6841,6 +6851,21 @@ const handleBonfireSignup = async () => {
       await batchBonfireSignup();
     });
   } catch { message.error("篝火报名未完成，请查看日志"); }
+};
+
+// 仅手动下载，独立于日常任务链、定时任务和周计划。
+const identityProgress = ref(null);
+const identityExportDisabled = computed(() =>
+  isRunning.value || autoExecutionActive.value || scheduledExecutionActive.value ||
+  configTransferBusy.value || giftPreviewBusy.value || !selectedTokens.value.length
+);
+const handleIdentityExport = () => {
+  if (identityExportDisabled.value || schedulesDisposed) return;
+  return batchExportIdentities({
+    ...createTaskDeps(),
+    progress: identityProgress,
+    disposed: () => schedulesDisposed,
+  });
 };
 
 // 初始化任务模块
