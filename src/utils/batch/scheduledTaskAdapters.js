@@ -1,6 +1,7 @@
 // BATCH_SCHEDULE_TASK_ALIGNMENT_20261115_R2
 import { batchDragonTreasure } from "./tasksDragonTreasure.js";
 import { createTasksBonfire } from "./tasksBonfire.js";
+import { batchSaltSignup } from "./tasksSaltSignup.js";
 import { createTasksJianghuMarket } from "./tasksJianghuMarket.js";
 import { createMarketLedger, normalizeMarketList } from "./jianghuMarket.js";
 import { createTasksApex } from "./tasksApex.js";
@@ -89,6 +90,8 @@ export function createScheduledTaskAdapters({
   const apex = createApex(deps);
 
   return {
+    batchSaltSignup: ids => batchSaltSignup(sharedDeps, ids ?? deps.selectedTokens.value),
+
     batchBonfireSignup: () => withTaskLock(
       locks,
       "xyzw-bonfire-signup-v1",

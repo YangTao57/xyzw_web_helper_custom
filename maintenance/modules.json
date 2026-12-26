@@ -65,6 +65,7 @@
     "src/components/Batch/AutoWeeklyPanel.vue",
     "src/utils/batch/tasksToken.js",
     "src/utils/batch/tasksBonfire.js",
+    "src/utils/batch/tasksSaltSignup.js",
     "src/components/Batch/ConfigExportDialog.vue",
     "src/utils/binConfigArchive.js",
     "src/utils/tokenRefreshSource.js",
@@ -112,6 +113,7 @@
       "test/batchCardsAndDist.test.js"
     ],
     "schedule": [
+      "test/saltSignup.test.js",
       "test/scheduleClaim.test.js",
       "test/autoSchedule.test.js",
       "test/autoScheduleRuntime.test.js",
@@ -140,6 +142,9 @@
     "apex": [
       "test/apexGuess.test.js",
       "test/apexRules.test.js"
+    ],
+    "salt-signup": [
+      "test/saltSignup.test.js"
     ],
     "bonfire": [
       "test/bonfireSignup.test.js"

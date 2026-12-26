@@ -1,4 +1,9 @@
-﻿[2026-12-26] BATCH_IDENTITY_EXPORT_20261226 批量日常按勾选导出身份牌
+﻿[2026-12-26] BATCH_SALT_SIGNUP_20261226 团长盐场报名 V1
+输入 main 5aab99adfb9970731a28254512b313c2a0847b93。补丁 patch_salt_signup_20261226.py。
+BatchDailyTasks.vue 手动入口和自建定时共用 tasksSaltSignup.js。按日与俱乐部登记，回读角色核验。仅为 legion_signup 增加队列和回执保护。未加入自动周计划，未修改盐场战斗。
+node scripts/maintenance/test.mjs salt-signup 通过。浏览器模拟执行及定时汇总通过，实服报名待核对，见 TODO-029。
+
+[2026-12-26] BATCH_IDENTITY_EXPORT_20261226 批量日常按勾选导出身份牌
 输入 main 991e5a02dfabcad830a105e8ccf17bdd5383130d。补丁 patch_identity_export_20261226.py。
 BatchDailyTasks.vue 新增手动入口，tasksIdentityExport.js 逐号读取、去重并复用现有三表导出。原工具全量导出、定时和周计划保持不变。
 node scripts/maintenance/test.mjs identity-export 通过，模拟账号在浏览器下载并对照原工具通过。未连接实服或部署。

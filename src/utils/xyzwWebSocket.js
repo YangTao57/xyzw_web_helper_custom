@@ -1034,7 +1034,7 @@ export class XyzwWebSocketClient {
   }
 
   /** Promise 版发送 */
-  sendWithPromise(cmd, params = {}, timeoutMs = 5000) {
+  sendWithPromise(cmd, params = {}, timeoutMs = 5000, saltGuard) {
     return new Promise((resolve, reject) => {
       // Promise 请求必须建立在真实可写的连接上。
       // 避免 socket 已 CLOSED 但对象仍存在时进入 send() 并触发抢连。
@@ -1062,12 +1062,17 @@ export class XyzwWebSocketClient {
       // 超时处理
       const timer = setTimeout(() => {
         const pending = this.promises[requestSeq];
+        let saltNotSent = false;
         delete this.promises[requestSeq];
-        if (pending && (pending.skin261225 || cmd === "role_getroleinfo" || cmd === "item_openpack" || starWriteCommands.has(cmd) || dragonTreasureCommands.includes(cmd) || ["store_buy", "store_refresh", "store_purchase"].includes(cmd))) {
+        if (pending && (pending.skin261225 || cmd === "legion_signup" || cmd === "role_getroleinfo" || cmd === "item_openpack" || starWriteCommands.has(cmd) || dragonTreasureCommands.includes(cmd) || ["store_buy", "store_refresh", "store_purchase"].includes(cmd))) {
           const index = this.sendQueue.findIndex(task => task.seq === requestSeq && task.cmd === cmd);
-          if (index !== -1) this.sendQueue.splice(index, 1);
+          if (index !== -1) {
+            this.sendQueue.splice(index, 1);
+            saltNotSent = cmd === "legion_signup";
+          }
         }
         const timeoutError = new Error(`请求超时: ${cmd} (${timeoutMs}ms)`);
+        if (saltNotSent) timeoutError.saltNotSent = true;
         if (pending?.ignoredRoleReply) {
           const ignored = pending.ignoredRoleReply;
           timeoutError.message += "（请求序号 " + requestSeq + "，最近忽略 " + ignored.cmd
@@ -1080,13 +1085,20 @@ export class XyzwWebSocketClient {
       }, timeoutMs);
 
       // 发送消息，直接传递seq
-      this.send(cmd, params, {
+      const queued = this.send(cmd, params, {
         seq: requestSeq,
         onSent: () => {
           // 消息发送成功后，不要清除超时器，让它继续等待响应
           // 只有在收到响应或超时时才清除
         },
       });
+      if (cmd === "legion_signup" && queued) {
+        const expires = Date.now() + timeoutMs;
+        const socket = this.socket;
+        // 仅盐场报名检查排队后的停止、换号、重连、过期和跨时段。
+        queued.allowSaltSignup = () => Date.now() < expires && this.socket === socket
+          && (!saltGuard || saltGuard());
+      }
     });
   }
 
@@ -1148,6 +1160,17 @@ export class XyzwWebSocketClient {
 
       const task = this.sendQueue.shift();
       if (!task) return;
+      if (task.cmd === "legion_signup" && task.allowSaltSignup) {
+        const pending = this.promises[task.seq];
+        if (pending?.originalCmd !== task.cmd) return;
+        let allowed = false;
+        try { allowed = task.allowSaltSignup(); } catch { /* 保守取消 */ }
+        if (!allowed) {
+          delete this.promises[task.seq];
+          pending.reject(Object.assign(new Error("盐场报名已取消"), { saltNotSent: true }));
+          return;
+        }
+      }
 
       try {
         // 直接使用任务指定的 seq（已在入队时分配）
@@ -1179,6 +1202,10 @@ export class XyzwWebSocketClient {
         // 编码并发送
         const bin = this.registry.encodePacket(raw);
         this.socket?.send(bin);
+        if (task.cmd === "legion_signup") {
+          this.saltSignupSent = (this.saltSignupSent || 0) + 1;
+          if (this.promises[task.seq]) this.promises[task.seq].saltSent = true;
+        }
         if (task.cmd === "role_getroleinfo" && this.roleInfoReads) {
           // Includes the unpromised bootstrap read. With a long run of lost replies,
           // retain numbered matching and bound the memory used by the legacy fallback.
@@ -1258,6 +1285,18 @@ export class XyzwWebSocketClient {
     const roleReply = respCmdKey === "role_getroleinforesp" || respCmdKey === "role_getroleinfo";
     let requestId = packet.resp;
     let matchMode = "resp";
+    // 盐场报名必须已发出。错序回执不降级匹配，无序号仅限本连接唯一一次发送。
+    const saltReply = respCmdKey === "legion_signupresp" || respCmdKey === "legion_signup";
+    if (saltReply && (requestId == null || Number(requestId) === 0)) {
+      const sent = Object.entries(this.promises).filter(([, p]) => p.originalCmd === "legion_signup" && p.saltSent);
+      if (this.saltSignupSent !== 1 || sent.length !== 1) return;
+      requestId = sent[0][0];
+      matchMode = "cmd-fallback";
+    }
+    const saltPending = this.promises[requestId]?.originalCmd === "legion_signup";
+    if (saltReply && !saltPending) return;
+    if (saltPending && (!this.promises[requestId].saltSent ||
+        (!saltReply && (!packet.code || respCmdKey?.endsWith?.("resp"))))) return;
     if (roleReply) {
       requestId = this._roleInfoReplyId(packet.resp);
       if (requestId == null || this.promises[requestId]?.originalCmd !== "role_getroleinfo") {

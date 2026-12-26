@@ -2,6 +2,14 @@
 
 更新于 2026-12-26。本页记录项目维护与补丁流程。
 
+## 团长盐场报名 BATCH_SALT_SIGNUP_20261226
+
+项目根目录运行 `python patch_salt_signup_20261226.py --check`，无参数执行会先备份再安装。可加 `--diff` 预览，或加 `--restore latest` 恢复。还原源码不会取消游戏内报名或删除浏览器的记录，回退前请停用该自建计划。
+
+运行 `node scripts/maintenance/test.mjs salt-signup`、`pnpm test:schedule`、`pnpm verify`。共享 WebSocket 仅对 `legion_signup` 增加发送前复核、超时移除未发项及回执匹配。未发送就取消可再次手动发起，结果不明时仅回查。请勿把错误码 2300280 或 2300290 单独解释为成功。
+
+首次在活动页确认当日开放后，选一个团长手动报名，核对游戏状态和二次执行日志。设备使用北京时间时，单独新建周六 10:00 的 Cron 计划 `0 10 * * 6`，只勾选对应团长和「盐场报名」。本任务需单独勾选。保持页面运行且仅安排一个执行端。
+
 ## 按选择导出身份牌（2026-12-26）
 
 在项目根目录运行 `python patch_identity_export_20261226.py --check`。可用 `--diff` 预览，无参数或 `--apply` 备份后安装，`--restore latest` 按备份还原。备份保存在 `_patch_backups/BATCH_IDENTITY_EXPORT_20261226/`。切换版本前请暂停批量任务。脚本只更新本地源码、回归测试和维护记录，不改浏览器资料或远端仓库。

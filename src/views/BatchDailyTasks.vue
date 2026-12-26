@@ -317,6 +317,11 @@
                   @click="handleBonfireSignup"
                   title="团长或副团长在北京时间周五至周日为俱乐部报名，已报名自动跳过"
                 >篝火报名</n-button>
+                <n-button size="small"
+                  :disabled="isRunning || autoExecutionActive || scheduledExecutionActive || !selectedTokens.length"
+                  @click="handleSaltSignup"
+                  title="仅勾选的团长账号，北京时间周六 08:00 至 18:00 前为所在俱乐部报名"
+                >盐场报名</n-button>
                 <n-button size="small" :disabled="isRunning || autoExecutionActive || scheduledExecutionActive" @click="showJianghuMarket = true">一键江湖黑市</n-button>
                 <n-button size="small"
                   :disabled="isRunning || autoExecutionActive || scheduledExecutionActive || !selectedTokens.length"
@@ -2083,6 +2088,9 @@
               </n-space>
             </div>
 
+            <div v-if="taskForm.selectedTasks.includes('batchSaltSignup')" style="margin-bottom: 12px">
+              仅团长账号报名。北京时间周六 08:00 开始，18:00 截止。定时按设备时区触发，建议单独建计划。
+            </div>
             <div v-if="taskForm.selectedTasks.includes('batchApplyLegion')" style="margin-bottom: 12px">
               <label class="setting-label">申请的目标俱乐部 ID</label>
               <n-input v-model:value="taskForm.legionApplyTargetId" placeholder="请先在手动入口验证此俱乐部，再配置定时申请" />
@@ -3031,6 +3039,7 @@ import {
 import BackpackOpenModal from "@/components/Batch/BackpackOpenModal.vue";
 import { createPackJournal } from "@/utils/batch/backpackOpen.js";
 import { batchOpenBackpack } from "@/utils/batch/tasksBackpackOpen.js";
+import { batchSaltSignup } from "@/utils/batch/tasksSaltSignup.js";
 import { batchExportIdentities } from "@/utils/batch/tasksIdentityExport.js";
 import AutoWeeklyPanel from "@/components/Batch/AutoWeeklyPanel.vue";
 import SaltDiagnosticsPanel from "@/components/Batch/SaltDiagnosticsPanel.vue";
@@ -3752,6 +3761,7 @@ const taskGroupDefinitions = [
       "batchStudy",
       "batcharenafight",
       "batchBonfireSignup",
+      "batchSaltSignup",
       "batchPhoenixPrayer",
       "batchJianghuMarket",
       "batchApexGuess",
@@ -4122,7 +4132,9 @@ const updateSelectedTasks = (names) => {
 };
 
 const selectAllTasks = () => {
-  taskForm.selectedTasks = normalizeTowerTasks(availableTasks.map(task => task.value));
+  // 盐场报名代表整个俱乐部，仅显式勾选后纳入计划。
+  taskForm.selectedTasks = normalizeTowerTasks(availableTasks.map(task => task.value)
+    .filter(name => name !== "batchSaltSignup" || taskForm.selectedTasks.includes(name)));
 };
 
 // Deselect all tasks
@@ -5192,7 +5204,7 @@ const createScheduledReportCollector = (task, startedAt) => {
 };
 
 const createScheduledAdapters = (deps) => createScheduledTaskAdapters({
-  deps,
+  deps: { ...deps, disposed: () => schedulesDisposed },
   storage: localStorage,
   locks: globalThis.navigator?.locks,
   openReadOnly: openGenieReadOnly,
@@ -5400,6 +5412,7 @@ const executeScheduledTask = async (task, options = {}) => {
 
       try {
         if (options.autoWeekly) {
+          if (taskName === "batchSaltSignup") return skipTask("盐场报名仅限手动和自建定时任务");
           if (!isAutoTaskOpen(taskName, Date.now(), task.manualCycleOverride)) {
             skipTask("当前北京时间不在活动开放范围");
             return;
@@ -5475,6 +5488,9 @@ const executeScheduledTask = async (task, options = {}) => {
           ].includes(taskName)
         ) {
           taskResult = await taskFunction(true);
+        } else if (taskName === "batchSaltSignup") {
+          // 只使用本计划保存且仍存在的账号，忽略页面临时勾选。
+          taskResult = await taskFunction([...availableTokens]);
         } else if (taskName === "batchApplyLegion") {
           taskResult = await taskFunction(task.legionApplyTargetId);
         } else {
@@ -5523,7 +5539,8 @@ const executeScheduledTask = async (task, options = {}) => {
     );
   } finally {
     // 确保日常任务连接完全释放后再允许重建推图 Session。
-    for (const tokenId of task.selectedTasks?.every(name => name === "batchRefreshTokens") ? [] : availableTokens) {
+    // 报名自行释放临时连接，保留执行前已连接的账号。
+    for (const tokenId of task.selectedTasks?.every(name => ["batchRefreshTokens", "batchSaltSignup"].includes(name)) ? [] : availableTokens) {
       try {
         if (typeof tokenStore.closeWebSocketConnectionAsync === "function") {
           await tokenStore.closeWebSocketConnectionAsync(tokenId);
@@ -6832,6 +6849,19 @@ const handleJianghuStart=async()=>{
   if(!lock){message.warning('其他标签页正在执行江湖黑市');return;}
   await batchJianghuMarket(JSON.parse(JSON.stringify(jianghuList.value)));
  });}catch{message.error('江湖黑市执行异常，请核对日志');}
+};
+
+const handleSaltSignup = async () => {
+  if (isRunning.value || autoExecutionActive.value || scheduledExecutionActive.value || schedulesDisposed || !selectedTokens.value.length) return;
+  const ids = [...selectedTokens.value];
+  shouldStop.value = false;
+  try {
+    await batchSaltSignup({
+      ...createTaskDeps(), storage: localStorage, disposed: () => schedulesDisposed,
+      acquireLease: () => acquireTaskPreemption({ name: "盐场报名", selectedTokens: ids }, false),
+      releaseLease: lease => releasePreemptionLease(lease, "salt-signup-finished"),
+    }, ids);
+  } catch { message.error("盐场报名未完成，请查看日志"); }
 };
 
 // 篝火报名独立手动入口，复用现有连接清理和任务互斥。
