@@ -1,3 +1,4 @@
+import { testClock } from "./helpers/clubTestClock.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -14,7 +15,7 @@ const vote = "warguess_startguess", rank = "warguess_getrank", role = "role_getr
 const ref = value => ({ value });
 let version = 0;
 
-function harness() {
+function harness(clock = testClock()) {
   const memory = new Map(), clients = new Map(), seq=++version;
   const h={time:deadline-3600000, day:"2026/12/27", calls:[], closed:[], opened:[], logs:[], reports:[], writes:[],
     storage:{ getItem:k=>memory.get(k)??null,setItem:(k,v)=>memory.set(k,v),removeItem:k=>memory.delete(k) },
@@ -30,6 +31,7 @@ function harness() {
     if(h.before)await h.before(id,cmd,p);
     const u=h.users[id];
     if(cmd===role)return {role:{roleId:u.roleId,legionId:7,items:{2101:{quantity:u.coins},
+      ...(u.extra ? {1038:{quantity:u.extra.balance},37011:{quantity:u.counts[205]},10003:{quantity:u.counts[202]}} : {}),
       3007:{quantity:u.counts[7]*100},1022:{quantity:u.counts[8]*2000}}}};
     if(cmd==="warguess_getguesscoinreward")return {};
     if(cmd===rank)return {list:h.ranks[id]};
@@ -49,6 +51,13 @@ function harness() {
       return structuredClone(fixture.claim.data);
     }
     if(cmd===fixture.shops[0].cmd)return {buyGoods:{...u.counts}};
+    if(cmd===fixture.buys[0].cmd && u.extra && [205,202].includes(p.id)){
+      const egg=p.id===205;
+      u.counts[p.id]+=p.num;
+      u.extra.balance-=p.num*(egg?1:10);
+      h.writes.push([id,"buy",p.id,p.num]);
+      return {buyGoods:{...u.counts},reward:[{type:3,itemId:egg?37011:10003,value:p.num}]};
+    }
     if(cmd===fixture.buys[0].cmd){
       h.writes.push([id,"buy",p.id]);u.coins-=20;u.counts[p.id]++;
       const item=fixture.buys.find(r=>r.req.id===p.id);
@@ -56,7 +65,7 @@ function harness() {
     }
     throw Error("unexpected");
   };
-  const d=h.deps={ tokens:ref(tokens), selectedTokens:ref(["c"]), tokenStatus:{value:{},recordResult:(...a)=>h.reports.push(a)},
+  const d=h.deps={ clubPace:clock.pace,tokens:ref(tokens), selectedTokens:ref(["c"]), tokenStatus:{value:{},recordResult:(...a)=>h.reports.push(a)},
     now:()=>h.time, disposed:()=>!!h.disposed, sleep:async()=>{}, isRunning:ref(false), shouldStop:ref(false),
     env:{navigator:{locks:{request:async(_,opts,fn)=>fn()}}},batchSettings:{maxActive:2},
     addLog:event=>h.logs.push(event),releaseConnectionSlot:()=>{},
@@ -172,4 +181,73 @@ test("一个账号读榜失败不影响其他账号，计划账号缺失不替�
   const rows=await h.run(["gone","a","b"]);
   assert.deepEqual(rows.map(r=>r.status),["unavailable","failed","completed"]);
   assert.ok(h.writes.every(row=>row[0]==="b"));
+});
+
+test("定时助威的赛程、建连、榜单、助威、邮件和两次兑换跨账号连续间隔",async()=>{
+  const time=testClock(), h=harness(time), stamps=[];
+  h.before=(id,cmd)=>stamps.push([id,cmd,time.now()]);
+  const results=await h.run(["a","b"]);
+  assert.ok(results.every(row=>row.status==="completed"));
+  assert.equal(h.queries,2);
+  assert.equal(stamps[0][2],1360);
+  assert.equal(stamps.length,34);
+  for(let i=1;i<stamps.length;i++) {
+    const [id,,at]=stamps[i], [previous,,before]=stamps[i-1];
+    assert.equal(at-before,previous===id ? 380 : 780);
+  }
+  assert.deepEqual(stamps.filter(([,cmd])=>cmd===vote).map(([id])=>id),["a","b"]);
+  assert.equal(h.writes.length,8);
+});
+
+test("助威登记后等待期间截止或手动停止，确认未提交才清理防重记录",async()=>{
+  for(const why of ["stop","close"]){
+    let h,ended=false;
+    const key="xyzw_war_guess_auto_v1:"+deadline+":100";
+    const time=testClock({onSleep:()=>{
+      if(ended||h.storage.getItem(key)!=="pending")return;
+      ended=true;
+      if(why==="stop")h.deps.shouldStop.value=true;
+      else h.time=deadline;
+    }});
+    h=harness(time);
+    const [row]=await h.run();
+    assert.equal(ended,true);
+    assert.equal(row.status,why==="stop"?"stopped":"skipped");
+    assert.equal(h.storage.getItem(key),null);
+    assert.deepEqual(h.writes,[]);
+    assert.deepEqual(h.closed,["a"]);
+  }
+});
+
+test("拍手器返回 400340 中止本账号，下一账号仍然按间隔执行",async()=>{
+  const time=testClock(),h=harness(time);
+  let rejected, resumed;
+  h.before=(id,cmd)=>{
+    if(id==="a" && cmd==="warguess_getguesscoinreward"){
+      rejected=time.now();throw Object.assign(new Error("refused"),{code:400340});
+    }
+    if(id==="b" && resumed===undefined) resumed=time.now();
+  };
+  const [a,b]=await h.run(["a","b"]);
+  assert.equal(a.status,"warning");assert.match(a.details.join(),/400340/);
+  assert.equal(b.status,"completed");assert.equal(resumed-rejected,2900);
+  assert.ok(h.writes.every(([id])=>id==="b"));
+});
+
+test("定时完整助威、领信与四项兑换均复核，模拟一号约 10 秒，下一号不重置请求间隔",async()=>{
+  const clock=testClock(), h=harness(clock), times=[];
+  for(const u of Object.values(h.users)){
+    u.extra={balance:165};
+    Object.assign(u.counts,{205:0,202:0});
+  }
+  h.before=()=>{times.push(clock.now());clock.advance(120);};
+  const results=await h.run(["a","b"]);
+  assert.deepEqual(results.map(r=>r.status),["completed","completed"]);
+  assert.equal(times.length,50);
+  assert.equal(times[25]-times[0],9900);
+  assert.equal(h.writes.length,12);
+  for(const id of ["a","b"]){
+    assert.equal(h.users[id].extra.balance,1);
+    assert.deepEqual(h.writes.filter(([key])=>key===id).slice(-2),[[id,"buy",205,4],[id,"buy",202,16]]);
+  }
 });

@@ -1,3 +1,4 @@
+import { testClock } from "./helpers/clubTestClock.js";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { readFileSync } from "node:fs";
@@ -264,7 +265,7 @@ test("生产定时适配器使用计划账号，正常跳过不报警，临时�
   const send=(id,...args)=>byId[id].send(...args);
   const open=async id=>sessions.set(id,{socket:{},sendWithPromise:(c,p,t,ready)=>{assert.ok(ready());return send(id,c,p);}});
   await open("a");
-  const deps={selectedTokens:{value:["other"]},tokens:{value:[{id:"a",token:"ta",roleId:100},{id:"b",token:"tb",roleId:101}]},
+  const deps={clubPace:testClock().pace,selectedTokens:{value:["other"]},tokens:{value:[{id:"a",token:"ta",roleId:100},{id:"b",token:"tb",roleId:101}]},
     tokenStatus:{value:{}},isRunning:{value:false},shouldStop:{value:false},env:a.env,batchSettings:{maxActive:2},addLog:r=>logs.push(r),
     tokenStore:{getWebSocketStatus:id=>sessions.has(id)?"connected":"disconnected",getWebSocketClient:id=>sessions.get(id),sendMessageWithPromise:send}};
   const adapter=createScheduledTaskAdapters({deps,storage:a.storage,openReadOnly:open,closeReadOnly:async id=>{closed.push(id);sessions.delete(id);}});
@@ -308,5 +309,83 @@ test("原手动单品继续保留，新增三个按钮及任务均需显式选�
     const form={selectedTasks:[]};select(form,v=>v,availableTasks);
     assert.ok(!form.selectedTasks.includes(name));
     form.selectedTasks=[name];select(form,v=>v,availableTasks);assert.ok(form.selectedTasks.includes(name));
+  }
+});
+
+async function timedWeekly(accounts, latency = 0) {
+  const time=testClock(), calls=[], sessions=new Map();
+  const tokens=accounts.map((_,i)=>({id:"id"+i,token:"offline"+i,roleId:100+i}));
+  const users=new Map(tokens.map((t,i)=>[t.id,Object.assign(accounts[i],{roleId:t.roleId})]));
+  const send=(id,cmd,p)=>{
+    calls.push([id,cmd,time.now()]);
+    time.advance(latency);
+    return users.get(id).send(cmd,p);
+  };
+  const openReadOnly=async id=>{
+    assert.equal(sessions.size,0);
+    calls.push([id,"open",time.now()]);
+    sessions.set(id,{socket:{},sendWithPromise:(cmd,p,ms,ready)=>{assert.ok(ready());return send(id,cmd,p);}});
+  };
+  const deps={tokens:{value:tokens},clubPace:time.pace,tokenStatus:{value:{}},shouldStop:{value:false},
+    isRunning:{value:false},batchSettings:{maxActive:12},addLog(){},env:users.get("id0").env,
+    tokenStore:{getWebSocketStatus:id=>sessions.has(id)?"connected":"disconnected",
+      getWebSocketClient:id=>sessions.get(id),sendMessageWithPromise:send}};
+  const adapter=createScheduledTaskAdapters({deps,storage:memory(),openReadOnly,closeReadOnly:async id=>sessions.delete(id)});
+  const rows=await adapter.batchClubWeeklyShop(tokens.map(t=>t.id));
+  assert.equal(sessions.size,0);
+  return {rows,calls,time,users,tokens};
+}
+
+test("45 号满额周购在中值间隔下每号约 10 秒，含每次 120 ms 响应，945 步不重叠",async()=>{
+  const {rows,calls,time,users,tokens}=await timedWeekly(Array.from({length:45},()=>setup(267,165)),120);
+  assert.equal(rows.length,45);
+  assert.ok(rows.every(r=>r.status==="completed"));
+  assert.equal(calls.length,945);
+  for (const [i,[id,cmd,at]] of calls.entries()) {
+    assert.equal(id,tokens[Math.floor(i/21)].id);
+    const pos=i%21;
+    assert.equal(at,Math.floor(i/21)*10000+(pos===0?0:400+(pos-1)*480));
+    if (i%21===0) assert.equal(cmd,"open");
+  }
+  for (const u of users.values()) assert.deepEqual(u.writes,[[6,0],...Array(5).fill([1,0])]);
+  assert.equal(time.now(),449640);
+});
+
+test("余额不足、已购满和只买一枚不补等，下一账号能正常满买",async()=>{
+  const {rows,calls,time}=await timedWeekly([setup(0),setup(100,0,{1:5,6:1}),setup(2),setup(267)]);
+  assert.deepEqual(rows.map(r=>r.status),["skipped","skipped","completed","completed"]);
+  assert.deepEqual(calls.filter(([,cmd])=>cmd==="open").map(([, ,at])=>at),[0,880,2240,5040]);
+  assert.deepEqual(calls.filter(([,cmd])=>cmd===buy).map(([id])=>id),["id2",...Array(6).fill("id3")]);
+  assert.equal(time.now(),14560);
+});
+
+test("慢响应允许超过十秒，全部 6 笔购买仍逐笔复核，未截断或追发",async()=>{
+  const {rows,calls,time}=await timedWeekly([setup(267)],700);
+  assert.equal(rows[0].status,"completed");
+  assert.equal(calls.length,21);
+  assert.equal(time.now(),16300);
+  assert.deepEqual(calls.slice(-3).map(([,cmd])=>cmd),[buy,role,shop]);
+});
+
+test("购买前停止可撤销登记，购买后 400340 则按实际命令提示并保留未核验记录",async()=>{
+  for(const reason of ["stop","buy","verify"]) {
+    const h=setup(267,0);
+    const time=testClock({onSleep:()=>{
+      if(reason==="stop" && h.storage.length) h.stopped=true;
+    }});
+    let attempts=0;
+    const send=(cmd,p,ms,ready)=>time.pace(()=>{
+      if(cmd===buy) attempts++;
+      if((attempts && reason==="verify" && cmd===role) || (cmd===buy && reason==="buy"))
+        throw Object.assign(new Error("server"),{code:400340});
+      return h.send(cmd,p);
+    },ready);
+    const r=await h.run("weekly",send);
+    if(reason==="stop"){
+      assert.equal(attempts,0);assert.equal(r.status,"stopped");assert.equal(h.storage.length,0);
+    } else {
+      assert.equal(attempts,1);assert.equal(r.status,"warning");assert.equal(h.storage.length,1);
+      assert.match(r.detail,/400340/);assert.ok(r.detail.includes(reason==="buy"?buy:role));
+    }
   }
 });

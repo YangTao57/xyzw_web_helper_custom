@@ -31,6 +31,7 @@
     "src/utils/dailyTaskRunner.js",
     "src/utils/batch/warGuessSchedule.js",
     "src/utils/batch/warGuessRewards.js",
+    "src/utils/batch/clubRequestPacer.js",
     "src/utils/batch/clubShop.js",
     "src/utils/batch/tasksClubShop.js",
     "src/utils/autoSchedule/planGenerator.js",
@@ -120,6 +121,7 @@
       "test/batchCardsAndDist.test.js"
     ],
     "schedule": [
+      "test/clubPacing.test.js",
       "test/clubShop.test.js",
       "test/scheduledWarGuess.test.js",
       "test/saltSignup.test.js",
@@ -159,6 +161,7 @@
       "test/bonfireSignup.test.js"
     ],
     "club-shop": [
+      "test/clubPacing.test.js",
       "test/clubShop.test.js",
       "test/scheduledWarGuess.test.js",
       "test/warGuessRewards.test.js",
@@ -166,6 +169,7 @@
       "test/autoScheduleRuntime.test.js"
     ],
     "war-guess": [
+      "test/clubPacing.test.js",
       "test/clubShop.test.js",
       "test/scheduledWarGuess.test.js",
       "test/warGuessSchedule.test.js",

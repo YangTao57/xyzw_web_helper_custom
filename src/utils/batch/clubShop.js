@@ -101,8 +101,10 @@ export async function runClubShop(options, mode) {
   const summary = () => [...bought].map(([id, n]) => goods[id].name + "×" + n).join("，");
   const result = (status, detail) => ({ status, detail: [summary(), detail].filter(Boolean).join("，") });
 
+  let lastCommand;
   async function request(cmd, params = {}) {
     if (!ready()) throw Object.assign(new Error("cancelled"), { warGuessNotSent: true });
+    lastCommand = cmd;
     const data = await send(cmd, params, 8000, ready);
     if (data?.code != null && Number(data.code) !== 0) throw Object.assign(new Error(cmd), { code: Number(data.code) });
     return data;
@@ -188,6 +190,7 @@ export async function runClubShop(options, mode) {
   } catch (error) {
     if (stopped() && !unverified) return result("stopped", "已停止");
     const why = error?.shopReason || (Number.isSafeInteger(error?.code) ? "服务器码 " + error.code : "请求或进度记录异常");
-    return result("warning", stage + "待核验（" + why + "），已停止后续操作");
+    const command = Number(error?.code) === 400340 && lastCommand ? "，命令 " + lastCommand : "";
+    return result("warning", stage + "待核验（" + why + command + "），已停止后续操作");
   }
 }

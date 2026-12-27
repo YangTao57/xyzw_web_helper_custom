@@ -1,3 +1,4 @@
+import { paceClubRequest } from "./clubRequestPacer.js";
 // 月赛助威的邮件和俱乐部兑换。拍手器和助威币为两种独立资源。
 import { withBrowserMutex } from "./browserMutex.js";
 import { quantity, runClubShop, sumReward } from "./clubShop.js";
@@ -56,7 +57,7 @@ async function mark(options, key, state) {
 }
 
 // 限定于当前连接。保护函数只交给本地发送队列，不进入请求参数。
-export function warGuessChannel(deps, account, stopped) {
+export function warGuessChannel(deps, account, stopped, nextPace = () => "monthly") {
   const { tokenStore: store, tokens } = deps;
   const { id, token } = account;
   const client = store.getWebSocketClient?.(id);
@@ -65,10 +66,10 @@ export function warGuessChannel(deps, account, stopped) {
     && (!store.getWebSocketClient || (!!client && client === store.getWebSocketClient(id) && socket === client.socket));
   const send = async (cmd, params, timeout = 8000, allowed = () => true) => {
     const ready = () => !stopped() && current() && allowed();
-    if (!ready()) fail("账号、连接或执行状态变化");
-    const data = client?.sendWithPromise && cmd !== "role_getroleinfo"
-      ? await client.sendWithPromise(cmd, params, timeout, ready)
-      : await store.sendMessageWithPromise(id, cmd, params, timeout);
+    const pace = deps.clubPace ?? paceClubRequest;
+    const data = await pace(() => client?.sendWithPromise && cmd !== "role_getroleinfo"
+      ? client.sendWithPromise(cmd, params, timeout, ready)
+      : store.sendMessageWithPromise(id, cmd, params, timeout), ready, nextPace());
     if (!current()) fail("账号或连接已更换");
     if (data?.code != null && Number(data.code) !== 0)
       throw Object.assign(new Error(cmd), { code: Number(data.code) });
@@ -87,8 +88,10 @@ export async function runWarGuessRewards(options) {
   const check = () => {
     if (!ready()) fail(stopped() ? "已停止" : "日期已切换");
   };
+  let lastCommand;
   async function request(cmd, params = {}) {
     check();
+    lastCommand = cmd;
     const data = await send(cmd, params, 8000, ready);
     if (data?.code != null && Number(data.code) !== 0)
       throw Object.assign(new Error(cmd), { code: Number(data.code) });
@@ -210,6 +213,7 @@ export async function runWarGuessRewards(options) {
   } catch (error) {
     const reason = error?.reason || (Number.isSafeInteger(error?.code) ? "服务器码 " + error.code : "请求异常或记录不可用");
     if (stopped() && !activeKey) return result("stopped", "已停止");
-    return result("warning", stage + "待核验（" + reason + "），已停止后续操作");
+    const command = Number(error?.code) === 400340 && lastCommand ? "，命令 " + lastCommand : "";
+    return result("warning", stage + "待核验（" + reason + command + "），已停止后续操作");
   }
 }

@@ -1,4 +1,15 @@
-﻿[2026-12-27] CLUB_SHOP_20261227 俱乐部周购与月赛兑换
+﻿[2026-12-27] CLUB_10S_20261227 俱乐部与月赛完整流程约 10 秒
+输入 main a12566eb3acb29bfb2e84424b029a2177e79b8e7 加本地 CLUB_PACING_20261227。补丁 patch_club_10s_20261227.py。
+clubRequestPacer.js 计入响应耗时。tasksClubShop、tasksStore、warGuessRewards 和 BatchDailyTasks.vue 分别接入对应间隔。少买和跳过不补时，异常后保留 2–3 秒等待，不重发。
+node scripts/maintenance/test.mjs club-shop、war-guess 两组和 pnpm test:schedule 通过。模拟 45 号满额周购，浏览器离线核对短流程、定时助威、单品连买及 400340。未连接实服，见 TODO-032。
+
+[2026-12-27] CLUB_PACING_20261227 俱乐部与月赛请求间隔
+输入 main a12566eb3acb29bfb2e84424b029a2177e79b8e7。增量补丁 patch_club_pacing_20261227.py。
+clubRequestPacer.js 在同一页面共享队列。tasksStore、tasksClubShop、tasksHangUp、tasksScheduledWarGuess、warGuessSchedule、warGuessRewards 和 BatchDailyTasks.vue 接入。clubShop 与助威领兑在 400340 时补充具体请求名。
+四个单品、周购、月赛手动和定时入口逐号处理，上一笔结束后随机间隔 2–3 秒。原购买顺序、30 分钟排期及其他日常的并发设置不变。
+node scripts/maintenance/test.mjs club-shop 已通过。模拟 20 号周购、等待取消、助威截止与 400340 后不重发。未连接实服，见 TODO-032。
+
+[2026-12-27] CLUB_SHOP_20261227 俱乐部周购与月赛兑换
 输入 main 159d6d8f0c4ba483b388c02bbc77ad0f296cb2ce。补丁 patch_club_shop_20261227.py。
 weeklyPlan.js、planGenerator.js 和 AutoWeeklyPanel.vue 接入周一与周日 22:30 起的三批周购。初始不到 40 盐锭时直接尽量购买皮肤币。
 BatchDailyTasks.vue、constants.js、scheduledTaskAdapters.js、tasksClubShop.js、clubShop.js 和 warGuessRewards.js 新增资源组合与两个独立月度入口。助威后优先买宠物蛋再买红玉，原助威币逻辑保留。

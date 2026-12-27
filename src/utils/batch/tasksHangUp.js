@@ -1,3 +1,4 @@
+import { openClubSession } from "./clubRequestPacer.js";
 import { warGuessChannel, runWarGuessRewards } from "./warGuessRewards.js";
 import { canCheer } from "./warGuessSchedule.js";
 import { runHangUpAddTime, runHangUpLegacy, createHangUpTaskContext } from "./hangUpWorkflow.js";
@@ -284,8 +285,8 @@ export function createTasksHangUp(deps) {
       let channel, connected = false, attempted = false, cheer = "";
       tokenStatus.value[id] = "running";
       try {
-        if (deps.openWarConnection) await deps.openWarConnection(id, stopped);
-        else await ensureConnection(id);
+        await openClubSession(deps, target, () => stopped() || !!plan && !open(),
+          deps.openWarConnection ?? (key => ensureConnection(key)));
         connected = true;
         if (stopIfClosed()) return;
         channel = warGuessChannel(deps, target, stopped);
@@ -293,7 +294,10 @@ export function createTasksHangUp(deps) {
         if (plan) {
           // 保留原有的拍手器领取、榜单核对和 20 次上限。
           try { await send("warguess_getguesscoinreward", {}, 3000, open); }
-          catch { /* 可使用已有拍手器，仍须核对榜单和剩余次数 */ }
+          catch (error) {
+            if (error?.code === 400340) return finish("warning", "领取拍手器待核验（400340，warguess_getguesscoinreward），未继续");
+            // 已有拍手器仍可使用，但必须重新核对榜单。
+          }
           if (stopIfClosed()) return;
           const rank = await send("warguess_getrank", { bfId: "" }, 5000, open);
           if (stopIfClosed()) return;
@@ -328,6 +332,7 @@ export function createTasksHangUp(deps) {
         finish(status, [cheer, outcome.detail].filter(Boolean).join("，"));
       } catch (error) {
         const code = Number.isSafeInteger(error?.code) ? "（" + error.code + "）" : "";
+        if (error?.warGuessNotSent && stopIfClosed()) return;
         if (attempted && !error?.warGuessNotSent) finish("warning", "助威结果待核验" + code + "，未重试或兑换");
         else if (stopped()) finish("stopped", "已停止");
         else if (error?.code === 400000) finish("skipped", "功能未解锁或道具不可用" + code);
@@ -345,7 +350,7 @@ export function createTasksHangUp(deps) {
       }
     }
     try {
-      await Promise.all(ids.map(runOne));
+      for (const id of ids) await runOne(id);
     } finally {
       isRunning.value = false;
       currentRunningTokenId.value = null;

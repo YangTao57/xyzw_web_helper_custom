@@ -1,3 +1,4 @@
+import { paceClubRequest } from "./clubRequestPacer.js";
 // 只在打开或刷新月赛助威时请求，其他任务无需读取活动配置。
 const cdn = "https://xxz-xyzw-res.hortorgames.com/data";
 let cached;
@@ -14,12 +15,12 @@ export function warGuessDates(schedule) {
   return [...dates].sort();
 }
 
-export async function loadWarGuessDates(signal, request = globalThis.fetch) {
-  const read = async path => {
+export async function loadWarGuessDates(signal, request = globalThis.fetch, pace = paceClubRequest, stopped = () => false) {
+  const read = path => pace(async () => {
     const response = await request(`${cdn}/${path}`, { signal, cache: "no-cache" });
     if (!response.ok) throw new Error("赛程读取失败");
     return response.json();
-  };
+  }, () => !signal?.aborted && !stopped());
   const version = (await read("version.json"))?.version;
   if (typeof version !== "string" || !/^[\w-]+$/.test(version)) throw new Error("赛程版本无效");
   if (cached?.version === version) return cached.dates;

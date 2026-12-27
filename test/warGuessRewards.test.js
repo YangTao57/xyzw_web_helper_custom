@@ -1,3 +1,5 @@
+import { openClubSession } from "../src/utils/batch/clubRequestPacer.js";
+import { testClock } from "./helpers/clubTestClock.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { registerHooks } from "node:module";
@@ -189,12 +191,12 @@ test("停止、跨日和账号变更不继续发送，已知未发出允许稍�
 
 const source = read("../src/utils/batch/tasksHangUp.js").replace(/^import\s[\s\S]*?from\s*["'][^"']+["'];\s*/gm,"")
   .replace("export function createTasksHangUp","function createTasksHangUp");
-const create = new Function("canCheer","warGuessChannel","runWarGuessRewards",source+";return createTasksHangUp;")(
+const create = new Function("openClubSession","canCheer","warGuessChannel","runWarGuessRewards",source+";return createTasksHangUp;")(openClubSession,
   end=>canCheer(end,clock),warGuessChannel,runWarGuessRewards);
 test("真实执行器对正常助威、满次、异常和单独补领分别分流，仅处理选中账号",async()=>{
   for(const mode of ["normal","full","error","empty","only","deadline"]) {
     const h=harness(), calls=[], status={};let released=0;
-    const d={tokens:{value:[{id:"a",roleId:100,name:"甲"},{id:"b",roleId:101,name:"乙"}]},
+    const d={clubPace:testClock().pace,tokens:{value:[{id:"a",roleId:100,name:"甲"},{id:"b",roleId:101,name:"乙"}]},
       selectedTokens:{value:["a","a"]},tokenStatus:{value:status},shouldStop:{value:false},isRunning:{value:false},
       currentRunningTokenId:{},addLog:()=>{},message:{warning(){},success(){}},
       warGuessRuntime:{storage:h.storage,env:h.env,now:h.options.now,sleep:h.options.sleep},

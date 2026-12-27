@@ -649,7 +649,7 @@
                   size="small"
                   @click="handleClubShop('weekly')"
                   :disabled="isRunning || autoExecutionActive || scheduledExecutionActive || !selectedTokens.length"
-                  title="先买四圣碎片，再补齐 5 枚皮肤币。初始不足 40 盐锭时按余额尽量购买皮肤币。"
+                  title="先买四圣碎片，再补齐 5 枚皮肤币。初始不足 40 盐锭时按余额尽量购买皮肤币。逐号执行，完整周购约 10 秒，少买或跳过不补等。"
                 >
                   一键购买俱乐部周商品
                 </n-button>
@@ -2122,7 +2122,7 @@
               先买四圣碎片再补齐 5 枚皮肤币。初始盐锭不足 40 时直接尽量买皮肤币。周计划也有此项，无需重复安排。
             </div>
             <div v-if="taskForm.selectedTasks.some(name => ['batchClubPetEggs', 'batchClubRedJade'].includes(name))" style="margin-bottom: 12px">
-              单独购买只用道具 1038，不助威也不收信。宠物蛋最多 4 个，红玉预留未购宠物蛋额度后每 10 个兑换 1 个，最多 60 个。月赛助威已含两项。
+              逐号处理，单品完成后直接换号。单独购买只用道具 1038，不助威也不收信。宠物蛋最多 4 个，红玉预留未购宠物蛋额度后每 10 个兑换 1 个，最多 60 个。月赛助威已含两项。
             </div>
             <div v-if="taskForm.selectedTasks.includes('batchSaltSignup')" style="margin-bottom: 12px">
               仅团长账号报名。北京时间周六 08:00 开始，18:00 截止。定时按设备时区触发，建议单独建计划。
@@ -2691,6 +2691,7 @@
         <div class="settings-grid" style="display: block">
           <p role="status">{{ warGuessState.tip }}</p>
           <p style="font-size: 13px; line-height: 1.6">
+            逐号执行，完整助威和兑换约 10 秒，实际用时受网络影响。请在 19:55 截止前预留足够时间。
             助威成功或已达 20 次后，自动查收助威币邮件。发现目标邮件时会一并领取其他系统邮件附件。
             按实际余额先换 100 红色随机碎片，再换 2000 白玉，每项 20 币，已购跳过。
             两个入口还会独立使用道具 1038，优先补齐 4 个宠物蛋，余额不足时尽量购买。剩余每 10 个兑换 1 个红玉，累计最多 60 个。
@@ -3059,6 +3060,7 @@
 import { DEFAULT_GENIE_ATTEMPTS, normalizeGeniePlan } from "@/utils/batch/genieChallengePlan.js";
 import GenieChallengeModal from "@/components/Batch/GenieChallengeModal.vue";
 import JianghuMarketModal from "@/components/Batch/JianghuMarketModal.vue";
+import { paceClubRequest } from "../utils/batch/clubRequestPacer.js";
 import { canCheer, loadWarGuessDates, warGuessWindow } from "../utils/batch/warGuessSchedule.js";
 import { giftRoleId, recipientFrom, resolveGiftReview, runLegacyGiftBatch } from "../utils/batch/legacyGift.js";
 import { createScheduleBook, scheduleCopy } from "../utils/batch/scheduleClaim.js";
@@ -3436,10 +3438,13 @@ const fetchWarGuessRank = async () => {
   warGuessState.value = { open: false, tip: "正在核对月赛赛程…" };
   const timeout = setTimeout(() => request.abort(), 30000);
   const current = () => request === warGuessRequest && showWarGuessModal.value;
-  const ready = () => current() && !warGuessBusy.value && selectedTokens.value.includes(tokenId) &&
+  const originalToken = token.token;
+  const valid = () => current() && !warGuessBusy.value && selectedTokens.value.includes(tokenId) &&
+    tokens.value.some(t => t.id === tokenId && t.token === originalToken);
+  const ready = () => valid() &&
     canCheer(warGuessState.value.closesAt);
   try {
-    const dates = await loadWarGuessDates(request.signal);
+    const dates = await loadWarGuessDates(request.signal, undefined, paceClubRequest, () => !valid());
     if (!current()) return;
     if (request.signal.aborted) throw new Error("赛程请求超时");
     clearTimeout(timeout);
@@ -3452,19 +3457,32 @@ const fetchWarGuessRank = async () => {
 
     addLog({ time: new Date().toLocaleTimeString(), message: `正在使用 ${token.name} 获取月赛助威数据…`, type: "info" });
     if (tokenStore.getWebSocketStatus(tokenId) !== "connected") {
-      tokenStore.createWebSocketConnection(tokenId, token.token, token.wsUrl);
-      await new Promise(resolve => setTimeout(resolve, 2000));
+      await paceClubRequest(async () => {
+        await tokenStore.createWebSocketConnection(tokenId, originalToken, token.wsUrl);
+        const end = performance.now() + 10000;
+        while (ready() && tokenStore.getWebSocketStatus(tokenId) !== "connected") {
+          if (performance.now() >= end) throw new Error("连接超时");
+          await new Promise(resolve => setTimeout(resolve, 100));
+        }
+      }, ready, "open");
     }
     if (!ready()) return;
-    const res = await tokenStore.sendMessageWithPromise(tokenId, "warguess_getrank", { bfId: "" }, 5000);
+    const res = await paceClubRequest(
+      () => tokenStore.sendMessageWithPromise(tokenId, "warguess_getrank", { bfId: "" }, 5000), ready, "monthly");
     if (!ready()) return;
     warGuessList.value = Object.values(res?.list ?? {})
       .sort((a, b) => (b.totalNum || 0) - (a.totalNum || 0)).slice(0, 20);
     if (!warGuessList.value.length) message.warning("月赛助威榜单为空，可刷新重试");
-  } catch {
+  } catch (error) {
     if (!current()) return;
+    if (error?.warGuessNotSent && !request.signal.aborted) {
+      if (canCheer(warGuessState.value.closesAt) || !warGuessState.value.closesAt)
+        warGuessState.value = { open: false, tip: "读取已取消，请刷新重试" };
+      return;
+    }
     clearTimeout(warGuessExpiry);
-    warGuessState.value = { open: false, tip: warGuessState.value.open
+    warGuessState.value = { open: false, tip: error?.code === 400340
+      ? "读取助威榜单失败（400340），请稍后重试" : warGuessState.value.open
       ? "读取助威榜单失败，请刷新重试" : "无法确认官方月赛赛程，已暂停助威，请刷新重试" };
   } finally {
     clearTimeout(timeout);
@@ -6761,6 +6779,8 @@ const createTaskDeps = (overrides = {}) => ({
   message,
   currentRunningTokenId,
   skinDisposed: () => schedulesDisposed,
+  clubDisposed: () => schedulesDisposed,
+  openClubConnection: (id, stopped) => openGenieReadOnly(id, stopped),
   openStarConnection: (id, stopped) => openGenieReadOnly(id, stopped),
   closeStarConnection: id => closeGenieReadOnly(id),
   // 延迟配置

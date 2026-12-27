@@ -1,3 +1,5 @@
+import { openClubSession } from "../src/utils/batch/clubRequestPacer.js";
+import { testClock } from "./helpers/clubTestClock.js";
 import { warGuessChannel, runWarGuessRewards } from "../src/utils/batch/warGuessRewards.js";
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -36,7 +38,7 @@ test("月赛只缓存已校验的赛程，新版本失败不复用旧赛程，�
     calls.push(url);
     return url.endsWith("/version.json") ? response({version}) : response(config);
   };
-  const read = () => loadWarGuessDates(undefined,request);
+  const read = () => loadWarGuessDates(undefined,request,testClock().pace);
   assert.deepEqual(await read(),dates);
   assert.deepEqual(await read(),dates);
   assert.equal(calls.length,3);
@@ -48,7 +50,7 @@ test("月赛只缓存已校验的赛程，新版本失败不复用旧赛程，�
   await assert.rejects(read(),/日期/);
   config = { LegionScheduleConf: { a:schedule.a } };
   assert.deepEqual(await read(),["2026/12/27"]);
-  await assert.rejects(loadWarGuessDates(undefined,async()=>({ok:false})),/失败/);
+  await assert.rejects(loadWarGuessDates(undefined,async()=>({ok:false}),testClock().pace),/失败/);
 });
 
 // 直接运行实际助威执行器，只替换时钟、连接和游戏回包。
@@ -58,9 +60,10 @@ const source = read("utils/batch/tasksHangUp.js").replace(/^import\s[\s\S]*?from
 async function run(expire, ranks = [{id:123,guessNum:17}]) {
   let now = expire === "before" ? end : end-1;
   class Clock extends Date { static now() { return now; } }
-  const factory = new Function("canCheer","warGuessChannel","runWarGuessRewards",source+";return createTasksHangUp;")(deadline=>canCheer(deadline,Clock.now()),warGuessChannel,runWarGuessRewards);
+  const factory = new Function("openClubSession","canCheer","warGuessChannel","runWarGuessRewards",source+";return createTasksHangUp;")(openClubSession,deadline=>canCheer(deadline,Clock.now()),warGuessChannel,runWarGuessRewards);
   const calls = [], status = {}, stops = { value:false };
   const { batchWarGuessCheer } = factory({
+    clubPace: testClock().pace,
     selectedTokens:{value:["a"]}, tokens:{value:[{id:"a",name:"A"}]}, tokenStatus:{value:status},
     warGuessRuntime:{sleep:async()=>{}},isRunning:{},shouldStop:stops,currentRunningTokenId:{},addLog:()=>{},
     message:{success(){},warning(){}},
@@ -115,6 +118,7 @@ test("页面仅在打开月赛弹窗时读取，关闭弹窗或其他批量任�
     const pending=new Promise(resolve=>{release=resolve;});
     const ref=value=>({value});
     const deps={
+      paceClubRequest: testClock().pace,
       ref,computed:fn=>({get value(){return fn();}}),watch(){},onBeforeUnmount(){},
       isRunning:ref(false),autoExecutionActive:ref(false),scheduledExecutionActive:ref(false),
       selectedTokens:ref(["a"]),tokens:ref([{name:"A",id:"a"}]),

@@ -1,3 +1,5 @@
+import { warGuessChannel } from "./warGuessRewards.js";
+import { openClubSession } from "./clubRequestPacer.js";
 import { runDailyBlackMarket } from "./dailyBlackMarket.js";
 import { recordTaskResult, taskErrorResult } from "./taskResult.js";
 
@@ -29,206 +31,78 @@ export function createTasksStore(deps) {
     delayConfig,
   } = deps;
 
-  /**
-   * 一键购买四圣碎片
-   */
-  const legion_storebuygoods = async () => {
-    if (selectedTokens.value.length === 0) return;
-
+  // 两个原有单买入口维持各自的商品和数量，不改成组合周购。
+  const runSingleGoods = async (goodId, count, label) => {
+    const targets = [...new Set(selectedTokens.value)].map(id => {
+      const t = tokens.value.find(row => row.id === id);
+      return { id, name: t?.name, token: t?.token, missing: !t };
+    });
+    if (!targets.length) return;
     isRunning.value = true;
     shouldStop.value = false;
-
-    selectedTokens.value.forEach((id) => {
-      tokenStatus.value[id] = "waiting";
-    });
-
-    const taskPromises = selectedTokens.value.map(async (tokenId) => {
-      if (shouldStop.value) return;
-
-      tokenStatus.value[tokenId] = "running";
-
-      const token = tokens.value.find((t) => t.id === tokenId);
-
-      try {
-        addLog({
-          time: new Date().toLocaleTimeString(),
-          message: `=== 开始购买四圣碎片: ${token.name} ===`,
-          type: "info",
-        });
-
-        await ensureConnection(tokenId);
-
-        addLog({
-          time: new Date().toLocaleTimeString(),
-          message: `${token.name} 发送购买请求...`,
-          type: "info",
-        });
-        const result = await tokenStore.sendMessageWithPromise(
-          tokenId,
-          "legion_storebuygoods",
-          { id: 6 },
-          5000,
-        );
-
-        await new Promise((r) => setTimeout(r, delayConfig.action));
-
-        if (result.error) {
-          if (result.error.includes("俱乐部商品购买数量超出上限")) {
-            addLog({
-              time: new Date().toLocaleTimeString(),
-              message: `${token.name} 本周已购买过四圣碎片，跳过`,
-              type: "info",
-            });
-          } else if (result.error.includes("物品不存在")) {
-            addLog({
-              time: new Date().toLocaleTimeString(),
-              message: `${token.name} 盐锭不足或未加入军团，购买失败`,
-              type: "error",
-            });
-            tokenStatus.value[tokenId] = "failed";
-          } else {
-            addLog({
-              time: new Date().toLocaleTimeString(),
-              message: `${token.name} 购买失败: ${result.error}`,
-              type: "error",
-            });
-            tokenStatus.value[tokenId] = "failed";
+    const stopped = () => shouldStop.value || !!deps.clubDisposed?.();
+    const open = deps.openClubConnection ?? (id => ensureConnection(id));
+    try {
+      for (const { id } of targets) tokenStatus.value[id] = "waiting";
+      for (const target of targets) {
+        const { id } = target;
+        let channel, done = 0, pending = false, owned = false;
+        const finish = (status, text) => {
+          const detail = label + " " + done + "/" + count + "，" + text;
+          recordTaskResult(tokenStatus, id, status, [detail]);
+          addLog({ time: new Date().toLocaleTimeString(),
+            type: status === "warning" ? "warning" : status === "failed" ? "error" : "info",
+            message: "[俱乐部商店][" + (target.name || "已移除账号") + "] " + detail });
+        };
+        if (stopped()) { finish("stopped", "已停止"); continue; }
+        if (target.missing) { finish("unavailable", "账号已移除"); continue; }
+        tokenStatus.value[id] = "running";
+        try {
+          const existing = tokenStore.getWebSocketStatus?.(id) === "connected";
+          await openClubSession(deps, target, stopped, open);
+          owned = !existing;
+          // 仅同一账号直接连买的中间几笔留长间隔，最后一笔恢复常规节奏。
+          channel = warGuessChannel(deps, target, stopped, () => done + 1 < count ? "skin" : "shop");
+          while (done < count) {
+            pending = true;
+            const result = await channel.send("legion_storebuygoods", { id: goodId }, 5000);
+            if (result?.error) throw new Error(String(result.error));
+            if (!result) throw new Error("未收到回执");
+            pending = false;
+            done++;
           }
-        } else {
-          addLog({
-            time: new Date().toLocaleTimeString(),
-            message: `${token.name} 购买成功，获得四圣碎片`,
-            type: "success",
-          });
-          tokenStatus.value[tokenId] = "completed";
+          finish("completed", "购买成功");
+        } catch (error) {
+          const text = String(error?.message || "");
+          if (text.includes("俱乐部商品购买数量超出上限")) finish("skipped", "已达购买上限，跳过");
+          else if (text.includes("物品不存在")) finish("failed", "盐锭不足或未加入军团");
+          else if (pending && !error?.warGuessNotSent) {
+            const code = Number(error?.code) || (text.includes("400340") ? 400340 : 0);
+            finish("warning", "legion_storebuygoods 待核验" + (code ? "（" + code + "）" : "") + "，已停止本账号购买");
+          } else if (stopped()) finish("stopped", "已停止");
+          else finish("failed", "账号或连接异常，未发送购买请求");
+        } finally {
+          if (owned) {
+            try {
+              if (!channel?.client || tokenStore.getWebSocketClient(id) === channel.client) {
+                const close = tokenStore.closeWebSocketConnectionAsync || tokenStore.closeWebSocketConnection;
+                await close.call(tokenStore, id);
+              }
+            } catch {
+              addLog({ time: new Date().toLocaleTimeString(), type: "warning", message: "商店临时连接清理失败" });
+            } finally { releaseConnectionSlot(id); }
+          }
         }
-      } catch (error) {
-        addLog({
-          time: new Date().toLocaleTimeString(),
-          message: `${token.name} 购买过程出错: ${error.message}`,
-          type: "error",
-        });
-        tokenStatus.value[tokenId] = "failed";
-      } finally {
-        tokenStore.closeWebSocketConnection(tokenId);
-        releaseConnectionSlot(tokenId);
-        addLog({
-          time: new Date().toLocaleTimeString(),
-          message: `${token.name} 连接已关闭  (队列: ${connectionQueue.active}/${batchSettings.maxActive})`,
-          type: "info",
-        });
       }
-    });
-
-    await Promise.all(taskPromises);
-
-    currentRunningTokenId.value = null;
-    isRunning.value = false;
-    shouldStop.value = false;
+    } finally {
+      currentRunningTokenId.value = null;
+      isRunning.value = false;
+      shouldStop.value = false;
+    }
   };
 
-  /**
-   * 一键购买俱乐部5皮肤币
-   */
-  const legionStoreBuySkinCoins = async () => {
-    if (selectedTokens.value.length === 0) return;
-
-    isRunning.value = true;
-    shouldStop.value = false;
-
-    selectedTokens.value.forEach((id) => {
-      tokenStatus.value[id] = "waiting";
-    });
-
-    const taskPromises = selectedTokens.value.map(async (tokenId) => {
-      if (shouldStop.value) return;
-
-      tokenStatus.value[tokenId] = "running";
-
-      const token = tokens.value.find((t) => t.id === tokenId);
-
-      try {
-        addLog({
-          time: new Date().toLocaleTimeString(),
-          message: `=== 开始购买俱乐部5皮肤币: ${token.name} ===`,
-          type: "info",
-        });
-
-        await ensureConnection(tokenId);
-
-        addLog({
-          time: new Date().toLocaleTimeString(),
-          message: `${token.name} 发送购买请求...`,
-          type: "info",
-        });
-
-        let result = null;
-        for (let i = 0; i < 5; i++) {
-          if (shouldStop.value) break;
-          result = await tokenStore.sendMessageWithPromise(
-            tokenId,
-            "legion_storebuygoods",
-            { id: 1 },
-            5000,
-          );
-
-          await new Promise((r) => setTimeout(r, delayConfig.action));
-        }
-
-        if (result && result.error) {
-          if (result.error.includes("俱乐部商品购买数量超出上限")) {
-            addLog({
-              time: new Date().toLocaleTimeString(),
-              message: `${token.name} 本周已购买过皮肤币，跳过`,
-              type: "info",
-            });
-          } else if (result.error.includes("物品不存在")) {
-            addLog({
-              time: new Date().toLocaleTimeString(),
-              message: `${token.name} 盐锭不足或未加入军团，购买失败`,
-              type: "error",
-            });
-            tokenStatus.value[tokenId] = "failed";
-          } else {
-            addLog({
-              time: new Date().toLocaleTimeString(),
-              message: `${token.name} 购买失败: ${result.error}`,
-              type: "error",
-            });
-            tokenStatus.value[tokenId] = "failed";
-          }
-        } else {
-          addLog({
-            time: new Date().toLocaleTimeString(),
-            message: `${token.name} 购买成功，获得皮肤币`,
-            type: "success",
-          });
-          tokenStatus.value[tokenId] = "completed";
-        }
-      } catch (error) {
-        addLog({
-          time: new Date().toLocaleTimeString(),
-          message: `${token.name} 购买过程出错: ${error.message}`,
-          type: "error",
-        });
-        tokenStatus.value[tokenId] = "failed";
-      } finally {
-        tokenStore.closeWebSocketConnection(tokenId);
-        releaseConnectionSlot(tokenId);
-        addLog({
-          time: new Date().toLocaleTimeString(),
-          message: `${token.name} 连接已关闭  (队列: ${connectionQueue.active}/${batchSettings.maxActive})`,
-          type: "info",
-        });
-      }
-    });
-
-    await Promise.all(taskPromises);
-
-    currentRunningTokenId.value = null;
-    isRunning.value = false;
-    shouldStop.value = false;
-  };
+  const legion_storebuygoods = () => runSingleGoods(6, 1, "四圣碎片");
+  const legionStoreBuySkinCoins = () => runSingleGoods(1, 5, "皮肤币");
 
   /**
    * 免费领取珍宝阁每日奖励

@@ -1,3 +1,4 @@
+import { openClubSession } from "./clubRequestPacer.js";
 // 自建定时专用。只在执行时读官方月赛赛程，每个账号独立读榜，不访问手动弹窗。
 import { canCheer, loadWarGuessDates, warGuessWindow } from "./warGuessSchedule.js";
 import { warGuessChannel, runWarGuessRewards } from "./warGuessRewards.js";
@@ -46,11 +47,12 @@ async function markCheer(d, key, value) {
   }, d.env);
 }
 
-async function scheduleWindow(d, now) {
+async function scheduleWindow(d, now, stopped) {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 10000);
+  // 版本和配置两次读取最多另需两个 3 秒的主动间隔。
+  const timer = setTimeout(() => controller.abort(), 16000);
   try {
-    const dates = await loadWarGuessDates(controller.signal, d.warGuessFetch);
+    const dates = await loadWarGuessDates(controller.signal, d.warGuessFetch, d.clubPace, stopped);
     if (controller.signal.aborted) throw new Error("赛程超时");
     return warGuessWindow(dates, now());
   } finally { clearTimeout(timer); }
@@ -67,7 +69,7 @@ async function runAccount(d, token, ctx) {
     const status = store.getWebSocketStatus(id);
     if (status !== "connected") {
       if (!["disconnected", "error"].includes(status)) return result("failed", "账号连接正忙，未助威");
-      await d.openReadOnly(id, () => !open());
+      await openClubSession(d, token, () => !open(), d.openReadOnly);
       owned = store.getWebSocketClient(id);
       if (!owned) return result("failed", "未取得月赛连接");
     }
@@ -82,7 +84,10 @@ async function runAccount(d, token, ctx) {
     seen.add(roleId);
     if (!open()) return interrupted();
     // 领取失败仍可使用已有拍手器。榜单必须来自当前连接。
-    try { await send("warguess_getguesscoinreward", {}, 3000, open); } catch { /* 随后读取最新榜单 */ }
+    try { await send("warguess_getguesscoinreward", {}, 3000, open); }
+    catch (error) {
+      if (error?.code === 400340) return result("warning", "领取拍手器待核验（400340，warguess_getguesscoinreward），未继续");
+    }
     if (!open()) return interrupted();
     stage = "读取热度榜";
     const data = await send("warguess_getrank", { bfId: "" }, 5000, open);
@@ -157,7 +162,7 @@ export async function batchWarGuessAuto(d, ids) {
   d.isRunning.value = true;
   try {
     let schedule;
-    try { schedule = await scheduleWindow(d, now); }
+    try { schedule = await scheduleWindow(d, now, stopped); }
     catch {
       return stopped() ? all("stopped", "已停止") : all("warning", "无法核验官方月赛赛程，未助威、未兑换");
     }
@@ -166,20 +171,15 @@ export async function batchWarGuessAuto(d, ids) {
     const { closesAt } = schedule;
     const ctx = { closesAt, now, stopped, seen: new Set(), open: () => !stopped() && canCheer(closesAt, now()) };
     const results = new Array(targets.length);
-    let index = 0;
-    const workers = Math.min(targets.length, Math.max(1, Math.floor(Number(d.batchSettings?.maxActive) || 1)));
-    await Promise.all(Array.from({ length: workers }, async () => {
-      while (index < targets.length) {
-        const i = index++, t = targets[i];
-        const live = d.tokens.value.find(item => item.id === t.id);
-        if (t.missing || !live || live.token !== t.token) {
-          results[i] = report(t, result("unavailable", "账号不存在或已改变"));
-          continue;
-        }
-        d.tokenStatus.value[t.id] = "running";
-        results[i] = report(t, await runAccount(d, t, ctx));
+    for (const [i, t] of targets.entries()) {
+      const live = d.tokens.value.find(item => item.id === t.id);
+      if (t.missing || !live || live.token !== t.token) {
+        results[i] = report(t, result("unavailable", "账号不存在或已改变"));
+        continue;
       }
-    }));
+      d.tokenStatus.value[t.id] = "running";
+      results[i] = report(t, await runAccount(d, t, ctx));
+    }
     return results;
   } finally { d.isRunning.value = false; }
 }

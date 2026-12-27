@@ -1,3 +1,4 @@
+import { openClubSession } from "./clubRequestPacer.js";
 import { runClubShop } from "./clubShop.js";
 import { warGuessChannel } from "./warGuessRewards.js";
 import { recordTaskResult } from "./taskResult.js";
@@ -18,11 +19,11 @@ async function runOne(d, token, mode, stopped, claimedRoles) {
     const status = store.getWebSocketStatus(id);
     if (status !== "connected") {
       if (!["disconnected", "error"].includes(status)) return result("failed", "连接正忙，未购买");
-      await d.openReadOnly(id, stopped);
+      await openClubSession(d, token, stopped, d.openReadOnly);
       owned = store.getWebSocketClient(id);
       if (!owned) return result("failed", "未取得商店连接");
     }
-    const { send } = warGuessChannel(d, token, stopped);
+    const { send } = warGuessChannel(d, token, stopped, () => "shop");
     return await runClubShop({ send, expectedRole: token.roleId, stopped, claimedRoles,
       storage: d.storage, now: d.now, env: d.env }, mode);
   } catch {
@@ -50,10 +51,11 @@ export async function batchClubShop(d, ids, mode) {
   const stopped = () => d.shouldStop.value || !!d.disposed?.();
   const rows = new Array(targets.length);
   const claimedRoles = new Set();
-  let index = 0, lease;
-  async function worker() {
-    while (index < targets.length) {
-      const i = index++, token = targets[i];
+  let lease;
+  d.isRunning.value = true;
+  try {
+    if (!stopped()) lease = await d.acquireLease?.();
+    for (const [i, token] of targets.entries()) {
       const { status, detail } = await runOne(d, token, mode, stopped, claimedRoles);
       const row = recordTaskResult(d.tokenStatus, token.id, status, [detail], [], { verificationRequired: status === "warning" });
       if (status === "completed" || status === "skipped") row.observations = [detail];
@@ -62,12 +64,6 @@ export async function batchClubShop(d, ids, mode) {
       d.addLog({ time: new Date().toLocaleTimeString(), type,
         message: "[" + labels[mode] + "][" + (token.name || "未命名账号") + "] " + detail });
     }
-  }
-  d.isRunning.value = true;
-  try {
-    if (!stopped()) lease = await d.acquireLease?.();
-    const limit = Math.max(1, Math.floor(Number(d.batchSettings?.maxActive) || 1));
-    await Promise.all(Array.from({ length: Math.min(limit, targets.length) }, worker));
     return rows;
   } finally {
     try { if (lease) await d.releaseLease(lease); }
