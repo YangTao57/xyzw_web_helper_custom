@@ -1,5 +1,6 @@
 // 月赛助威的邮件和俱乐部兑换。拍手器和助威币为两种独立资源。
 import { withBrowserMutex } from "./browserMutex.js";
+import { quantity, runClubShop, sumReward } from "./clubShop.js";
 import { gameDateKey } from "../campReadOnly.js";
 
 const COIN = 2101;
@@ -11,18 +12,6 @@ const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 const uint = value => Number.isSafeInteger(value) && value >= 0;
 const dict = value => value && typeof value === "object" && !Array.isArray(value);
 const fail = reason => { throw Object.assign(new Error(reason), { reason }); };
-const sumReward = (data, id) => Array.isArray(data?.reward)
-  ? data.reward.reduce((sum, r) => r?.type === 3 && r.itemId === id && uint(r.value) ? sum + r.value : sum, 0) : 0;
-
-// 交易回执的 roleId 和物品内的 itemId 可能为 0。按道具表的键取数量，身份由独立完整角色回读确认。
-function quantity(role, item, full = false) {
-  if (!dict(role?.items)) return null;
-  const entry = role.items[item];
-  if (entry === undefined) return full ? 0 : null;
-  if (entry?.itemId && Number(entry.itemId) !== item) return null;
-  const count = entry?.quantity ?? entry;
-  return uint(count) ? count : null;
-}
 
 function checkDelta(data, roleId) {
   if (data?.role?.roleId && data.role.roleId !== roleId) fail("回包角色发生变化");
@@ -92,7 +81,7 @@ export async function runWarGuessRewards(options) {
   const { send, expectedRole, stopped = () => false, now = Date.now, sleep = pause, afterCheer = false } = options;
   const day = gameDateKey(now());
   const notes = [];
-  let roleId, club, balance, activeKey, stage = "读取角色", changed = false;
+  let roleId, club, balance, latestRole, activeKey, stage = "读取角色", changed = false;
   const result = (status, text) => ({ status, detail: [...notes, text].filter(Boolean).join("，") });
   const ready = () => !stopped() && day === gameDateKey(now());
   const check = () => {
@@ -113,9 +102,25 @@ export async function runWarGuessRewards(options) {
     if (roleId && role.legionId !== club) fail("俱乐部发生变化");
     roleId = role.roleId;
     club = role.legionId;
+    latestRole = role;
     const coins = quantity(role, COIN, true);
     if (coins === null) fail("助威币余额无法确认");
     return { role, coins };
+  }
+  // 道具 1038 与 2101 的余额和限购独立。正常无邮件、币不足、7/8 已购都继续。
+  // 沿用原有助威成功、角色核对及结算异常中止规则。
+  async function finish(text) {
+    if (!Number.isSafeInteger(club) || club <= 0)
+      return result(changed ? "completed" : "skipped", "未确认当前俱乐部，跳过兑换");
+    notes.push(text);
+    stage = "兑换宠物蛋及红玉";
+    if (quantity(latestRole, 1038, true) === 0)
+      return result(changed ? "completed" : "skipped", "道具 1038 不足，跳过宠物蛋和红玉");
+    const extra = await runClubShop({
+      send, stopped, now, allowed: ready, expectedRole: roleId, expectedClub: club,
+      storage: options.storage, env: options.env,
+    }, "monthly");
+    return result(changed && extra.status === "skipped" ? "completed" : extra.status, extra.detail);
   }
   async function list() {
     const counts = (await request("legion_storegoodslist"))?.buyGoods;
@@ -171,7 +176,7 @@ export async function runWarGuessRewards(options) {
     } else {
       notes.push("没有待领助威币邮件");
     }
-    if (balance < 20) return result(changed ? "completed" : "skipped", "余额 " + balance + "，不足 20，跳过兑换");
+    if (balance < 20) return await finish("助威币剩余 " + balance + "，不足20，跳过碎片和白玉");
     if (!Number.isSafeInteger(club) || club <= 0) return result(changed ? "completed" : "skipped", "未确认当前俱乐部，跳过兑换");
 
     stage = "读取俱乐部商店";
@@ -201,7 +206,7 @@ export async function runWarGuessRewards(options) {
       balance = after.coins;
       notes.push("已兑换" + good.name + "（-20币）");
     }
-    return result(changed ? "completed" : "skipped", "剩余 " + balance + " 助威币");
+    return await finish("剩余 " + balance + " 助威币");
   } catch (error) {
     const reason = error?.reason || (Number.isSafeInteger(error?.code) ? "服务器码 " + error.code : "请求异常或记录不可用");
     if (stopped() && !activeKey) return result("stopped", "已停止");

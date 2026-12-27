@@ -1,4 +1,10 @@
-﻿[2026-12-27] WAR_GUESS_SCHEDULE_20261227 自建定时月赛助威
+﻿[2026-12-27] CLUB_SHOP_20261227 俱乐部周购与月赛兑换
+输入 main 159d6d8f0c4ba483b388c02bbc77ad0f296cb2ce。补丁 patch_club_shop_20261227.py。
+weeklyPlan.js、planGenerator.js 和 AutoWeeklyPanel.vue 接入周一与周日 22:30 起的三批周购。初始不到 40 盐锭时直接尽量购买皮肤币。
+BatchDailyTasks.vue、constants.js、scheduledTaskAdapters.js、tasksClubShop.js、clubShop.js 和 warGuessRewards.js 新增资源组合与两个独立月度入口。助威后优先买宠物蛋再买红玉，原助威币逻辑保留。
+node scripts/maintenance/test.mjs club-shop 已通过。脱敏回执、周计划、模拟浏览器手动购买和定时助威已验证，未连接实服，见 TODO-032。
+
+[2026-12-27] WAR_GUESS_SCHEDULE_20261227 自建定时月赛助威
 输入 main e1dc4304609fd4bc780ee311dac24c451d0695ed 和本地 WAR_GUESS_REWARDS_20261227。补丁 patch_war_guess_schedule_20261227.py 可识别两个起点。
 BatchDailyTasks.vue、constants.js、scheduledTaskAdapters.js 接入 tasksScheduledWarGuess.js。逐号取实时最高总热度，补至 20 次，复用上一版领兑。保留手动选择，未加入自动周计划。
 node scripts/maintenance/test.mjs war-guess 及浏览器模拟 Cron 通过，实服自动选队待核对，见 TODO-031。

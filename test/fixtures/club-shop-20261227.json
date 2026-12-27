@@ -1,0 +1,20 @@
+[
+  {"cmd":"legion_storegoodslist","req":{},"data":{"buyGoods":{"6":0,"1":0,"205":0,"202":0}}},
+  {"cmd":"legion_storebuygoods","req":{"id":6,"num":0},"data":{"buyGoods":{"6":1,"1":0,"205":0,"202":0},"reward":[{"type":3,"itemId":10101,"value":1}],"role":{"items":{"1019":{"itemId":0,"quantity":227},"10101":{"itemId":10101,"quantity":1}},"roleId":0}}},
+  {"cmd":"legion_storegoodslist","req":{},"data":{"buyGoods":{"6":1,"1":0,"205":0,"202":0}}},
+  {"cmd":"legion_storebuygoods","req":{"id":1,"num":0},"data":{"buyGoods":{"6":1,"1":1,"205":0,"202":0},"reward":[{"type":3,"itemId":1020,"value":1}],"role":{"items":{"1019":{"itemId":0,"quantity":225},"1020":{"itemId":1020,"quantity":1}},"roleId":0}}},
+  {"cmd":"legion_storegoodslist","req":{},"data":{"buyGoods":{"6":1,"1":1,"205":0,"202":0}}},
+  {"cmd":"legion_storebuygoods","req":{"id":1,"num":0},"data":{"buyGoods":{"6":1,"1":2,"205":0,"202":0},"reward":[{"type":3,"itemId":1020,"value":1}],"role":{"items":{"1019":{"itemId":0,"quantity":223},"1020":{"itemId":0,"quantity":2}},"roleId":0}}},
+  {"cmd":"legion_storegoodslist","req":{},"data":{"buyGoods":{"6":1,"1":2,"205":0,"202":0}}},
+  {"cmd":"legion_storebuygoods","req":{"id":1,"num":0},"data":{"buyGoods":{"6":1,"1":3,"205":0,"202":0},"reward":[{"type":3,"itemId":1020,"value":1}],"role":{"items":{"1019":{"itemId":0,"quantity":221},"1020":{"itemId":0,"quantity":3}},"roleId":0}}},
+  {"cmd":"legion_storegoodslist","req":{},"data":{"buyGoods":{"6":1,"1":3,"205":0,"202":0}}},
+  {"cmd":"legion_storebuygoods","req":{"id":1,"num":0},"data":{"buyGoods":{"6":1,"1":4,"205":0,"202":0},"reward":[{"type":3,"itemId":1020,"value":1}],"role":{"items":{"1019":{"itemId":0,"quantity":219},"1020":{"itemId":0,"quantity":4}},"roleId":0}}},
+  {"cmd":"legion_storegoodslist","req":{},"data":{"buyGoods":{"6":1,"1":4,"205":0,"202":0}}},
+  {"cmd":"legion_storebuygoods","req":{"id":1,"num":0},"data":{"buyGoods":{"6":1,"1":5,"205":0,"202":0},"reward":[{"type":3,"itemId":1020,"value":1}],"role":{"items":{"1019":{"itemId":0,"quantity":217},"1020":{"itemId":0,"quantity":5}},"roleId":0}}},
+  {"cmd":"legion_storegoodslist","req":{},"data":{"buyGoods":{"6":1,"1":5,"205":0,"202":0}}},
+  {"cmd":"legion_storegoodslist","req":{},"data":{"buyGoods":{"6":1,"1":5,"205":0,"202":0}}},
+  {"cmd":"legion_storebuygoods","req":{"id":205,"num":4},"data":{"buyGoods":{"6":1,"1":5,"205":4,"202":0},"reward":[{"type":3,"itemId":37011,"value":1},{"type":3,"itemId":37011,"value":1},{"type":3,"itemId":37011,"value":1},{"type":3,"itemId":37011,"value":1}],"role":{"items":{"1038":{"itemId":0,"quantity":161},"37011":{"itemId":0,"quantity":6}},"roleId":0}}},
+  {"cmd":"legion_storegoodslist","req":{},"data":{"buyGoods":{"6":1,"1":5,"205":4,"202":0}}},
+  {"cmd":"legion_storebuygoods","req":{"id":202,"num":16},"data":{"buyGoods":{"6":1,"1":5,"205":4,"202":16},"reward":[{"type":3,"itemId":10003,"value":1},{"type":3,"itemId":10003,"value":1},{"type":3,"itemId":10003,"value":1},{"type":3,"itemId":10003,"value":1},{"type":3,"itemId":10003,"value":1},{"type":3,"itemId":10003,"value":1},{"type":3,"itemId":10003,"value":1},{"type":3,"itemId":10003,"value":1},{"type":3,"itemId":10003,"value":1},{"type":3,"itemId":10003,"value":1},{"type":3,"itemId":10003,"value":1},{"type":3,"itemId":10003,"value":1},{"type":3,"itemId":10003,"value":1},{"type":3,"itemId":10003,"value":1},{"type":3,"itemId":10003,"value":1},{"type":3,"itemId":10003,"value":1}],"role":{"items":{"1038":{"itemId":0,"quantity":1},"10003":{"itemId":10003,"quantity":16}},"roleId":0}}},
+  {"cmd":"legion_storegoodslist","req":{},"data":{"buyGoods":{"6":1,"1":5,"205":4,"202":16}}}
+]

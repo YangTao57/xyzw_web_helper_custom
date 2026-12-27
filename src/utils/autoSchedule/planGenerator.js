@@ -25,7 +25,20 @@ export function generateDayPlan(dateKey, config = {}) {
   const afternoon = Math.max(930, ...items
     .filter((item) => item.enabled && afternoonRules.includes(item.scheduleId))
     .map((item) => (item.scheduledAt - midnight) / 60000 + item.reservedMinutes));
-  for (const [scheduleId, start, end] of [["afternoonReserve", afternoon, 1110], ["nightReserve", 1260, 1440]]) {
+  // 保留未占用的晚间时段，关掉任意一个批次都能释放对应半小时，不移动其他批次。
+  const windows = [["afternoonReserve", afternoon, 1110]];
+  let cursor = 1260;
+  const reserveUntil = end => {
+    if (end > cursor) windows.push([cursor === 1260 ? "nightReserve" : "nightReserve-" + cursor, cursor, end]);
+  };
+  for (const task of items.filter(p => p.enabled && p.scheduleId === "clubWeeklyShop")
+    .sort((a, b) => a.scheduledAt - b.scheduledAt)) {
+    const start = (task.scheduledAt - midnight) / 60000;
+    reserveUntil(start);
+    cursor = start + task.reservedMinutes;
+  }
+  reserveUntil(1440);
+  for (const [scheduleId, start, end] of windows) {
     if (start >= end) continue;
     items.push({ id: `${dateKey}:${scheduleId}`, dateKey, scheduleId, type: "reserved", label: "备用窗口", batchId: "—", scheduledAt: gameTimestamp(dateKey, start), reservedMinutes: end - start, taskChain: [], priority: 0, source: "autoWeekly" });
   }

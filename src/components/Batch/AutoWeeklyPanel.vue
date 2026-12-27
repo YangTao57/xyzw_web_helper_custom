@@ -28,6 +28,7 @@
               <th scope="row">
                 {{ rule.label }}
                 <small v-if="rule.id === 'tokenRefresh'">开关选择参与批次。每周一北京时间 00:10 合并账号、去重后统一刷新一次。</small>
+                <small v-if="rule.id === 'clubWeeklyShop'">周一、周日北京时间 22:30 / 23:00 / 23:30。先用 40 盐锭买四圣碎片。初始不足 40 时，每 2 盐锭买 1 枚皮肤币，累计最多 5 枚。已购只补缺额。</small>
               </th>
               <td v-for="id in BATCH_IDS" :key="id">
                 <NSwitch

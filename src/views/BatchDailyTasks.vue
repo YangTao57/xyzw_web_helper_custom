@@ -645,6 +645,14 @@
                 >
                   一键购买俱乐部5皮肤币
                 </n-button>
+                <n-button
+                  size="small"
+                  @click="handleClubShop('weekly')"
+                  :disabled="isRunning || autoExecutionActive || scheduledExecutionActive || !selectedTokens.length"
+                  title="先买四圣碎片，再补齐 5 枚皮肤币。初始不足 40 盐锭时按余额尽量购买皮肤币。"
+                >
+                  一键购买俱乐部周商品
+                </n-button>
               </n-space>
             </n-tab-pane>
             <n-tab-pane name="legacy" tab="功法">
@@ -695,6 +703,22 @@
                   title="打开后核对官方月赛赛程，北京时间 19:55 截止"
                 >
                   月赛助威
+                </n-button>
+                <n-button
+                  size="small"
+                  @click="handleClubShop('eggs')"
+                  :disabled="isRunning || autoExecutionActive || scheduledExecutionActive || !selectedTokens.length"
+                  title="仅用道具 1038 补至 4 个，余额不足时能买几个买几个。"
+                >
+                  一键购买4宠物蛋
+                </n-button>
+                <n-button
+                  size="small"
+                  @click="handleClubShop('jade')"
+                  :disabled="isRunning || autoExecutionActive || scheduledExecutionActive || !selectedTokens.length"
+                  title="只买红玉，预留缺少的宠物蛋额度。每 10 个道具 1038 兑换 1 个，累计最多 60 个。"
+                >
+                  一键购买红玉
                 </n-button>
               </n-space>
             </n-tab-pane>
@@ -2091,7 +2115,14 @@
             <div v-if="taskForm.selectedTasks.includes('batchWarGuessAuto')" style="margin-bottom: 12px; line-height: 1.6">
               仅官方月赛日北京时间 19:55 前执行。每个账号按实时总热度选队，使用拍手器补至 20 次。
               自动检查助威币邮件，先换 100 红色随机碎片，再换 2000 白玉，每项 20 币。
+              随后独立使用道具 1038 补齐 4 个宠物蛋，剩余每 10 个兑换 1 个红玉，累计最多 60 个。
               发现助威币邮件时会一并领取其他系统邮件附件。
+            </div>
+            <div v-if="taskForm.selectedTasks.includes('batchClubWeeklyShop')" style="margin-bottom: 12px">
+              先买四圣碎片再补齐 5 枚皮肤币。初始盐锭不足 40 时直接尽量买皮肤币。周计划也有此项，无需重复安排。
+            </div>
+            <div v-if="taskForm.selectedTasks.some(name => ['batchClubPetEggs', 'batchClubRedJade'].includes(name))" style="margin-bottom: 12px">
+              单独购买只用道具 1038，不助威也不收信。宠物蛋最多 4 个，红玉预留未购宠物蛋额度后每 10 个兑换 1 个，最多 60 个。月赛助威已含两项。
             </div>
             <div v-if="taskForm.selectedTasks.includes('batchSaltSignup')" style="margin-bottom: 12px">
               仅团长账号报名。北京时间周六 08:00 开始，18:00 截止。定时按设备时区触发，建议单独建计划。
@@ -2662,6 +2693,7 @@
           <p style="font-size: 13px; line-height: 1.6">
             助威成功或已达 20 次后，自动查收助威币邮件。发现目标邮件时会一并领取其他系统邮件附件。
             按实际余额先换 100 红色随机碎片，再换 2000 白玉，每项 20 币，已购跳过。
+            两个入口还会独立使用道具 1038，优先补齐 4 个宠物蛋，余额不足时尽量购买。剩余每 10 个兑换 1 个红玉，累计最多 60 个。
           </p>
           <div
             style="
@@ -2690,7 +2722,7 @@
             </n-button>
             <n-button secondary type="primary" @click="handleWarGuessRewards"
               :disabled="warGuessBusy || warGuessLoading || !selectedTokens.length"
-              title="只查收邮件并使用已有助威币兑换，赛后也可执行，不消耗拍手器">
+              title="查收邮件并用助威币和道具 1038 兑换，赛后也可执行，不消耗拍手器">
               补领并兑换
             </n-button>
             <n-button @click="fetchWarGuessRank" :loading="warGuessLoading" :disabled="warGuessBusy">
@@ -3055,6 +3087,7 @@ import BackpackOpenModal from "@/components/Batch/BackpackOpenModal.vue";
 import { createPackJournal } from "@/utils/batch/backpackOpen.js";
 import { batchOpenBackpack } from "@/utils/batch/tasksBackpackOpen.js";
 import { batchSaltSignup } from "@/utils/batch/tasksSaltSignup.js";
+import { batchClubShop } from "@/utils/batch/tasksClubShop.js";
 import { batchExportIdentities } from "@/utils/batch/tasksIdentityExport.js";
 import AutoWeeklyPanel from "@/components/Batch/AutoWeeklyPanel.vue";
 import SaltDiagnosticsPanel from "@/components/Batch/SaltDiagnosticsPanel.vue";
@@ -3828,6 +3861,7 @@ const taskGroupDefinitions = [
       "batchRecruit",
       "batchRedeemCodes",
       "legion_storebuygoods",
+      "batchClubWeeklyShop",
     ],
   },
   {
@@ -3838,7 +3872,7 @@ const taskGroupDefinitions = [
   {
     name: "monthly",
     label: "月度",
-    tasks: ["batchTopUpFish", "batchTopUpArena", "batchWarGuessAuto"],
+    tasks: ["batchTopUpFish", "batchTopUpArena", "batchWarGuessAuto", "batchClubPetEggs", "batchClubRedJade"],
   },
 ];
 
@@ -4153,9 +4187,10 @@ const updateSelectedTasks = (names) => {
 };
 
 const selectAllTasks = () => {
-  // 盐场报名和月赛助威都需要显式勾选，避免全选代替用户作出决定。
+  // 报名、助威和新增的商店消费项需要单独勾选。
   taskForm.selectedTasks = normalizeTowerTasks(availableTasks.map(task => task.value)
-    .filter(name => !["batchSaltSignup", "batchWarGuessAuto"].includes(name) || taskForm.selectedTasks.includes(name)));
+    .filter(name => !["batchSaltSignup", "batchWarGuessAuto", "batchClubWeeklyShop", "batchClubPetEggs",
+      "batchClubRedJade"].includes(name) || taskForm.selectedTasks.includes(name)));
 };
 
 // Deselect all tasks
@@ -5435,6 +5470,7 @@ const executeScheduledTask = async (task, options = {}) => {
         if (options.autoWeekly) {
           if (taskName === "batchSaltSignup") return skipTask("盐场报名仅限手动和自建定时任务");
           if (taskName === "batchWarGuessAuto") return skipTask("自动选队仅限自建定时任务");
+          if (["batchClubPetEggs", "batchClubRedJade"].includes(taskName)) return skipTask("月度兑换不在自动周计划执行");
           if (!isAutoTaskOpen(taskName, Date.now(), task.manualCycleOverride)) {
             skipTask("当前北京时间不在活动开放范围");
             return;
@@ -5510,7 +5546,8 @@ const executeScheduledTask = async (task, options = {}) => {
           ].includes(taskName)
         ) {
           taskResult = await taskFunction(true);
-        } else if (taskName === "batchSaltSignup" || taskName === "batchWarGuessAuto") {
+        } else if (["batchClubWeeklyShop", "batchClubPetEggs", "batchClubRedJade"].includes(taskName) ||
+          taskName === "batchSaltSignup" || taskName === "batchWarGuessAuto") {
           // 只使用本计划保存且仍存在的账号，忽略页面临时勾选。
           taskResult = await taskFunction([...availableTokens]);
         } else if (taskName === "batchApplyLegion") {
@@ -5561,8 +5598,9 @@ const executeScheduledTask = async (task, options = {}) => {
     );
   } finally {
     // 确保日常任务连接完全释放后再允许重建推图 Session。
-    // 报名和定时月赛助威自行释放临时连接，保留执行前已连接的账号。
-    for (const tokenId of task.selectedTasks?.every(name => ["batchRefreshTokens", "batchSaltSignup", "batchWarGuessAuto"].includes(name)) ? [] : availableTokens) {
+    // 报名、助威和组合商店自行释放临时连接，保留执行前已连接的账号。
+    for (const tokenId of task.selectedTasks?.every(name => ["batchRefreshTokens", "batchSaltSignup", "batchWarGuessAuto",
+      "batchClubWeeklyShop", "batchClubPetEggs", "batchClubRedJade"].includes(name)) ? [] : availableTokens) {
       try {
         if (typeof tokenStore.closeWebSocketConnectionAsync === "function") {
           await tokenStore.closeWebSocketConnectionAsync(tokenId);
@@ -6871,6 +6909,20 @@ const handleJianghuStart=async()=>{
   if(!lock){message.warning('其他标签页正在执行江湖黑市');return;}
   await batchJianghuMarket(JSON.parse(JSON.stringify(jianghuList.value)));
  });}catch{message.error('江湖黑市执行异常，请核对日志');}
+};
+
+const handleClubShop = async (mode) => {
+  if (isRunning.value || autoExecutionActive.value || scheduledExecutionActive.value || schedulesDisposed || !selectedTokens.value.length) return;
+  const ids = [...selectedTokens.value];
+  shouldStop.value = false;
+  try {
+    await batchClubShop({
+      ...createTaskDeps(), storage: localStorage, disposed: () => schedulesDisposed,
+      openReadOnly: openGenieReadOnly, closeReadOnly: closeGenieReadOnly,
+      acquireLease: () => acquireTaskPreemption({ name: "俱乐部商店", selectedTokens: ids }, false),
+      releaseLease: lease => releasePreemptionLease(lease, "club-shop-finished"),
+    }, ids, mode);
+  } catch { message.error("俱乐部购买未完成，请查看日志"); }
 };
 
 const handleSaltSignup = async () => {

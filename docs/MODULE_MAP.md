@@ -1,6 +1,6 @@
 # 功能定位与回归入口
 
-更新于 2026-12-27。本次修改基线为 GitHub main `e1dc4304` 和本地 WAR_GUESS_REWARDS_20261227，路径相对于项目根目录。
+更新于 2026-12-27。本次修改基线为 GitHub main `159d6d8f`，路径相对于项目根目录。
 
 本页为人工定位表。`maintenance/modules.json` 仅校验其中已登记的路径/测试组，不能保证整份Markdown自动同步；机器索引补齐见TODO-007。全部离线测试由 `pnpm test:unit` 自动枚举。
 
@@ -16,8 +16,9 @@
 | 武将、怪异塔及构建检查 | `src/components/cards/HeroUpgradeCard.vue`、`src/components/Tower/WeirdTowerStatus.vue`、`vite.config.js`、`scripts/maintenance/verifyDist.mjs` | 资料容错、手动刷新和部署前入口校验 | `test/batchCardsAndDist.test.js` |
 | 日常免费竞技场 | `src/utils/dailyTaskRunner.js` | 同角色、同一日、每场回读 | `test/dailyNormalResponses.test.js` |
 | 自建定时怪异塔互斥 | `src/utils/batch/retiredActivities.js`、`src/views/BatchDailyTasks.vue` | 综合与三个子项互斥，保留独立爬塔及原有盐场混排 | `test/retiredActivities.test.js` |
+| 俱乐部周购、宠物蛋与红玉 | `src/utils/batch/clubShop.js`、同目录 `tasksClubShop.js`、`warGuessRewards.js`、`scheduledTaskAdapters.js`、`constants.js`、`src/views/BatchDailyTasks.vue` | 周计划只排盐锭组合。助威币和道具 1038 各自核算，单品不助威 | `test/clubShop.test.js`、`test/fixtures/club-shop-20261227.json` |
 | 定时月赛助威 | `src/views/BatchDailyTasks.vue`、`src/utils/batch/constants.js`、同目录 `scheduledTaskAdapters.js`、`tasksScheduledWarGuess.js` | 固定时间及 Cron 复用赛程和领兑，逐号实时选队，不进自动周计划 | `test/scheduledWarGuess.test.js` |
-| 月赛助威与领兑 | `src/views/BatchDailyTasks.vue`、`src/utils/batch/tasksHangUp.js`、同目录 `warGuessSchedule.js` 和 `warGuessRewards.js`、`src/utils/xyzwWebSocket.js` | 助威 19:55 截止，补领不助威，类别 0 邮件和俱乐部商品 7、8 | `test/warGuessSchedule.test.js`、`test/warGuessRewards.test.js`、`test/fixtures/war-guess-mail-20261227.json` |
+| 月赛助威与领兑 | `src/views/BatchDailyTasks.vue`、`src/utils/batch/tasksHangUp.js`、同目录 `warGuessSchedule.js` 和 `warGuessRewards.js`、`src/utils/xyzwWebSocket.js` | 助威 19:55 截止，补领不助威，类别 0 邮件和俱乐部商品 7、8、205、202 | `test/warGuessSchedule.test.js`、`test/warGuessRewards.test.js`、`test/fixtures/war-guess-mail-20261227.json` |
 | 单角色 BIN | `src/views/TokenImport/index.vue`、`src/views/TokenImport/singlebin.vue`、`src/utils/binTokenImport.js` | 确认后认证和保存，保留原账号资料 | `test/binTokenImport.test.js` |
 | 界面统一/三周活动免费福利 | `src/router/index.js`、`src/layout/DefaultLayout.vue`、`src/views/TokenImport/index.vue`、`src/components/Test/MessageTester.vue`、`src/utils/dailyTaskRunner.js`、`src/utils/autoSchedule/activityCycle.js` | 按北京时间分流黑市周活动5/9、招募周活动6、宝箱周活动7；商品0严格免费核验、领取后回读与未决保护；既有周常领奖接口不变 | `test/boxWeekBenefit.test.js`、`test/fixtures/recruitWeekBenefit-20261120.json` |
 | Token与配置工具栏 | `src/views/TokenImport/index.vue`、`src/views/BatchDailyTasks.vue` | 按钮换行、迁移独立行、折叠验证说明 | `docs/token-layout-help-20261106.md`；浏览器待验收 |
@@ -32,7 +33,7 @@
 | 普通灯神计划/执行 | `src/utils/batch/genieChallengePlan.js`、`src/utils/batch/genieChallengePolicy.js`、`src/utils/batch/tasksGenieChallenge.js`、`src/components/Batch/GenieChallengeModal.vue` | 四国2/2/2/4、共享10次、首战核验；不改扫荡/深海/调度 | `pnpm test:unit`，关注 `test/geniePlan.test.js`、`test/genieChallenge.test.js` |
 | 灯神科技 | `src/utils/batch/genieTechnology.js` | 职业映射、置换、多套重建101–108、持久化恢复；不同于回退原多职业等级 | `test/genieTechnology.test.js` |
 | 灯神玩具 | `src/utils/batch/genieWeapon.js` | 库存ID与0，服务器power比较；不枚举不存在ID | `test/genieWeapon.test.js`、`test/genieTransport.test.js` |
-| 自动周计划 | `src/utils/autoSchedule/weeklyPlan.js`、`src/utils/autoSchedule/planGenerator.js`、`src/utils/autoSchedule/batchResolver.js`、`src/utils/autoSchedule/activityCycle.js`、`src/utils/autoSchedule/scheduler.js`、`src/utils/autoSchedule/useAutoSchedule.js`、`src/utils/autoSchedule/scheduleStorage.js`、`src/utils/autoSchedule/scheduleGuard.js`、`src/components/Batch/AutoWeeklyPanel.vue` | A/B/C × 13 项规则开关、北京时间、锁、执行前复核及历史。周刷新合并参与批次，下午备用窗口跟随最后一个启用塔时段，盐场另行定时 | `pnpm test:schedule` |
+| 自动周计划 | `src/utils/autoSchedule/weeklyPlan.js`、`src/utils/autoSchedule/planGenerator.js`、`src/utils/autoSchedule/batchResolver.js`、`src/utils/autoSchedule/activityCycle.js`、`src/utils/autoSchedule/scheduler.js`、`src/utils/autoSchedule/useAutoSchedule.js`、`src/utils/autoSchedule/scheduleStorage.js`、`src/utils/autoSchedule/scheduleGuard.js`、`src/components/Batch/AutoWeeklyPanel.vue` | A/B/C × 14 项规则开关、北京时间、锁、执行前复核及历史。周刷新合并参与批次，下午备用窗口跟随最后一个启用塔时段。周一及周日晚间周购分批占用备用窗口，盐场另行定时 | `pnpm test:schedule` |
 | 配置迁移与来源恢复 | `src/components/Batch/ConfigExportDialog.vue`、`src/utils/binConfigArchive.js`、`src/utils/tokenRefreshSource.js`、`src/stores/tokenStore.ts`、`src/views/BatchDailyTasks.vue` | 账号配置1.1/1.2、纯BIN v1/v2。v2随选区迁移分组，按实际本地账号ID还原，同ID组并集 | `node scripts/maintenance/test.mjs token-config` |
 | Token刷新 | `src/utils/batch/tasksToken.js`、`src/stores/tokenStore.ts`、`src/utils/autoSchedule/batchResolver.js`、`src/views/BatchDailyTasks.vue` | 周一仅启用A/B/C分组并集；日常按钮仅当前勾选；自建定时保留；不进日常链 | `test/tokenRefreshRuntime.test.js`（已纳入 `pnpm test:schedule`） |
 | 日常/盐罐/挂机 | `src/utils/dailyTaskRunner.js`、`src/utils/batch/tasksHangUp.js`、`src/utils/batch/tasksBottle.js`、`src/utils/batch/bottleWorkflow.js`、`src/utils/batch/hangUpWorkflow.js` | 领罐前置、共享结果去重；未知码不推断成功 | `test/bottleConnectionFix.test.js`、`test/dailyNormalResponses.test.js` |

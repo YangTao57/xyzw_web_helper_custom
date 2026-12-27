@@ -6,6 +6,7 @@ export const CHAINS = {
   dream: ["batchmengjing", "batchBuyDreamItems"],
   camp: ["batchCampChallengePet"],
   weirdIntegrated: ["batchWeirdTowerIntegrated"],
+  clubWeeklyShop: ["batchClubWeeklyShop"],
 };
 // Times are minutes after Beijing midnight; reserved duration is never a timeout.
 export const WEEKLY_RULES = [
@@ -22,6 +23,7 @@ export const WEEKLY_RULES = [
   { id: "afternoonWeirdIntegrated", days: [0, 1, 2, 3, 4, 6], times: [930, 960, 990], cycle: "blackMarket", chain: "weirdIntegrated", label: "常规日怪异塔综合处理", duration: 30, priority: 70 },
   { id: "fridayAfternoonWeirdIntegrated", days: [5], times: [1020, 1050, 1080], cycle: "blackMarket", chain: "weirdIntegrated", label: "周五怪异塔综合处理", duration: 30, priority: 70 },
   { id: "eveningDaily", times: [1110, 1140, 1170], chain: "daily", label: "晚间日常", duration: 30, priority: 80 },
+  { id: "clubWeeklyShop", days: [1, 0], times: [1350, 1380, 1410], chain: "clubWeeklyShop", label: "俱乐部周购（四圣碎片＋皮肤币）", duration: 30, priority: 60 },
 ];
 
 export function isBatchTaskEnabled(config, batchId, ruleId) {
