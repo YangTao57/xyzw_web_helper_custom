@@ -342,6 +342,81 @@ async function withStorage(storage, fn) {
   }
 }
 
+// 合成的任务状态配合已有货架样例。只模拟响应，不访问游戏。
+function fridayAccount(levelId, enabled = true) {
+  const h = harness();
+  h.stage = levelId;
+  const saved = JSON.stringify({ blackMarketPurchase: enabled, arenaEnable: false, bossTimes: 0, payRecruit: false });
+  h.storage.setItem("daily-settings:A", saved);
+  h.storage.setItem("batchSettings", JSON.stringify({ lowMarketLimits: relaxed() }));
+  const complete = Object.fromEntries(Array.from({ length: 26 }, (_, i) => [i, -1]));
+  if (levelId >= 4000) delete complete[12];
+  const store = {
+    gameTokens: [{ id: "A", name: "test" }], getWebSocketStatus: () => "connected",
+    sendGetRoleInfo: async () => ({ role: { ...h.getRole(), dailyTask: { ...h.getRole().dailyTask, complete } } }),
+    sendMessageWithPromise: async (_id, cmd, params) => {
+      if (cmd.startsWith("store_") || cmd === "role_getroleinfo") return h.send(cmd, params);
+      if (cmd === "presetteam_getinfo") return { presetTeamInfo: { useTeamId: 1 } };
+      return {};
+    },
+  };
+  const benefits = [];
+  const run = async (deferDailyBlackMarket = false) => {
+    const runner = new DailyTaskRunner(store, { commandDelay: 0, taskDelay: 0 }, { deferDailyBlackMarket });
+    runner.claimBoxWeekBenefit = async (_token, _role, id) => { benefits.push(id); return { taskStatus: "completed" }; };
+    const result = await withStorage(h.storage, () => runner.run("A"));
+    assert.equal(h.storage.getItem("daily-settings:A"), saved);
+    assert.ok(result.taskResults.some(t => t.name === "领取日常任务奖励"));
+    return result.taskResults.find(t => t.name === "每日黑市采购");
+  };
+  return { h, complete, benefits, run };
+}
+
+test("周五凌晨低关卡不查货架、不占首刷，保留活动免费福利，中午执行原采购，晚间不重复扣款", async t => {
+  let now = Date.parse("2026-01-09T00:30:00+08:00");
+  t.mock.method(Date, "now", () => now);
+  const { h, run, benefits } = fridayAccount(454);
+  const balance = h.balance;
+  const skipped = await run(true);
+  assert.equal(skipped.status, "skipped");
+  assert.match(skipped.detail, /周五凌晨/);
+  assert.deepEqual(benefits, [5, 9]);
+  assert.deepEqual(h.calls.filter(cmd => cmd.startsWith("store_")), []);
+  assert.equal(h.balance, balance);
+  assert.equal(h.storage.getItem("xyzw-daily-market-first-refresh:" + h.roleId), null);
+  now = Date.parse("2026-01-09T12:30:00+08:00");
+  assert.equal((await run()).status, "completed");
+  assert.equal(h.balance, balance - 3475);
+  assert.equal(h.writes().filter(cmd => cmd === "store_refresh").length, 1);
+  now = Date.parse("2026-01-09T18:30:00+08:00");
+  const before = h.writes();
+  assert.equal((await run()).status, "skipped");
+  assert.deepEqual(h.writes(), before);
+});
+
+test("4000 关及以上凌晨不发采购清单，午间正常发一次，日常 12 完成后不重购", async t => {
+  t.mock.method(Date, "now", () => Date.parse("2027-01-01T12:30:00+08:00"));
+  for (const stage of [4000, 4001]) {
+    const { h, run, complete } = fridayAccount(stage);
+    assert.equal((await run(true)).status, "skipped");
+    assert.deepEqual(h.writes(), []);
+    assert.equal((await run()).status, "completed");
+    complete[12] = -1;
+    assert.equal(await run(), undefined);
+    assert.deepEqual(h.writes(), ["store_purchase"]);
+  }
+});
+
+test("周五原本关闭黑市购买的账号，凌晨和白天均不强制开启", async t => {
+  t.mock.method(Date, "now", () => Date.parse("2027-01-01T00:30:00+08:00"));
+  for (const stage of [454, 4000]) {
+    const { h, run } = fridayAccount(stage, false);
+    assert.equal(await run(true), undefined);
+    assert.equal(await run(), undefined);
+    assert.deepEqual(h.calls.filter(cmd => cmd.startsWith("store_")), []);
+  }
+});
+
 test("real daily and independent batch entries share saved prices; a finished task 12 does not hide shelf work", async () => {
   const h = harness();
   h.storage.setItem("batchSettings", JSON.stringify({ lowMarketLimits: relaxed() }));

@@ -1,6 +1,6 @@
 # 功能定位与回归入口
 
-更新于 2026-12-31。本次修改基线为 GitHub main `8cd50cbd`，路径相对于项目根目录。
+更新于 2026-12-31。本次修改基线为 GitHub main `6bd2caa0`，路径相对于项目根目录。
 
 本页为人工定位表。`maintenance/modules.json` 仅校验其中已登记的路径/测试组，不能保证整份Markdown自动同步；机器索引补齐见TODO-007。全部离线测试由 `pnpm test:unit` 自动枚举。
 
@@ -29,6 +29,7 @@
 | 批量页面与登记 | `src/views/BatchDailyTasks.vue`、`src/utils/batch/index.js`、`src/utils/batch/constants.js` | 手动入口、availableTasks、分组、基础/Scoped执行映射需同步；智能发车/一键收车已下线 | `pnpm test:unit`、`test/scheduledTaskAdapters.test.js` |
 | 自建定时任务适配 | `src/utils/batch/scheduledTaskAdapters.js`、`src/views/BatchDailyTasks.vue`、`src/utils/batch/retiredActivities.js` | 篝火、巧龙寻宝（兼容旧键 `batchPhoenixPrayer`）、江湖黑市、逐鹿盐山自动识别复用原业务执行器；PushPlus逐账号结果；旧车辆任务配置迁移剔除；不加入自动周计划 | `node scripts/maintenance/test.mjs schedule` |
 | 下线活动兼容 | `src/utils/batch/retiredActivities.js`、`src/views/BatchDailyTasks.vue` | 加载/导入移除旧宝库项；其他任务保留，空计划禁用 | `test/retiredActivities.test.js` |
+| 周五凌晨日常跳过采购 | `src/utils/autoSchedule/weeklyPlan.js`、同目录 `scheduler.js`、`src/views/BatchDailyTasks.vue`、`src/utils/dailyTaskRunner.js` | 仅自动周计划 `fridayDaily` 的日常子项，按原计划判断，账号配置不变 | `test/autoScheduleRuntime.test.js`、`test/dailyBlackMarket.test.js` |
 | 每日黑市采购 | `src/utils/batch/dailyBlackMarket.js`、`src/utils/dailyTaskRunner.js`、`src/utils/batch/tasksStore.js`、`src/views/BatchDailyTasks.vue` | 4000关分流、本机整组限价（黄金鱼竿默认1999，整组2000跳过）、BON第0页省略字段、首刷与回包核对。服务器清单同步入口仍在 `tasksUpstreamExtras.js` | `node scripts/maintenance/test.mjs daily-market`；`test/dailyBlackMarket.test.js`覆盖限价边界 |
 | 巧龙寻宝 V2 | `src/utils/batch/dragonTreasure.js`、`test/dragonTreasure.test.js`、`test/fixtures/dragon-treasure-day5-20261215.json`、`tasksDragonTreasure.js`、`scheduledTaskAdapters.js` | 签到/免费道具→战令奖励→登录/竞技场→祈愿→累计奖励→每日抽奖任务/周期任务→通行证；零抽十连、部分抽数单抽补足；`fragProgress`辅助化；未决按操作隔离；累计145、周期147有实服证据；147–159由服务器资格判断并缓存700010 | `node scripts/maintenance/test.mjs dragon-treasure`；应用后执行 `pnpm verify`；保留旧定时键 `batchPhoenixPrayer` |
 | 江湖黑市 | `src/utils/batch/jianghuMarket.js`、`src/utils/batch/tasksJianghuMarket.js`、`src/utils/batch/scheduledTaskAdapters.js`、`src/components/Batch/JianghuMarketModal.vue` | 活动9、整清单预算、本期目标份数、未决保护；手动入口与自建定时共用，定时读取已保存清单 | `node --test test/jianghuMarket.test.js test/scheduledTaskAdapters.test.js` |

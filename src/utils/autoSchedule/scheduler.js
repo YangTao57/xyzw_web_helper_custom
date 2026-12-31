@@ -98,7 +98,11 @@ export function createAutoScheduler({ storage, locks, enqueue, execute, getGroup
       write(key, { status: "running", startedAt, tokenCount: resolved.tokenIds.length, ...(ordinary && { startedTokenIds: resolved.tokenIds }) });
       const delay = Math.floor((startedAt - plan.scheduledAt) / 60000);
       log(`[自动计划][${plan.batchId}] ${plan.label}开始${delay > 0 ? `，原计划${formatGameTime(plan.scheduledAt).slice(11, 16)}，延迟${delay}分` : ""}`, "info");
-      const result = await execute({ id: key, name: `[自动计划][${plan.batchId}] ${plan.label}`, source: "autoWeekly", selectedTokens: resolved.tokenIds, selectedTasks: [...plan.taskChain], manualCycleOverride: config.manualCycleOverride }, key);
+      const result = await execute({
+        id: key, name: `[自动计划][${plan.batchId}] ${plan.label}`, source: "autoWeekly",
+        scheduleId: plan.scheduleId, selectedTokens: resolved.tokenIds,
+        selectedTasks: [...plan.taskChain], manualCycleOverride: config.manualCycleOverride,
+      }, key);
       const status = ["completed", "partial", "failed", "skipped", "warning", "stopped", "unavailable"].includes(result?.status) ? result.status : "warning";
       write(key, { status, endedAt: now(), entries: result?.entries || [], reason: result ? "" : "执行器未返回结果，待核验" });
       log(`[自动计划][${plan.batchId}] ${plan.label}${({ completed: "完成", partial: "部分完成", failed: "失败", skipped: "跳过", warning: "待核验/警告", stopped: "已停止", unavailable: "不可用" })[status]}，耗时${Math.ceil((now() - startedAt) / 60000)}分`, status === "failed" ? "error" : status === "partial" ? "warning" : "info");

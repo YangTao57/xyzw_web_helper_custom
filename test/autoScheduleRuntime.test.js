@@ -169,15 +169,72 @@ function actualExecutor(callbacks) {
     isAutoTaskOpen: () => true,
     ismengjingActivityOpen: { value: true },
     isCarActivityOpen: { value: true }, isarenaActivityOpen: { value: true }, isWeirdTowerActivityOpen: { value: true },
-    resolveScheduledTaskFunction: (name, opts) => async () => {
-      await callbacks[name](opts); opts.tokenStatusRef.value["1"] = "completed";
+    resolveScheduledTaskFunction: (name, opts) => async (...args) => {
+      await callbacks[name](opts, ...args); opts.tokenStatusRef.value["1"] = "completed";
     },
     enqueuePushPlusNotification: async (report) => { reports.push(report); return { status: "disabled" }; },
   };
   const run = new Function(...Object.keys(deps), `${collector}\n${executor}\nreturn executeScheduledTask;`)(...Object.values(deps));
-  return { run: (auto = true) => run({ id: "x", name: "offline", selectedTokens: ["1"], selectedTasks: Object.keys(callbacks) },
+  return { run: (auto = true, scheduleId) => run({ id: "x", name: "offline", scheduleId, selectedTokens: ["1"], selectedTasks: Object.keys(callbacks) },
     { scheduled: true, autoWeekly: auto, executionKey: "autoWeekly:test", onResult: (r) => results.push(r) }), reports, results };
 }
+test("周五 A/B/C 仅凌晨日常延后黑市，午间和晚间不带此选项，其他子任务不变", async () => {
+  const records = [];
+  const h = harness({ execute: async task => {
+    const calls = [];
+    const executor = actualExecutor(Object.fromEntries(task.selectedTasks.map(name =>
+      [name, async (_status, args) => calls.push([name, args?.deferDailyBlackMarket === true])])));
+    await executor.run(true, task.scheduleId);
+    records.push([task.scheduleId, task.selectedTokens, calls]);
+    return executor.results[0];
+  } });
+  try {
+    const slots = generateDayPlan("2027-01-01").filter(p => p.taskChain.includes("startBatch"));
+    assert.equal(slots.length, 9);
+    for (const slot of slots) {
+      h.setTime(slot.scheduledAt);
+      h.runtime.poll();
+      await h.drain();
+    }
+    const expected = [];
+    for (const plan of ["fridayDaily", "noonDaily", "eveningDaily"]) {
+      for (const id of ["1", "2", "3"]) {
+        expected.push([plan, [id], [
+          ["batchlingguanzi", false], ["startBatch", plan === "fridayDaily"],
+          ["claimHangUpRewards", false], ["resetBottles", false],
+        ]]);
+      }
+    }
+    assert.deepEqual(records, expected);
+  } finally { h.runtime.dispose(); }
+});
+
+test("延迟和当天重试保留原计划，普通早间日常和同名自建任务不延后黑市", async () => {
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  const h = harness({ waitForIdle: () => gate, execute: async () => ({ status: "failed" }) });
+  try {
+    const plan = generateDayPlan("2027-01-01").find(p => p.scheduleId === "fridayDaily" && p.batchId === "A");
+    h.setTime(plan.scheduledAt);
+    h.runtime.poll();
+    await flush();
+    h.setTime(gameTimestamp(plan.dateKey, 780));
+    release();
+    await h.drain();
+    h.runtime.retry(plan);
+    await h.drain();
+    assert.deepEqual(h.executed.map(t => t.scheduleId), ["fridayDaily", "fridayDaily"]);
+    assert.match(h.executed[1].id, /:retry:/);
+    const calls = [];
+    const executor = actualExecutor({ startBatch: async (_opts, args) => calls.push(args?.deferDailyBlackMarket === true) });
+    for (const t of h.executed) await executor.run(true, t.scheduleId);
+    await executor.run(true, "morningDaily");
+    await executor.run(false, "fridayDaily");
+    await executor.run(false);
+    assert.deepEqual(calls, [true, true, false, false, false]);
+  } finally { release(); h.runtime.dispose(); }
+});
+
 test("实际Vue执行器自动和人工Bundle均串行，复用报告及dedupeKey", async () => {
   for (const auto of [true, false]) {
     let release; const events = []; const gate = new Promise((r) => { release = r; });

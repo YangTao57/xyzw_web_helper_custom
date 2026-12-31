@@ -1,4 +1,9 @@
-﻿[2026-12-31] MONTHLY_TOPUP_20261231 月度补齐时钟与限速
+﻿[2026-12-31] FRIDAY_MARKET_20261231 周五凌晨日常延后黑市采购
+输入 main 6bd2caa0ddfd1dccc1d688174bb2aefff2db6ade 的 GitHub 文件快照。补丁 patch_friday_market_20261231.py。
+scheduler.js 将原计划标识交给 BatchDailyTasks.vue。dailyTaskRunner.js 仅在自动周计划 fridayDaily 及其重试中跳过每日黑市采购。中午、晚间、手动及自建定时沿用原策略，未改账号配置、黑市限价、活动免费福利、任务顺序和执行记录键。
+更新 autoScheduleRuntime.test.js、dailyBlackMarket.test.js 和维护文档。调度、黑市专项、离线回归及生产构建通过。浏览器模拟同一账号三轮日常。未连接游戏实服，未推送或部署，见 TODO-034。
+
+[2026-12-31] MONTHLY_TOPUP_20261231 月度补齐时钟与限速
 输入 main 8cd50cbd12f37381056ca32483610f1907bd91ac 的 GitHub 文件快照。补丁 patch_monthly_topup_20261231.py。
 BatchDailyTasks.vue 按北京时间更新竞技场开放状态。tasksArena.js 复用 monthlyTopUp.js、monthlyTopUpPacer.js。手动与定时补齐逐号执行，读取、钓鱼、领奖和战斗分开控制间隔。无对手停止，操作过快或 400340 延长冷却，不补发。
 同步维护文档和 modules.json。monthly-topup、pnpm test:schedule、离线回归及 Vite 生产构建通过。Chromium 离线核对按钮及模拟补齐流程。未访问游戏服务，未推送或部署，实服待核对 TODO-033。

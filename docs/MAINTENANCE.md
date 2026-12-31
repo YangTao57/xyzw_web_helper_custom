@@ -2,6 +2,12 @@
 
 更新于 2026-12-31。本页记录项目维护与补丁流程。
 
+## 周五凌晨日常跳过每日黑市采购 FRIDAY_MARKET_20261231
+
+输入为 GitHub main 6bd2caa0 的源码快照。项目根目录运行 `python patch_friday_market_20261231.py --check` 预检，`--diff` 预览，无参数备份并安装，`--restore latest` 恢复源码。部署的页面需重新构建、发布和刷新，无需重建计划。
+
+自动周计划传递原有 `scheduleId`，仅周五凌晨计划给本次日常执行器设置 `deferDailyBlackMarket`。运行 `pnpm test:schedule`、`node scripts/maintenance/test.mjs daily-market`、`pnpm verify`。核对凌晨未查询、购买、刷新，白天按原设置采购。手动和自建定时保持原规则，当天重试沿用原计划。回退不改变游戏内已完成的操作。
+
 ## 月度补齐时间和请求间隔 MONTHLY_TOPUP_20261231
 
 基于 main 8cd50cbd 的 GitHub 文件快照。项目根目录执行 `python patch_monthly_topup_20261231.py --check` 预检，`--diff` 预览，无参数备份安装，`--restore latest` 按本次补丁备份恢复源码。重新构建、发布并刷新页面后生效。已有定时配置继续使用。回退源码不会撤销游戏内操作。

@@ -5296,7 +5296,8 @@ const createScheduledAdapters = (deps) => createScheduledTaskAdapters({
 const createScopedScheduledTaskFunctions = (scopedTokenStatus, bottleTaskContext) => {
   const deps = createTaskDeps({ tokenStatus: scopedTokenStatus, bottleTaskContext });
   return {
-    startBatch: () => startBatch({ tokenStatusRef: scopedTokenStatus, bottleTaskContext }),
+    startBatch: ({ deferDailyBlackMarket = false } = {}) =>
+      startBatch({ tokenStatusRef: scopedTokenStatus, bottleTaskContext, deferDailyBlackMarket }),
     ...createTasksToken(deps),
     ...createTasksHangUp(deps),
     ...createTasksBottle(deps),
@@ -5575,6 +5576,9 @@ const executeScheduledTask = async (task, options = {}) => {
           taskName === "batchSaltSignup" || taskName === "batchWarGuessAuto") {
           // 只使用本计划保存且仍存在的账号，忽略页面临时勾选。
           taskResult = await taskFunction([...availableTokens]);
+        } else if (taskName === "startBatch" && options.autoWeekly === true && task.scheduleId === "fridayDaily") {
+          // 按原计划识别，排队延迟和重试不改变本轮采购策略。
+          taskResult = await taskFunction({ deferDailyBlackMarket: true });
         } else if (taskName === "batchApplyLegion") {
           taskResult = await taskFunction(task.legionApplyTargetId);
         } else {
@@ -7181,7 +7185,10 @@ const startBatch = async (options = {}) => {
         const runner = new DailyTaskRunner(tokenStore, {
           commandDelay: batchSettings.commandDelay,
           taskDelay: batchSettings.taskDelay,
-        }, { classifyError: classifyBatchDailyError, bottleTaskContext, productionLogs: true, verboseLogs: true });
+        }, {
+          classifyError: classifyBatchDailyError, bottleTaskContext, productionLogs: true, verboseLogs: true,
+          deferDailyBlackMarket: options.deferDailyBlackMarket === true,
+        });
 
         // Run tasks
         const runResult = await runner.run(tokenId, {

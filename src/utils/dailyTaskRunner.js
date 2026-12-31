@@ -84,6 +84,7 @@ export class DailyTaskRunner {
     this.verboseLogs = options.verboseLogs === true;
     try { this.verboseLogs ||= globalThis.localStorage?.getItem("batch_daily_debug_verbose") === "1"; } catch { /* optional diagnostics */ }
     this.sharedBottleTaskContext = options.bottleTaskContext;
+    this.deferDailyBlackMarket = options.deferDailyBlackMarket === true;
     this.delaySettings = delaySettings || {
       commandDelay: 500,
       taskDelay: 500
@@ -844,11 +845,14 @@ export class DailyTaskRunner {
     if (settings.blackMarketPurchase && (!isTaskCompleted(12) || !(mainStageLevel >= MARKET_LIST_STAGE))) {
       taskList.push({
         name: "每日黑市采购",
-        execute: () => runDailyBlackMarket({
-          tokenId, initialRole: roleData, daily: true,
-          send: (cmd, params) => this.executeGameCommand(tokenId, cmd, params, ""),
-          stopped: () => Boolean(this.callbacks?.shouldStop?.()),
-        }),
+        // 在进入采购流程前结束本子项，避免读取货架或占用当天首刷记录。
+        execute: () => this.deferDailyBlackMarket
+          ? { taskStatus: "skipped", detail: "周五凌晨日常跳过采购，后续日常按账号设置检查" }
+          : runDailyBlackMarket({
+              tokenId, initialRole: roleData, daily: true,
+              send: (cmd, params) => this.executeGameCommand(tokenId, cmd, params, ""),
+              stopped: () => Boolean(this.callbacks?.shouldStop?.()),
+            }),
       });
     }
 
