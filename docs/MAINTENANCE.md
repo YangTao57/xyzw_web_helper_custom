@@ -1,6 +1,12 @@
 # 项目维护流程
 
-更新于 2026-12-27。本页记录项目维护与补丁流程。
+更新于 2026-12-31。本页记录项目维护与补丁流程。
+
+## 月度补齐时间和请求间隔 MONTHLY_TOPUP_20261231
+
+基于 main 8cd50cbd 的 GitHub 文件快照。项目根目录执行 `python patch_monthly_topup_20261231.py --check` 预检，`--diff` 预览，无参数备份安装，`--restore latest` 按本次补丁备份恢复源码。重新构建、发布并刷新页面后生效。已有定时配置继续使用。回退源码不会撤销游戏内操作。
+
+运行 `node scripts/maintenance/test.mjs monthly-topup`、`pnpm test:schedule`、`pnpm verify`。浏览器使用非北京时间时区，勾选测试账号并保持页面打开，核对北京时间 06:00、22:00 的按钮变化。离线响应均为构造数据，真实限速阈值未知。调整间隔只改 `src/utils/batch/monthlyTopUpPacer.js`，无需改动通用 WebSocket 或俱乐部限速。
 
 ## 俱乐部与月赛完整流程约 10 秒 CLUB_10S_20261227
 

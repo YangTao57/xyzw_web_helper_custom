@@ -1,5 +1,8 @@
 {
   "entrypoints": [
+    "src/utils/batch/tasksArena.js",
+    "src/utils/batch/monthlyTopUp.js",
+    "src/utils/batch/monthlyTopUpPacer.js",
     "src/utils/batch/tasksIdentityExport.js",
     "src/utils/identityExport.js",
     "src/utils/identityExcel.js",
@@ -120,7 +123,11 @@
       "test/scheduleClaim.test.js",
       "test/batchCardsAndDist.test.js"
     ],
+    "monthly-topup": [
+      "test/monthlyTopUp.test.js"
+    ],
     "schedule": [
+      "test/monthlyTopUp.test.js",
       "test/clubPacing.test.js",
       "test/clubShop.test.js",
       "test/scheduledWarGuess.test.js",

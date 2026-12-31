@@ -1,4 +1,9 @@
-﻿[2026-12-27] CLUB_10S_20261227 俱乐部与月赛完整流程约 10 秒
+﻿[2026-12-31] MONTHLY_TOPUP_20261231 月度补齐时钟与限速
+输入 main 8cd50cbd12f37381056ca32483610f1907bd91ac 的 GitHub 文件快照。补丁 patch_monthly_topup_20261231.py。
+BatchDailyTasks.vue 按北京时间更新竞技场开放状态。tasksArena.js 复用 monthlyTopUp.js、monthlyTopUpPacer.js。手动与定时补齐逐号执行，读取、钓鱼、领奖和战斗分开控制间隔。无对手停止，操作过快或 400340 延长冷却，不补发。
+同步维护文档和 modules.json。monthly-topup、pnpm test:schedule、离线回归及 Vite 生产构建通过。Chromium 离线核对按钮及模拟补齐流程。未访问游戏服务，未推送或部署，实服待核对 TODO-033。
+
+[2026-12-27] CLUB_10S_20261227 俱乐部与月赛完整流程约 10 秒
 输入 main a12566eb3acb29bfb2e84424b029a2177e79b8e7 加本地 CLUB_PACING_20261227。补丁 patch_club_10s_20261227.py。
 clubRequestPacer.js 计入响应耗时。tasksClubShop、tasksStore、warGuessRewards 和 BatchDailyTasks.vue 分别接入对应间隔。少买和跳过不补时，异常后保留 2–3 秒等待，不重发。
 node scripts/maintenance/test.mjs club-shop、war-guess 两组和 pnpm test:schedule 通过。模拟 45 号满额周购，浏览器离线核对短流程、定时助威、单品连买及 400340。未连接实服，见 TODO-032。

@@ -693,6 +693,9 @@
                 >
                   一键竞技场补齐
                 </n-button>
+                <n-text v-if="!isarenaActivityOpen" depth="3">
+                  竞技场开放时间为北京时间 06:00 至 22:00
+                </n-text>
                 <n-button
                   size="small"
                   @click="openWarGuessModal"
@@ -3096,6 +3099,7 @@ import SaltDiagnosticsPanel from "@/components/Batch/SaltDiagnosticsPanel.vue";
 import { saltTestRowLabel } from "@/utils/saltTest/model.js";
 import SaltTestDiagnosticsPanel from "@/components/Batch/SaltTestDiagnosticsPanel.vue";
 import { getActivityCycle, getGameNow, isAutoTaskOpen } from "@/utils/autoSchedule/activityCycle.js";
+import { isArenaOpenAt } from "@/utils/batch/monthlyTopUp.js";
 import { getVerificationMetadata } from "@/utils/batch/taskResult.js";
 import { summarizeEntries } from "@/utils/autoSchedule/scheduleGuard.js";
 import { useAutoSchedule } from "@/utils/autoSchedule/useAutoSchedule.js";
@@ -3287,10 +3291,9 @@ const ismengjingActivityOpen = computed(() => {
   const day = getGameNow(autoNow.value).weekday;
   return day === 0 || day === 1 || day === 3 || day === 4;
 });
-const isarenaActivityOpen = computed(() => {
-  const hour = new Date().getHours();
-  return hour >= 6 && hour < 22;
-});
+// 与周计划共用北京时间时钟。页面从休眠或后台恢复时立即更新。
+const isarenaActivityOpen = computed(() => isArenaOpenAt(autoNow.value));
+const syncArenaClock = () => { autoNow.value = Date.now(); };
 // Shared Beijing cycle also refreshes across midnight/noon without reloading the page.
 const getCurrentActivityWeek = computed(() => getActivityCycle(autoNow.value).label);
 const isWeirdTowerActivityOpen = computed(() => {
@@ -4890,6 +4893,8 @@ const handleTokenRefreshWaiting = (data) => {
 // Debug: Log initial state when component mounts
 onMounted(() => {
   window.addEventListener("storage", refreshScheduleStorage);
+  window.addEventListener("focus", syncArenaClock);
+  document.addEventListener("visibilitychange", syncArenaClock);
   // Start the task scheduler after all functions are initialized
   scheduleTaskExecution();
   // Start countdown timer
@@ -4909,6 +4914,8 @@ onActivated(() => {
 onBeforeUnmount(() => {
   schedulesDisposed = true;
   window.removeEventListener("storage", refreshScheduleStorage);
+  window.removeEventListener("focus", syncArenaClock);
+  document.removeEventListener("visibilitychange", syncArenaClock);
   stopGenieChallenge();
   stopSaltOnce();
   stopSaltTest();
@@ -5507,9 +5514,9 @@ const executeScheduledTask = async (task, options = {}) => {
 
         if (
           ["batchTopUpArena", "batcharenafight"].includes(taskName) &&
-          !isarenaActivityOpen.value
+          !isArenaOpenAt(Date.now())
         ) {
-          skipTask("不在竞技场开放时间");
+          skipTask("不在竞技场开放时间（北京时间 06:00 至 22:00）");
           return;
         }
 
@@ -6780,6 +6787,9 @@ const createTaskDeps = (overrides = {}) => ({
   currentRunningTokenId,
   skinDisposed: () => schedulesDisposed,
   clubDisposed: () => schedulesDisposed,
+  topUpDisposed: () => schedulesDisposed,
+  openTopUpConnection: (id, stopped) => openGenieReadOnly(id, stopped),
+  closeTopUpConnection: id => closeGenieReadOnly(id),
   openClubConnection: (id, stopped) => openGenieReadOnly(id, stopped),
   openStarConnection: (id, stopped) => openGenieReadOnly(id, stopped),
   closeStarConnection: id => closeGenieReadOnly(id),

@@ -1,6 +1,6 @@
 # 功能定位与回归入口
 
-更新于 2026-12-27。本次修改基线为 GitHub main `159d6d8f`，路径相对于项目根目录。
+更新于 2026-12-31。本次修改基线为 GitHub main `8cd50cbd`，路径相对于项目根目录。
 
 本页为人工定位表。`maintenance/modules.json` 仅校验其中已登记的路径/测试组，不能保证整份Markdown自动同步；机器索引补齐见TODO-007。全部离线测试由 `pnpm test:unit` 自动枚举。
 
@@ -14,6 +14,7 @@
 | 残卷赠送 | `src/utils/batch/tasksLegacy.js`、`src/utils/batch/legacyGift.js`、`src/views/BatchDailyTasks.vue` | 数量、收件人核验、只读查询、未决防重发。领取仍复用挂机流程 | `test/legacyGiftSafety.test.js` |
 | 自建日计划与 Cron | `src/utils/batch/scheduleClaim.js`、`src/utils/batch/browserMutex.js`、`src/views/BatchDailyTasks.vue` | 跨页登记、排队版本复核和编辑冲突。周计划及盐场内部锁保持原样 | `test/scheduleClaim.test.js` |
 | 武将、怪异塔及构建检查 | `src/components/cards/HeroUpgradeCard.vue`、`src/components/Tower/WeirdTowerStatus.vue`、`vite.config.js`、`scripts/maintenance/verifyDist.mjs` | 资料容错、手动刷新和部署前入口校验 | `test/batchCardsAndDist.test.js` |
+| 月度钓鱼和竞技场补齐 | `src/views/BatchDailyTasks.vue`、`src/utils/batch/tasksArena.js`、同目录 `monthlyTopUp.js`、`monthlyTopUpPacer.js` | 共用 `src/utils/autoSchedule/activityCycle.js` 北京时间，手动和定时共用逐号限速，日常三场保留原有速度 | `node scripts/maintenance/test.mjs monthly-topup`、`test/monthlyTopUp.test.js` |
 | 日常免费竞技场 | `src/utils/dailyTaskRunner.js` | 同角色、同一日、每场回读 | `test/dailyNormalResponses.test.js` |
 | 自建定时怪异塔互斥 | `src/utils/batch/retiredActivities.js`、`src/views/BatchDailyTasks.vue` | 综合与三个子项互斥，保留独立爬塔及原有盐场混排 | `test/retiredActivities.test.js` |
 | 俱乐部与月赛请求间隔 | `src/utils/batch/clubRequestPacer.js`、同目录 `tasksStore.js`、`tasksClubShop.js`、`tasksHangUp.js`、`tasksScheduledWarGuess.js`、`warGuessRewards.js`、`warGuessSchedule.js`、`src/views/BatchDailyTasks.vue` | 遇到请求异常后保留 2–3 秒等待，正常按流程调整间隔，满购目标约 10 秒。少买和跳过不补时 | `test/clubPacing.test.js`、`test/helpers/clubTestClock.js`、`test/clubShop.test.js`、`test/scheduledWarGuess.test.js` |
