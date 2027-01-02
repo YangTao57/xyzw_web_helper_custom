@@ -16,6 +16,7 @@ export { createTasksHangUp } from './tasksHangUp.js';
 export { createTasksBottle } from './tasksBottle.js';
 export { createTasksTower } from './tasksTower.js';
 export { createTasksItem } from './tasksItem.js';
+export { createTasksNewYearGoldfish } from './tasksNewYearGoldfish.js';
 export { createTasksDungeon } from './tasksDungeon.js';
 export { createTasksArena } from './tasksArena.js';
 export { createTasksStore } from './tasksStore.js';

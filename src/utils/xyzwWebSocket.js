@@ -250,6 +250,19 @@ export class CommandRegistry {
 const warGuessCommands = new Set(["warguess_getguesscoinreward", "warguess_getrank", "warguess_startguess",
   "mail_getlist", "mail_claimallattachment", "legion_storegoodslist", "legion_storebuygoods"]);
 
+// 只在元旦执行器显式传入 goldfish 检查时启用。共享响应名不能单独作为扣费凭据。
+const goldfishReplies = {
+  role_getroleinfo: ["role_getroleinforesp", "role_getroleinfo"],
+  activity_get: ["activity_getresp", "activity_get"],
+  system_buyitem: ["syncrewardresp", "system_buyitemresp"],
+  artifact_lottery: ["artifact_lotteryresp", "syncrewardresp"],
+  hero_recruit: ["hero_recruitresp"],
+  item_openbox: ["item_openboxresp"],
+  item_openpack: ["item_openboxresp", "item_openpackresp", "syncrewardresp"],
+  item_batchclaimboxpointreward: ["item_openboxresp", "item_batchclaimboxpointrewardresp", "syncrewardresp"],
+  activity_claimtaskreward: ["activity_rewardresp", "activity_claimtaskrewardresp"],
+};
+
 const starWriteCommands = new Set(["hero_heroupgradestar", "book_upgrade", "book_batchupgrade"]);
 
 // 活动请求均已实测支持 resp 序号。领奖共用回包名，沿用序号匹配。
@@ -274,6 +287,8 @@ export function registerDefaultCommands(reg) {
     })
     .register("system_getdatabundlever", { isAudit: false })
     .register("system_buygold", { buyNum: 1 })
+    .register("system_buyitem", { itemId: 1012, buyNum: 1 })
+    .register("activity_claimtaskreward", { activityId: 2701011, missionId: 101 })
     .register("system_claimhangupreward")
     .register("system_hangupupgrade", { upgradeNum: 1 })
     .register("system_signinreward")
@@ -1058,6 +1073,8 @@ export class XyzwWebSocketClient {
       this.promises[requestSeq] = { resolve, reject, originalCmd: cmd };
       const monthly = typeof sendGuard === "function" && warGuessCommands.has(cmd);
       if (monthly) this.promises[requestSeq].warGuess = true;
+      const goldfish = typeof sendGuard?.goldfish === "function" && Array.isArray(goldfishReplies[cmd]);
+      if (goldfish) this.promises[requestSeq].goldfish = true;
       if (starWriteCommands.has(cmd)) this.promises[requestSeq].starHeroId = params.heroId;
       // Scope strict pairing and queue expiry to the temporary 261225 event.
       if ((params?.actId === 2612251 && ["towers_getinfo", "towers_start", "towers_fight"].includes(cmd))
@@ -1071,7 +1088,7 @@ export class XyzwWebSocketClient {
         const pending = this.promises[requestSeq];
         let saltNotSent = false, warGuessNotSent = false;
         delete this.promises[requestSeq];
-        if (pending && (pending.warGuess || pending.skin261225 || cmd === "legion_signup" || cmd === "role_getroleinfo" || cmd === "item_openpack" || starWriteCommands.has(cmd) || dragonTreasureCommands.includes(cmd) || ["store_buy", "store_refresh", "store_purchase"].includes(cmd))) {
+        if (pending && (pending.goldfish || pending.warGuess || pending.skin261225 || cmd === "legion_signup" || cmd === "role_getroleinfo" || cmd === "item_openpack" || starWriteCommands.has(cmd) || dragonTreasureCommands.includes(cmd) || ["store_buy", "store_refresh", "store_purchase"].includes(cmd))) {
           const index = this.sendQueue.findIndex(task => task.seq === requestSeq && task.cmd === cmd);
           if (index !== -1) {
             this.sendQueue.splice(index, 1);
@@ -1080,6 +1097,7 @@ export class XyzwWebSocketClient {
           }
         }
         const timeoutError = new Error(`请求超时: ${cmd} (${timeoutMs}ms)`);
+        if (pending?.goldfish && !pending.goldfishSent) timeoutError.goldfishNotSent = true;
         if (saltNotSent) timeoutError.saltNotSent = true;
         if (warGuessNotSent) timeoutError.warGuessNotSent = true;
         if (pending?.ignoredRoleReply) {
@@ -1101,6 +1119,11 @@ export class XyzwWebSocketClient {
           // 只有在收到响应或超时时才清除
         },
       });
+      if (goldfish && queued) {
+        const expires = Date.now() + timeoutMs;
+        const socket = this.socket;
+        queued.allowGoldfish = () => this.socket === socket && Date.now() < expires && sendGuard.goldfish();
+      }
       if (monthly && queued) {
         const expires = Date.now() + timeoutMs;
         const socket = this.socket;
@@ -1174,6 +1197,17 @@ export class XyzwWebSocketClient {
 
       const task = this.sendQueue.shift();
       if (!task) return;
+      if (task.allowGoldfish) {
+        const pending = this.promises[task.seq];
+        if (!pending?.goldfish || pending.originalCmd !== task.cmd) return;
+        let allowed = false;
+        try { allowed = task.allowGoldfish(); } catch { /* 保守取消 */ }
+        if (!allowed) {
+          delete this.promises[task.seq];
+          pending.reject(Object.assign(new Error("元旦任务已取消，未发送"), { goldfishNotSent: true }));
+          return;
+        }
+      }
       if (task.allowWarGuess) {
         const pending = this.promises[task.seq];
         if (!pending?.warGuess || pending.originalCmd !== task.cmd) return;
@@ -1227,6 +1261,7 @@ export class XyzwWebSocketClient {
         // 编码并发送
         const bin = this.registry.encodePacket(raw);
         this.socket?.send(bin);
+        if (task.allowGoldfish && this.promises[task.seq]) this.promises[task.seq].goldfishSent = true;
         if (task.allowWarGuess && this.promises[task.seq]) this.promises[task.seq].warGuessSent = true;
         if (task.cmd === "legion_signup") {
           this.saltSignupSent = (this.saltSignupSent || 0) + 1;
@@ -1355,6 +1390,8 @@ export class XyzwWebSocketClient {
     }
     if (requestId !== undefined && this.promises[requestId]) {
       const promiseData = this.promises[requestId];
+      if (promiseData.goldfish && (!promiseData.goldfishSent ||
+        (!packet.code && !goldfishReplies[promiseData.originalCmd].includes(respCmdKey)))) return;
       if (promiseData.skin261225) {
         const name = promiseData.originalCmd;
         const expected = respCmdKey === name || respCmdKey === name + "resp"
@@ -1598,6 +1635,7 @@ export class XyzwWebSocketClient {
     // 查找对应的 Promise - 遍历所有等待中的 Promise（向后兼容）
     for (const [requestId, promiseData] of Object.entries(this.promises)) {
       // 检查 Promise 是否匹配当前响应的任一原始命令
+      if (promiseData.goldfish) continue; // 不把迟到或无序号的共享回包交给本期写请求
       if (originalCmds.includes(promiseData.originalCmd)) {
         if (promiseData.skin261225) {
           if (promiseData.originalCmd === "team_setteam") {

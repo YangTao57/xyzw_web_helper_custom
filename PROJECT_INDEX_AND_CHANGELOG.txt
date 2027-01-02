@@ -1,4 +1,9 @@
-﻿[2026-12-31] FRIDAY_MARKET_20261231 周五凌晨日常延后黑市采购
+﻿[2027-01-02] NEW_YEAR_GOLDFISH_20270102 一键元旦拿金鱼
+输入 GitHub main d13994b52cb7d83979fac08d1f0b2aca2c30868c 文件快照。补丁 patch_new_year_goldfish_20270102.py。
+批量日常新增手动确认入口，逐号购竿、抽金杆、招募、开箱、统一领奖。各项独立预检，返箱只计整圈保底，盐罐仅领奖。消耗间隔 2 至 2.5 秒，领奖间隔 1 至 1.5 秒。
+新增 newYearGoldfishConfig.js、tasksNewYearGoldfish.js 和两组测试，更新任务导出、指令注册、WebSocket 发送保护和维护文档。维护检查、离线回归和生产构建通过。浏览器和实服待验，未推送或部署，见 TODO-035。
+
+[2026-12-31] FRIDAY_MARKET_20261231 周五凌晨日常延后黑市采购
 输入 main 6bd2caa0ddfd1dccc1d688174bb2aefff2db6ade 的 GitHub 文件快照。补丁 patch_friday_market_20261231.py。
 scheduler.js 将原计划标识交给 BatchDailyTasks.vue。dailyTaskRunner.js 仅在自动周计划 fridayDaily 及其重试中跳过每日黑市采购。中午、晚间、手动及自建定时沿用原策略，未改账号配置、黑市限价、活动免费福利、任务顺序和执行记录键。
 更新 autoScheduleRuntime.test.js、dailyBlackMarket.test.js 和维护文档。调度、黑市专项、离线回归及生产构建通过。浏览器模拟同一账号三轮日常。未连接游戏实服，未推送或部署，见 TODO-034。

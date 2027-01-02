@@ -1,5 +1,8 @@
 {
   "entrypoints": [
+    "src/utils/gameCommands.js",
+    "src/utils/batch/newYearGoldfishConfig.js",
+    "src/utils/batch/tasksNewYearGoldfish.js",
     "src/utils/batch/tasksArena.js",
     "src/utils/batch/monthlyTopUp.js",
     "src/utils/batch/monthlyTopUpPacer.js",
@@ -102,6 +105,10 @@
     "src/components/Batch/SaltTestDiagnosticsPanel.vue"
   ],
   "groups": {
+    "new-year-goldfish": [
+      "test/newYearGoldfish.test.js",
+      "test/newYearGoldfishTransport.test.js"
+    ],
     "identity-export": [
       "test/identityExport.test.js"
     ],

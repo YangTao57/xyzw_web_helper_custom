@@ -329,6 +329,12 @@
                   @click="handleDragonTreasure">巧龙寻宝</n-button>
                 <n-button
                   size="small"
+                  :disabled="goldfishConfirming || isRunning || autoExecutionActive || scheduledExecutionActive || !selectedTokens.length"
+                  title="默认上限：招募3680 / 宝箱92000 / 金杆1300 / 盐罐60 / 金砖300000（600金砖买金杆）；资源不足时自动降档至最近可达档位，不足下一档则跳过，最后统一领奖"
+                  @click="handleNewYearGoldfish"
+                >一键元旦拿金鱼</n-button>
+                <n-button
+                  size="small"
                   @click="claimHangUpRewards"
                   :disabled="(isRunning || autoExecutionActive || scheduledExecutionActive) || selectedTokens.length === 0"
                 >
@@ -429,7 +435,7 @@
                 <n-button size="small" :disabled="isRunning || autoExecutionActive || scheduledExecutionActive || !selectedTokens.length" @click="showGenieChallenge = true">普通灯神挑战</n-button>
                 <n-button size="small" @click="batchSaltOnce"
                   :disabled="(isRunning || autoExecutionActive || scheduledExecutionActive) || selectedTokens.length === 0">盐场参与一次</n-button>
-                <n-button size="small" type="info" secondary @click="batchSaltTest"
+                <n-button size="small" @click="batchSaltTest"
                   :disabled="(isRunning || autoExecutionActive || scheduledExecutionActive) || selectedTokens.length === 0">盐场测试</n-button>
                 <n-button size="small" @click="batchCampChallengePet({ manual: true })"
                   :disabled="(isRunning || autoExecutionActive || scheduledExecutionActive) || selectedTokens.length === 0">营地空投保底</n-button>
@@ -3117,7 +3123,7 @@ import {
   savePushPlusSettings,
 } from "@/utils/pushPlusNotifier";
 import { preloadQuestions } from "@/utils/studyQuestionsFromJSON.js";
-import { useMessage } from "naive-ui";
+import { useDialog, useMessage } from "naive-ui";
 import useIndexedDB from "@/hooks/useIndexedDB";
 import ConfigExportDialog from "@/components/Batch/ConfigExportDialog.vue";
 import { exportBinArchive, restoreBinArchive } from "@/utils/binConfigArchive.js";
@@ -3166,6 +3172,7 @@ import {
   createTasksBottle,
   createTasksTower,
   createTasksItem,
+  createTasksNewYearGoldfish,
   createTasksDungeon,
   createTasksArena,
   createTasksStore,
@@ -6910,6 +6917,41 @@ const handleGenieStart = async () => {
 
 
 // Independent manual weekly shop; does not change daily/weekly automatic chains.
+const dialog = useDialog();
+const goldfishConfirming = ref(false);
+const goldfishBusy = () => isRunning.value || autoExecutionActive.value || scheduledExecutionActive.value
+  || schedulesDisposed || configTransferBusy.value || giftPreviewBusy.value;
+const { batchNewYearGoldfish } = createTasksNewYearGoldfish({
+  ...createTaskDeps(), isBusy: goldfishBusy, disposed: () => schedulesDisposed,
+  openReadOnly: openGenieReadOnly, closeReadOnly: closeGenieReadOnly,
+  acquireLease: ids => acquireTaskPreemption({ name: "一键元旦拿金鱼", selectedTokens: ids }, false),
+  releaseLease: lease => releasePreemptionLease(lease, "new-year-goldfish-finished"),
+});
+
+const handleNewYearGoldfish = () => {
+  if (goldfishConfirming.value || goldfishBusy() || !selectedTokens.value.length) return;
+  const ids = [...new Set(selectedTokens.value)];
+  goldfishConfirming.value = true;
+  dialog.warning({
+    title: "确认执行一键元旦拿金鱼？",
+    content: "已选 " + ids.length + " 个账号。每号最多花 300000 金砖买 500 根黄金鱼竿（每根 600）。"
+      + "随后补到金杆 1300 次、招募 3680 次、宝箱 92000 分，盐罐仅领奖。"
+      + "各项独立判断，买竿后仍可能不足 1300 根。宝箱可能用尽木箱。"
+      + "不足上限时自动降档至最近可达档位，不足下一档则跳过，最后领取五类已达标奖励。消耗无法撤销。",
+    positiveText: "确认消耗并执行", negativeText: "取消", autoFocus: false,
+    onAfterLeave: () => { goldfishConfirming.value = false; },
+    onPositiveClick: () => {
+      if (goldfishBusy() || ids.length !== selectedTokens.value.length ||
+          !ids.every(id => selectedTokens.value.includes(id))) {
+        message.warning("任务或所选账号已变化，请重新确认");
+        return;
+      }
+      // 关闭弹窗后仍可用页面原有的停止按钮。
+      void batchNewYearGoldfish(ids).catch(() => message.error("元旦任务中断，请查看批量日志"));
+    },
+  });
+};
+
 const handleDragonTreasure = async () => {
   try {
     await batchDragonTreasure({

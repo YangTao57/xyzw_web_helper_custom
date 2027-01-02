@@ -68,6 +68,20 @@ export class GameCommands {
     };
   }
 
+  system_buyitem(ack = 0, seq = 0, params = {}) {
+    return {
+      ack, seq, time: Date.now(), cmd: "system_buyitem",
+      body: this.g_utils.bon.encode({ itemId: 1012, buyNum: 1, ...params }),
+    };
+  }
+
+  activity_claimtaskreward(ack = 0, seq = 0, params = {}) {
+    return {
+      ack, seq, time: Date.now(), cmd: "activity_claimtaskreward",
+      body: this.g_utils.bon.encode({ activityId: 2701011, missionId: 101, ...params }),
+    };
+  }
+
   /**
    * 购买金币
    */
